@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { publicationSummariesPath, publicationSummaryRead } from "./ops-publication-reads.mjs";
 const dir = process.env.WEB_APP_PROOF_DIR;
 if (!dir) throw new Error("WEB_APP_PROOF_DIR required");
 const fixture = JSON.parse(
@@ -11,7 +12,8 @@ const fixture = JSON.parse(
 const { origin, domainOne, domainTwo, cover } = fixture;
 const sessionToken = process.env.WEB_APP_PROOF_SESSION_TOKEN;
 if (!sessionToken) throw new Error("WEB_APP_PROOF_SESSION_TOKEN required");
-const report = { steps: [], errors: [], writes: [], blocked: [] };
+const report = { steps: [], errors: [], writes: [], blocked: [], publicationSummaryReads: [] };
+const summaryScope = { origin, domains: new Set([domainOne, domainTwo]) };
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
@@ -38,24 +40,30 @@ const writesAllowed = [
   /^\/api\/local\/ops\/native\/daily-reports$/,
   /^\/api\/local\/ops\/publication-syncs$/,
 ];
-function guard(route) {
-  const request = route.request();
+function classifyRequest(request) {
   const url = new URL(request.url());
-  const method = request.method();
-  if (url.origin !== origin || (!["GET", "HEAD"].includes(method) &&
-    !(method === "POST" && writesAllowed.some(pattern => pattern.test(url.pathname))))) {
-    report.blocked.push({ method, url: request.url() });
-    return route.abort();
-  }
-  return route.continue();
+  if (url.origin !== origin) return "blocked";
+  if (url.pathname === publicationSummariesPath)
+    return publicationSummaryRead(request, summaryScope) ? "publication-summary" : "blocked";
+  if (["GET", "HEAD"].includes(request.method())) return "read";
+  if (request.method() === "POST" && writesAllowed.some(pattern => pattern.test(url.pathname)))
+    return "write";
+  return "blocked";
 }
-await context.route("**/*", guard);
+async function watchRequests(browserContext) {
+  // Account for attempts even when a scenario uses a page-level route to simulate a lost reply.
+  browserContext.on("request", request => {
+    const kind = classifyRequest(request);
+    if (kind === "blocked") report.blocked.push({ method: request.method(), url: request.url() });
+    if (kind === "publication-summary") report.publicationSummaryReads.push(request.postDataJSON());
+    if (kind === "write") report.writes.push(JSON.parse(request.postData() || "{}"));
+  });
+  await browserContext.route("**/*", route =>
+    classifyRequest(route.request()) === "blocked" ? route.abort() : route.continue());
+}
+await watchRequests(context);
 const page = await context.newPage();
 page.on("pageerror", (e) => report.errors.push(e.message));
-page.on("request", (r) => {
-  if (!["GET", "HEAD"].includes(r.method()))
-    report.writes.push(JSON.parse(r.postData() || "{}"));
-});
 async function wait(check, message) {
   const until = Date.now() + 15000;
   while (Date.now() < until) {
@@ -654,7 +662,19 @@ try {
     },
   );
   await step("manual cover click rate validates and returns a persisted value to the ledger", async () => {
+    const summaryResponse = page.waitForResponse(response =>
+      publicationSummaryRead(response.request(), summaryScope)?.subjects.some(subject => subject.subject_ref === cover));
     await go("publications", `domain=all&publication_ref=${cover}`);
+    const summary = await summaryResponse;
+    const result = await summary.json();
+    report.coverSummary = {
+      publicationRef: cover,
+      domainRef: result.domain_ref,
+      referer: summary.request().headers().referer,
+      status: summary.status(),
+    };
+    assert.equal(report.coverSummary.status, 200);
+    assert.equal(report.coverSummary.domainRef, domainOne);
     const row = page.getByRole("row").filter({ hasText: "合成发布 00" });
     await row.getByText("红", { exact: true }).waitFor();
     const rateHeader = await page.getByRole("columnheader", { name: "封面点击率", exact: true }).boundingBox();
@@ -828,7 +848,7 @@ try {
     await link.waitFor();
     const recipient = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
-      await recipient.route("**/*", guard);
+      await watchRequests(recipient);
       const memberPage = await recipient.newPage();
       await memberPage.goto(await link.inputValue());
       await memberPage.getByLabel("密码", { exact: true }).fill("synthetic-handover-password");
@@ -1036,6 +1056,7 @@ console.log(
   JSON.stringify({
     passed: report.steps.length,
     writes: report.writes.length,
+    publicationSummaryReads: report.publicationSummaryReads.length,
     blocked: report.blocked.length,
   }),
 );
