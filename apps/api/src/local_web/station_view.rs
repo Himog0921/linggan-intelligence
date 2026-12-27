@@ -8,7 +8,7 @@ use super::collection_targets_view::{
 };
 use linggan_evidence::{
     CONTROL_FRESHNESS_MINUTES, CapabilityState, MINIMUM_PLUGIN_VERSION, RuntimeCapacityOverview,
-    StationCapability, StationOverview, StationSelectorHealth, UnclaimedInstallation,
+    StationCapability, StationDispatchCheck, StationOverview, StationSelectorHealth, UnclaimedInstallation,
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -554,6 +554,7 @@ pub(super) fn runtime_projection(
     capabilities: &CapabilityMatrix,
     control: Option<&RuntimeControl<'_>>,
     now_minutes: i64,
+    dispatch_checks: Option<&BTreeMap<Uuid, Vec<StationDispatchCheck>>>,
 ) -> serde_json::Value {
     use serde_json::json;
     let lanes = lane_rows(control, overview);
@@ -573,6 +574,7 @@ pub(super) fn runtime_projection(
                     capabilities.get(&station.station_ref),
                     control.and_then(|c| c.resource(station.station_ref)),
                     now_minutes,
+                    dispatch_checks.and_then(|checks| checks.get(&station.station_ref)).map(Vec::as_slice),
                 )
             })
             .collect::<Vec<_>>()
@@ -737,6 +739,7 @@ fn station_projection(
     capabilities: Option<&Vec<StationCapability>>,
     resource: Option<&RuntimeResourceView>,
     now_minutes: i64,
+    dispatch_checks: Option<&[StationDispatchCheck]>,
 ) -> serde_json::Value {
     let (state, tone) = station_state(station, now_minutes);
     let (dispatch, hint) = station_dispatch_answer(station);
@@ -762,6 +765,11 @@ fn station_projection(
         "dispatchLabel": dispatch,
         "dispatchHint": hint,
         "dispatchAt": station.last_dispatch_answer_at.as_deref().map(moment_without_year),
+        "dispatchChecks": dispatch_checks.map(|checks| checks.iter().map(|check| serde_json::json!({
+            "platform": check.platform,
+            "task": check.task,
+            "reasonCode": check.reason_code,
+        })).collect::<Vec<_>>()),
         "capSummary": cap_summary,
         "capTone": cap_tone,
         "capabilities": capabilities.map(|rows| rows.iter().map(capability_projection).collect::<Vec<_>>()),
@@ -953,8 +961,8 @@ mod projection_tests {
 
     #[test]
     fn unavailable_reads_and_confirmed_empty_rosters_remain_distinct_in_json() {
-        let unreadable = runtime_projection(None, None, &CapabilityMatrix::new(), None, 0);
-        let empty = runtime_projection(None, Some((&[], &[])), &CapabilityMatrix::new(), None, 0);
+        let unreadable = runtime_projection(None, None, &CapabilityMatrix::new(), None, 0, None);
+        let empty = runtime_projection(None, Some((&[], &[])), &CapabilityMatrix::new(), None, 0, None);
         assert!(unreadable["stations"].is_null());
         assert!(unreadable["unclaimed"].is_null());
         assert!(unreadable["meta"]["unclaimedInstallations"].is_null());
@@ -984,7 +992,7 @@ mod projection_tests {
                 Some(1),
             ),
         ] {
-            let value = runtime_projection(None, roster, &CapabilityMatrix::new(), None, now);
+            let value = runtime_projection(None, roster, &CapabilityMatrix::new(), None, now, None);
             assert_eq!(value["board"]["metrics"][0]["value"], ratio);
             assert_eq!(value["onlineCount"], serde_json::json!(online));
         }
@@ -1020,7 +1028,7 @@ mod projection_tests {
             resources: &[],
             account_observation_available: false,
         };
-        let value = runtime_projection(None, None, &CapabilityMatrix::new(), Some(&control), 0);
+        let value = runtime_projection(None, None, &CapabilityMatrix::new(), Some(&control), 0, None);
         assert_eq!(value["board"]["state"], "采集暂停");
         assert_eq!(value["board"]["badge"], "恢复阶段");
         for lane in value["lanes"].as_array().expect("recovery lanes") {
@@ -1038,12 +1046,14 @@ mod projection_tests {
             None,
             None,
             seen + i64::from(CONTROL_FRESHNESS_MINUTES),
+            None,
         );
         let expired = station_projection(
             &station,
             None,
             None,
             seen + i64::from(CONTROL_FRESHNESS_MINUTES) + 1,
+            None,
         );
         assert_eq!(at_boundary["stateLabel"], "在岗");
         assert_eq!(expired["stateLabel"], "失联");
@@ -1052,7 +1062,7 @@ mod projection_tests {
         assert!(expired["capabilities"].is_null());
         assert_eq!(expired["dispatchLabel"], "从未问过活");
         station.active_plugin_version = None;
-        let vacant = station_projection(&station, Some(&vec![]), None, seen);
+        let vacant = station_projection(&station, Some(&vec![]), None, seen, None);
         assert_eq!(vacant["stateLabel"], "空缺");
         assert_eq!(vacant["selectorHealth"], serde_json::json!([]));
         assert_eq!(vacant["capSummary"], "尚无记录");
