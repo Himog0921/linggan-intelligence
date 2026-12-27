@@ -36,6 +36,7 @@ async function check(build) {
     const button = name => panel.getByRole('button', { name, exact: true });
     await button('作品').waitFor();
     const work = panel.locator('.data-table-notes tbody tr').filter({ hasText: '已保存作品' });
+    await work.waitFor();
     assert.equal(await work.getByText('未知', { exact: true }).count(), 1, '缺少作品类型时保留未知');
     await work.getByRole('button', { name: '已保存作品', exact: true }).click();
     const detail = panel.getByRole('dialog', { name: '作品详情' });
