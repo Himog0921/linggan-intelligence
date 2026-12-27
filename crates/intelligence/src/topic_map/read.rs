@@ -423,17 +423,7 @@ pub(super) async fn qualify_in(
         },
     );
     let alternatives = read_alternatives(tx, scope.domain_ref).await?;
-    let mut changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(scope.domain_ref).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
-    // A past view is an audit fact, not a grant to see a withdrawn work.
-    for change in &mut changes {
-        if let Some(viewed) = change["lastViewedWorkRefs"].as_array_mut() {
-            viewed.retain(|v| {
-                v.as_str()
-                    .and_then(|s| s.parse::<Uuid>().ok())
-                    .is_some_and(|id| seen.contains(&id))
-            });
-        }
-    }
+    let changes = read_changes(tx, scope.domain_ref, &topics, &seen).await?;
     Ok(QualifiedTopicMap {
         as_of,
         domains,
@@ -451,9 +441,46 @@ pub(super) async fn qualify_in(
     })
 }
 
+async fn read_changes(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Option<Uuid>,
+    topics: &[TopicMapTopic],
+    seen: &HashSet<Uuid>,
+) -> Result<Vec<Value>, TopicMapError> {
+    let mut changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(domain).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    // A past view is an audit fact, not a grant to see a withdrawn work.
+    for change in &mut changes {
+        if let Some(viewed) = change["lastViewedWorkRefs"].as_array_mut() {
+            viewed.retain(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<Uuid>().ok())
+                    .is_some_and(|id| seen.contains(&id))
+            });
+        }
+    }
+    Ok(changes)
+}
+
 impl QualifiedTopicMap {
     /// Topic, journey and date filters operate on one qualified source revision.
     pub(super) fn project(&self, q: &TopicMapQuery) -> Result<TopicMapSnapshot, TopicMapError> {
+        self.project_with_changes(q, &self.changes)
+    }
+
+    pub(super) async fn current_changes(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        domain: Option<Uuid>,
+    ) -> Result<Vec<Value>, TopicMapError> {
+        let seen = self.works.iter().map(|work| work.work_ref).collect();
+        read_changes(tx, domain, &self.topics, &seen).await
+    }
+
+    pub(super) fn project_with_changes(
+        &self,
+        q: &TopicMapQuery,
+        changes: &[Value],
+    ) -> Result<TopicMapSnapshot, TopicMapError> {
         let works = &self.works;
         let mut topics = self.topics.clone();
         let rules = &self.rules;
@@ -589,7 +616,7 @@ impl QualifiedTopicMap {
             })
             .cloned()
             .collect();
-        let mut changes = self.changes.clone();
+        let mut changes = changes.to_vec();
         for change in &mut changes {
             let Some(topic) = topics
                 .iter()
