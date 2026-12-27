@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useBlocker, useNavigate } from 'react-router';
+import { Link, useBlocker, useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { SelectField } from '../../shared/SelectField';
+import { useDiscoveryReturn } from '../insights/discoveryReturn';
 import type { Spot } from '../workbench/deskLayout';
 import { sourceKey, writingUrl, type Material, type Paragraph, type Plan, type Resolved, type Slot } from './api';
 import { combination, organize, type Suggestion } from './organize';
-import { discoverUrl } from './selection';
-import { materialLabel, readableParagraphs, slotLabel } from './presentation';
+import { materialLabel, readableParagraphs, slotLabel, verifiedQuoteOpening } from './presentation';
 import { WritingCanvas } from './WritingCanvas';
 import { ForkWritingAction } from './ForkWritingAction';
 import { WritingSourceIndex } from './WritingSourceIndex';
@@ -49,17 +49,18 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
   const addFocus = useRef<string | null>(null);
   const [forkDestination, setForkDestination] = useState<string | null>(null);
   const navigate = useNavigate();
+  const { state: routeState } = useLocation();
   const pendingEdits = editor.dirty || editor.needsCheck || editor.status === 'saving';
   const blocked = useBlocker(pendingEdits);
   useEffect(() => {
-    if (forkDestination && !pendingEdits) void navigate(forkDestination);
-  }, [forkDestination, navigate, pendingEdits]);
+    if (forkDestination && !pendingEdits) void navigate(forkDestination, { state: routeState });
+  }, [forkDestination, navigate, pendingEdits, routeState]);
   const { plan_ref: planId, domain_ref: domain, document: doc } = draft;
   const sources = new Map(draft.sources.map(source => [source.material_id, source]));
   const suggestions = new Map(organize(draft).map(suggestion => [suggestion.materialId, suggestion]));
   const adopted = new Set(doc.paragraphs.flatMap(paragraph => paragraph.material_id ? [paragraph.material_id] : []));
-  const combinationText = combination(draft);
-  const discovery = discoverUrl(domain, planId);
+  const arrangement = combination(draft);
+  const discovery = useDiscoveryReturn(domain, planId);
 
   useLayoutEffect(() => {
     if (pane !== 'materials' || !materialFocus) return;
@@ -133,17 +134,28 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
     setNotice('已加入本篇备选素材。');
   }
 
-  function addArrangement() {
-    const anchor = doc.paragraphs.find(item => item.material_id && sources.get(item.material_id)?.state === 'available');
-    if (!combinationText || !anchor?.material_id) return;
-    const id = crypto.randomUUID();
-    addFocus.current = `writing-paragraph-${id}`;
-    edit(current => ({ ...current, document: { ...current.document, paragraphs: [...current.document.paragraphs,
-      { id, material_id: anchor.material_id, text: `编排思路
-${combinationText}` },
-    ] } }));
-    show('write');
-    setNotice('已把编排思路加入这份写案。');
+  async function copyArrangement() {
+    if (copying || !arrangement) return;
+    setCopying(true);
+    setCopied(null);
+    setNotice('');
+    try {
+      const latest = await editor.recheck();
+      const checked = latest && combination({ ...draft, sources: latest.sources });
+      if (!checked || checked.text !== arrangement.text || arrangement.materialIds.some(id => !checked.materialIds.includes(id))) {
+        setNotice('未能核对这则建议的全部依据，请查看素材后重试。');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(checked.text);
+        setNotice('已复制编排建议。');
+      } catch {
+        setCopied({ text: checked.text, ids: checked.materialIds });
+        setNotice('请选择下方建议并手工复制。');
+      }
+    } finally {
+      setCopying(false);
+    }
   }
 
   function apply(adoption: Adoption, replaced?: Paragraph) {
@@ -210,8 +222,8 @@ ${combinationText}` },
     <div className={styles.header}>
       <h1>{title}</h1>
       <div className={styles.actions}>
-        <Link to={writingUrl(domain)}>我的写作</Link>
-        <Link to={discovery}>回发现找素材</Link>
+        <Link to={writingUrl(domain)} state={routeState}>我的写案</Link>
+        <Link {...discovery}>回发现找素材</Link>
         <ForkWritingAction plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
         <ActionButton variant="quiet" onClick={() => setHandoff(true)}>另存成稿</ActionButton>
       </div>
@@ -284,11 +296,24 @@ ${combinationText}` },
             })}
           </>}
           {pane === 'materials' && <>
-            <div className={styles.rowHeader}><h2>这篇的素材</h2><Link to={discovery}>继续选材</Link></div>
-            {combinationText && <InlineNotice action={<ActionButton size="compact" disabled={doc.paragraphs.length >= 256} onClick={addArrangement}>加入写案</ActionButton>}>{combinationText}</InlineNotice>}
+            <div className={styles.rowHeader}><h2>这篇的素材</h2><Link {...discovery}>继续选材</Link></div>
+            {arrangement && <aside className={styles.card} aria-label="编排建议">
+              <div className={styles.rowHeader}>
+                <h3>编排建议</h3>
+                <ActionButton size="compact" busy={copying} onClick={() => void copyArrangement()}>复制建议</ActionButton>
+              </div>
+              <p>{arrangement.text}</p>
+              <ul className={styles.materialList} aria-label="共同依据">{arrangement.materialIds.map(id => <li key={id}>
+                <ActionButton size="compact" variant="quiet" onClick={() => source(id)}>
+                  看出处 · {sources.get(id)?.title || '素材'} · {sources.get(id)?.text?.slice(0, 32) || '表达参考'}
+                </ActionButton>
+              </li>)}</ul>
+              {copied && !editor.checking && !editor.sourceFailed && copied.ids.every(id => sources.get(id)?.state === 'available') && <textarea className={styles.copied} value={copied.text} onFocus={event => event.target.select()} readOnly rows={3} aria-label="手工复制建议" />}
+            </aside>}
             {doc.materials.length === 0 && <EmptyState kind="no_material" title="还没有素材">从发现选一条读者原话、作品或选题写法。</EmptyState>}
             {doc.materials.filter(material => !retired.includes(material.id)).map(material => <MaterialCard key={material.id}
               material={material} source={sources.get(material.id)} suggestion={suggestions.get(material.id)}
+              pending={!editor.checking && !editor.sourceFailed && !sources.has(material.id)}
               used={adopted.has(material.id)} supplemental={!!sources.get(material.id)?.profile_ref && !adopted.has(material.id) && usedProfiles.has(sources.get(material.id)!.profile_ref)}
               canAdd={doc.paragraphs.length < 256} canReplace={replacementTargets.length > 0} previousText={oldText[material.id]}
               onApply={apply} onReplace={setReplacement} onChange={change => changeMaterial(material.id, change)}
@@ -313,7 +338,9 @@ ${combinationText}` },
         </div>
       </section>
     </div>
-    {sourceId && <SourceDetails source={sources.get(sourceId)} checking={editor.checking} domain={domain} plan={planId} onClose={() => setSourceId(null)} />}
+    {sourceId && <SourceDetails source={sources.get(sourceId)} checking={editor.checking}
+      pending={!editor.sourceFailed && !sources.has(sourceId) && doc.materials.some(material => material.id === sourceId)}
+      domain={domain} plan={planId} onClose={() => setSourceId(null)} />}
     {replacement && <WritingDialog title="替换已有段落" onClose={() => setReplacement(null)}>
       <p>请选择要换掉的一段。采用后的内容可以继续编辑。</p>
       {sources.get(replacement.id)?.state === 'available' ? <blockquote className={styles.quote}>{replacement.text}</blockquote> : <p>来源暂不可用，无法替换。</p>}
@@ -342,23 +369,27 @@ ${combinationText}` },
   </>;
 }
 
-function MaterialCard({ material, source, suggestion, used, supplemental, canAdd, canReplace, previousText,
+function MaterialCard({ material, source, suggestion, pending, used, supplemental, canAdd, canReplace, previousText,
   onApply, onReplace, onChange, onSource, onHide, onRemove, onCompose }: {
-  material: Material; source?: Resolved; suggestion?: Suggestion; used: boolean; supplemental: boolean;
+  material: Material; source?: Resolved; suggestion?: Suggestion; pending: boolean; used: boolean; supplemental: boolean;
   canAdd: boolean; canReplace: boolean; previousText?: string; onApply: (adoption: Adoption) => void; onReplace: (adoption: Adoption) => void;
   onChange: (change: Partial<Material>) => void; onSource: () => void; onHide: () => void; onRemove: () => void; onCompose: (active: boolean) => void;
 }) {
   const available = source?.state === 'available';
   const reference = material.usage === 'reference_only' || source?.expression_only;
   const slot = material.slot ?? suggestion?.slot ?? (reference ? 'reference' : 'body');
-  const rawAllowed = available && !reference && material.source.kind !== 'work' && suggestion?.mode !== 'check' && !!source.text;
+  const selectionQuote = material.source.kind === 'selection_fragment' && material.source.slot_key === 'quote';
+  const quote = source && (selectionQuote ? verifiedQuoteOpening(source) : source.text);
+  const rawAllowed = available && !reference && material.source.kind !== 'work' && suggestion?.mode !== 'check' && !!quote;
   const recommended = suggestion?.mode !== 'check' && (!reference || suggestion?.mode === 'reference') ? suggestion?.text : undefined;
-  const arrangement = available ? previousText || recommended : undefined;
+  const reusablePrevious = reference ? undefined : previousText;
+  const arrangement = available ? reusablePrevious || recommended : undefined;
   const adoption = arrangement?.trim() ? { id: material.id, text: arrangement, slot } : null;
   // Only the suggested adaptation is a storyboard. The selected quote keeps its own role.
   const rawSlot: Slot = material.slot ?? (material.source.kind === 'reader_quote' && slot === 'visual' ? 'body' : slot);
-  const raw = rawAllowed ? { id: material.id, text: source.text!, slot: rawSlot } : null;
-  const title = available ? source.title || materialLabel(material) : '来源暂不可用';
+  const raw = rawAllowed ? { id: material.id, text: quote, slot: rawSlot } : null;
+  const rawLabel = material.source.kind === 'reader_quote' || selectionQuote ? '只用原话' : '采用选题素材';
+  const title = available ? source.title || materialLabel(material) : pending ? '等待保存时核对来源' : '来源暂不可用';
   return <article className={styles.card} tabIndex={-1} data-writing-material={material.id} aria-label={title}>
     <div className={styles.rowHeader}>
       <span className={styles.status}>{used ? '已采用' : supplemental ? '同篇补充' : reference ? '表达参考' : '备选素材'} · {materialLabel(material)}</span>
@@ -378,8 +409,8 @@ function MaterialCard({ material, source, suggestion, used, supplemental, canAdd
         placeholder="记下这张素材怎么用" onChange={event => onChange({ note: event.target.value })} />
     </label>}
     <div className={styles.actions}>
-      {!used && adoption && <ActionButton size="compact" variant="primary" disabled={!canAdd} onClick={() => onApply(adoption)}>{previousText ? '恢复上次写法' : '采用写法'}</ActionButton>}
-      {!used && raw && <ActionButton size="compact" variant={adoption ? 'outline' : 'primary'} disabled={!canAdd} onClick={() => onApply(raw)}>只用原话</ActionButton>}
+      {!used && adoption && <ActionButton size="compact" variant="primary" disabled={!canAdd} onClick={() => onApply(adoption)}>{reusablePrevious ? '恢复上次写法' : '采用写法'}</ActionButton>}
+      {!used && raw && <ActionButton size="compact" variant={adoption ? 'outline' : 'primary'} disabled={!canAdd} onClick={() => onApply(raw)}>{rawLabel}</ActionButton>}
       {!used && available && <ActionButton size="compact" variant="quiet" disabled={!canAdd} onClick={() => onApply({ id: material.id, text: '', slot })}>自己安排</ActionButton>}
       {!used && canReplace && (adoption || raw) && <ActionButton size="compact" variant="outline" onClick={() => onReplace((adoption ?? raw)!)}>替换已有段落</ActionButton>}
       {!used && <ActionButton size="compact" variant="quiet" onClick={onRemove}>移出这篇</ActionButton>}

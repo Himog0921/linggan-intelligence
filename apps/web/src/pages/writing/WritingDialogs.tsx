@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { create as createMemberWork } from '../workbench/memberWorkbenchApi';
 import { create as createAdminWork } from '../workbench/workbenchApi';
 import { newDocument } from '../workbench/workbenchModel';
-import type { Plan, Resolved } from './api';
-import { discoverUrl } from './selection';
+import type { Plan, Resolved, WritingEvidence } from './api';
+import { EvidenceCard } from '../insights/TopicEvidence';
+import { useDiscoveryReturn } from '../insights/discoveryReturn';
 import { hasStatus, writingError } from './presentation';
 import styles from './Writing.module.css';
 
@@ -35,24 +36,50 @@ export function WritingDialog({ title, onClose, busy = false, children }: {
   </dialog>;
 }
 
-export function SourceDetails({ source, checking, domain, plan, onClose }: {
-  source: Resolved | undefined; checking: boolean; domain: string; plan: string; onClose: () => void;
+function WritingEvidenceCard({ evidence, domain, plan }: { evidence: WritingEvidence; domain: string; plan: string }) {
+  const navigate = useNavigate();
+  const destination = useDiscoveryReturn(domain, plan, evidence.profile ?? undefined);
+  return <EvidenceCard evidence={evidence} openSource={() => void navigate(destination.to, { state: destination.state })} />;
+}
+
+export function SourceDetails({ source, checking, pending, domain, plan, onClose }: {
+  source: Resolved | undefined; checking: boolean; pending?: boolean; domain: string; plan: string; onClose: () => void;
 }) {
   const ref = source?.profile_ref;
-  const destination = ref ? `${discoverUrl(domain, plan)}&${new URLSearchParams({ note: ref })}` : null;
+  const destination = useDiscoveryReturn(domain, plan, ref ?? undefined);
+  const hasEvidence = !!source?.evidence?.length;
+  const showsExcerpt = source?.evidence?.some(entry => entry.quote?.trim() === source.text?.trim());
   return <WritingDialog title="素材出处" onClose={onClose}>
     {checking ? <p role="status">正在核对来源…</p> : source?.state === 'available' ? <div className={styles.sourceBlock}>
       {source.title && <h3>{source.title}</h3>}
-      {source.text && <blockquote>{source.text}</blockquote>}
+      {source.text && !showsExcerpt && source.text !== source.editorial_use && <>
+        <h4>素材内容</h4>
+        <blockquote>{source.text}</blockquote>
+      </>}
+      {hasEvidence && <>
+        <h4>可核对依据</h4>
+        <ul className={styles.materialList} aria-label="可核对依据">
+          {source.evidence?.map(evidence => <li key={evidence.ref + ':' + evidence.role}>
+            <WritingEvidenceCard evidence={evidence} domain={domain} plan={plan} />
+          </li>)}
+        </ul>
+      </>}
       {source.context && <details><summary>看已采上下文</summary><p>{source.context}</p></details>}
-      {source.editorial_use && <p>{source.editorial_use}</p>}
-      {source.limits && <p>{source.limits}</p>}
-      {destination && <Link to={destination}>在发现页查看原作品</Link>}
-    </div> : <p role="status">来源暂不可用。可以保留这项记录，并继续编辑自己的内容。</p>}
+      {source.editorial_use && <>
+        <h4>编辑建议</h4>
+        <p>{source.editorial_use}</p>
+      </>}
+      {source.limits && <>
+        <h4>使用限制</h4>
+        <p>{source.limits}</p>
+      </>}
+      {ref && !hasEvidence && <Link {...destination}>在发现页查看原作品</Link>}
+    </div> : <p role="status">{pending ? '等待保存时核对来源。' : '来源暂不可用。可以保留这项记录，并继续编辑自己的内容。'}</p>}
   </WritingDialog>;
 }
 
 export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; role: string; onClose: () => void; onWrite: () => void }) {
+  const { state } = useLocation();
   const [title, setTitle] = useState(plan.title);
   const [include, setInclude] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -79,8 +106,12 @@ export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; ro
   };
   return <WritingDialog title="另存成稿" busy={busy || !!command.current} onClose={onClose}>
     {work ? <>
-      <p role="status">已建立运营稿件。原写案仍在我的写作。</p>
-      <Link to={`/ops/creation?${new URLSearchParams({ domain: plan.domain_ref, work, view: 'body' })}`}>打开运营稿件</Link>
+      <p role="status">已建立运营稿件。</p>
+      <div className={styles.actions}>
+        <Link to={`/ops/creation?${new URLSearchParams({ domain: plan.domain_ref, work, view: 'body' })}`}
+          state={{ originalWriting: { domain: plan.domain_ref, plan: plan.plan_ref, work }, discovery: state?.discovery }}>打开运营稿件</Link>
+        <ActionButton variant="quiet" onClick={onClose}>回原写案</ActionButton>
+      </div>
     </> : <>
       {authored.length ? <p>默认只带标题。可以勾选自写正文。素材、原话和出处留在个人写案里。</p> : <>
         <p>当前只会带入标题。改写过的素材段仍与出处一起保留在写案里。</p>

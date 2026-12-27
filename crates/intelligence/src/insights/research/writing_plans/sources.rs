@@ -80,6 +80,7 @@ pub(super) async fn resolve(
         }
     }
 
+    let mut fragment_profiles = Vec::new();
     for (topic, items) in topics {
         let pins: Vec<_> = items.iter().map(|(_, pin)| pin.clone()).collect();
         let existing: Vec<_> = previous
@@ -100,12 +101,33 @@ pub(super) async fn resolve(
             else {
                 continue;
             };
-            let mut resolved = Resolved::available(doc.materials[index].id, Some(fragment.profile));
-            resolved.title = Some(fragment.label.to_owned());
+            let mut resolved = Resolved::available(doc.materials[index].id, fragment.profile);
+            if let Some(profile) = fragment.profile {
+                fragment_profiles.push((index, profile));
+            }
             resolved.text = Some(fragment.text);
+            resolved.evidence = fragment.evidence;
+            resolved.editorial_use = fragment.editorial_use;
             resolved.expression_only = fragment.reference_only;
             resolved.limits = fragment.limits;
             sources[index] = resolved;
+        }
+    }
+    if !fragment_profiles.is_empty() {
+        let profiles: Vec<_> = fragment_profiles
+            .iter()
+            .map(|(_, profile)| *profile)
+            .collect();
+        let titles: BTreeMap<Uuid, String> = sqlx::query_as(
+            "SELECT profile_ref,title FROM insights_reading WHERE profile_ref=ANY($1) AND title IS NOT NULL",
+        )
+        .bind(profiles)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .collect();
+        for (index, profile) in fragment_profiles {
+            sources[index].title = titles.get(&profile).cloned();
         }
     }
     Ok(sources)
@@ -190,6 +212,7 @@ async fn quote(
     resolved.title = text(&read["work_title"]);
     resolved.text = text(&quote["quote"]);
     resolved.context = text(&quote["context"]);
+    resolved.evidence.extend(quote.get("evidence").cloned());
     let uses = read["uses"].as_array().into_iter().flatten();
     resolved.editorial_use = uses.clone().find_map(|usage| text(&usage["editorial_use"]));
     resolved.limits = uses.filter_map(|usage| text(&usage["limits"])).next();

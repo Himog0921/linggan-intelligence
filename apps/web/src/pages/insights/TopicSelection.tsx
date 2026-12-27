@@ -10,10 +10,10 @@ import {
   readSelection, requestSelectionResearch, saveSelection, type Selection, type SelectionFragment,
   type SelectionInput, type SelectionPlan,
 } from './selectionsApi';
-import type { TopicDetail } from './topicsApi';
+import { topicCanStart, type TopicDetail } from './topicsApi';
 import type { Picked } from '../writing/api';
 import { WritingEntryContext } from './writingEntryContext';
-import { PickWritingSource } from './WritingEntry';
+import { PickWritingSource, WritingNavigation } from './WritingEntry';
 import s from './TopicBrowser.module.css';
 
 const slots = {
@@ -43,25 +43,30 @@ function describeItem(item: SelectionInput, data: Selection) {
   const pin = data.items.find(entry => sameFragment(entry, item));
   return {
     fragment, plan,
-    title: fragment?.label ?? pin?.label ?? slotName(item.slot_key),
+    title: fragment?.label ?? pin?.label ?? slotName(item.slot_key) ?? '讲法片段',
     text: fragment?.text ?? (pin?.state === 'available' ? pin.text : null),
     evidence: fragment?.evidence ?? (pin?.state === 'available' ? pin.evidence : []),
     available: !!fragment || pin?.state === 'available',
+    historical: !fragment && pin?.state === 'available',
   };
 }
 
 export function TopicSelection(props: Props) {
   const [open, setOpen] = useState<boolean | null>(null);
   const id = useId();
+  const archived = props.topic.status === 'archived';
+  const startable = topicCanStart(props.topic);
   return <section className={s.panel} aria-labelledby={id + '-title'}>
     <header className={s.sectionHeading}>
-      <h3 id={id + '-title'}>本篇材料</h3>
-      <ActionButton size="compact" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-        {open ? '收起个人组合' : props.topic.onHold ? '打开个人组合' : '选讲法开写案'}
+      <h3 id={id + '-title'}>讲法与开案材料</h3>
+      <ActionButton size="compact" variant={!open && startable ? 'ink' : 'outline'}
+        aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+        {open ? '收起个人组合' : startable ? '选讲法开写案' : archived ? '回看个人组合' : '打开个人组合'}
       </ActionButton>
     </header>
-    {!open && <p className={s.muted}>{props.topic.onHold ? '现有讲法暂缓使用。可核对已有组合，查看上方的复看条件。' :
-        '可用整套讲法，也可以只选几段。'}</p>}
+    {archived ? <p className={s.muted}>已归档的讲法和旧写案可回看。你仍可以自己起题。<WritingNavigation/></p> :
+      !open && <p className={s.muted}>{startable ? '可用整套讲法，也可以只选几段。' :
+        '现有讲法暂缓使用。可核对已有组合，或查看证据缺项。'}</p>}
     <div id={id} hidden={!open}>
       {open !== null && <SelectionEditor {...props}/>}
     </div>
@@ -115,21 +120,21 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
   const current = draft ?? { version: data.version, plan: data.items[0]?.plan_ref ?? null, items: data.items };
   const plan = data.options.find(option => option.ref === current.plan);
   const conflict = draft !== null && (draft.version !== data.version || conflictVersion !== null);
-  const canSave = data.actions.includes('save');
-  const canRegister = data.actions.includes('request_research');
+  const archived = topic.status === 'archived';
+  const startable = topicCanStart(topic);
+  const canSave = !archived && data.actions.includes('save');
+  const canRegister = !archived && data.actions.includes('request_research');
   const sendable = current.items.every(item => describeItem(item, data).available ||
     data.items.some(saved => sameFragment(saved, item)));
 
-  const picked = current.items.flatMap((item): Picked[] => {
-    const part = describeItem(item, data);
-    if (!part.available || !part.text || !part.fragment) return [];
-    return [{
-      source: { kind: 'selection_fragment', topic_ref: topic.ref, plan_ref: item.plan_ref, revision_ref: item.revision_ref,
-        fragment_key: item.fragment_key, slot_key: item.slot_key },
-      label: part.title ?? slotName(item.slot_key) ?? '讲法片段', domain: topic.domain,
-      expressionOnly: !part.evidence.some(evidence => evidence.role === 'support'),
-    }];
-  });
+  const parts = current.items.map(item => ({ item, ...describeItem(item, data) }));
+  const included = parts.filter(part => part.available && !!part.text?.trim());
+  const picked: Picked[] = included.map(({ item, title, evidence }) => ({
+    source: { kind: 'selection_fragment', topic_ref: topic.ref, plan_ref: item.plan_ref, revision_ref: item.revision_ref,
+      fragment_key: item.fragment_key, slot_key: item.slot_key },
+    label: title, domain: topic.domain,
+    expressionOnly: !evidence.some(entry => entry.role === 'support'),
+  }));
   function update(value: Draft) {
     setReceipt(null);
     save.reset();
@@ -184,33 +189,45 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
     </section>}
     {data.options.length > 0 && <div className={s.planGrid} aria-label="可选讲法">
       {data.options.map(option => <article key={option.ref} className={s.plan}>
-        <span className={s.badge}>{planStates[option.state]}</span>
+        <span className={s.badge}>{archived ? '已归档讲法' : planStates[option.state]}</span>
         <h4>{option.angle}</h4>
-        <ActionButton size="compact" variant={current.plan === option.ref ? 'ink' : 'outline'}
+        {!archived && <ActionButton size="compact" variant={current.plan === option.ref ? 'ink' : 'outline'}
           aria-pressed={current.plan === option.ref} aria-label={'选用讲法《' + option.angle + '》'}
           disabled={conflict || !canSave || !option.fragments.length || save.isPending}
-          onClick={() => choosePlan(option)}>{current.plan === option.ref ? '重新选用这套讲法' : '选用这套讲法'}</ActionButton>
+          onClick={() => choosePlan(option)}>{current.plan === option.ref ? '重新选用这套讲法' : '选用这套讲法'}</ActionButton>}
       </article>)}
     </div>}
     {data.options.length === 0 && <p className={s.muted}>目前没有可选的写案讲法。你可以回查证据或查看缺项。</p>}
-    {(current.items.length > 0 || plan) && <fieldset disabled={!canSave || save.isPending || conflict}
+    {(current.items.length > 0 || plan) && <fieldset disabled={!archived && (!canSave || save.isPending || conflict)}
       className={s.editor}>
       <legend>我的组合</legend>
-      {writing && writing.targetDomain === topic.domain && !topic.onHold && picked.length > 0 && <>
-        <ActionButton variant="ink" busy={writing.busy} onClick={() => void writing.enter(topic.decision.slice(0, 200), undefined, picked)}>
-          用这 {picked.length} 项开新写案
-        </ActionButton>
-        {picked.length !== current.items.length && <p>待核对的片段留在当前组合里。</p>}
-        {!!writing.error && <InlineNotice tone="error">{failure(writing.error)}</InlineNotice>}
+      {writing && writing.targetDomain === topic.domain && startable && <>
+        <section className={s.openWriting} aria-label="开案材料">
+          <p>已选 {parts.length} 项，可带入 {picked.length} 项。</p>
+          {picked.length > 0 && <>
+            <ActionButton variant="ink" busy={writing.busy}
+              onClick={() => void writing.enter(topic.decision.slice(0, 200), undefined, picked)}>
+              用这 {picked.length} 项开新写案
+            </ActionButton>
+            <details className={s.subsection}>
+              <summary>预览将带入的材料</summary>
+              <ol>{included.map(part => <li key={part.item.revision_ref + part.item.fragment_key}>
+                <strong>{part.title}{part.historical && ' · 已核对旧版本'}</strong><p>{part.text}</p>
+              </li>)}</ol>
+            </details>
+          </>}
+          {picked.length < parts.length && <p className={s.muted}>来源失效或内容待核的片段会留在个人组合中。</p>}
+          {!!writing.error && <InlineNotice tone="error">{failure(writing.error)}</InlineNotice>}
+        </section>
       </>}
       <ol className={s.selectionItems}>
         {current.items.map((item, index) => <SelectionLine key={JSON.stringify([item.plan_ref, item.revision_ref, item.slot_key, item.fragment_key])}
-          topic={topic} data={data} item={item} openSource={openSource} plan={plan} index={index} size={current.items.length}
+          topic={topic} editable={!archived} data={data} item={item} openSource={openSource} plan={plan} index={index} size={current.items.length}
           items={current.items} move={move} replace={value => update({
             ...current, items: current.items.map((existing, at) => at === index ? value : existing),
           })} remove={() => update({ ...current, items: current.items.filter((_, at) => at !== index) })}/>)}
       </ol>
-      {plan && <AddMaterial plan={plan} items={current.items} choose={fragment =>
+      {plan && !archived && <AddMaterial plan={plan} items={current.items} choose={fragment =>
         update({ ...current, items: [...current.items, toInput(plan, fragment)] })}/>}
     </fieldset>}
     {draft && !sendable && <InlineNotice>本地新增的材料已变化，可替换或移除后保存。</InlineNotice>}
@@ -269,8 +286,8 @@ function CompareItems({ title, version, items, data }: {
   </section>;
 }
 
-function SelectionLine({ topic, item, index, size, plan, data, items, openSource, move, replace, remove }: {
-  topic: TopicDetail; item: SelectionInput; index: number; size: number; items: SelectionInput[];
+function SelectionLine({ topic, editable, item, index, size, plan, data, items, openSource, move, replace, remove }: {
+  topic: TopicDetail; editable: boolean; item: SelectionInput; index: number; size: number; items: SelectionInput[];
   plan: SelectionPlan | undefined; data: Selection; openSource: (profile: string) => void;
   move: (from: number, to: number) => void; replace: (item: SelectionInput) => void; remove: () => void;
 }) {
@@ -282,20 +299,21 @@ function SelectionLine({ topic, item, index, size, plan, data, items, openSource
   return <li className={s.selectionLine}>
     <header className={s.sectionHeading}>
       <h4>{slotName(item.slot_key)}{current.title !== slotName(item.slot_key) && <> · {current.title}</>}</h4>
-      <div className={s.orderActions} aria-label={slotName(item.slot_key) + '的排序'}>
+      {editable && <div className={s.orderActions} aria-label={slotName(item.slot_key) + '的排序'}>
         <ActionButton size="compact" variant="quiet" disabled={index === 0} onClick={() => move(index, index - 1)}>上移</ActionButton>
         <ActionButton size="compact" variant="quiet" disabled={index + 1 === size} onClick={() => move(index, index + 1)}>下移</ActionButton>
         <ActionButton size="compact" variant="quiet" onClick={remove}>移除</ActionButton>
-      </div>
+      </div>}
     </header>
-    {current.available && current.text && !topic.onHold && <PickWritingSource item={{
+    {current.historical && <p className={s.muted}>已核对旧版本</p>}
+    {current.available && current.text?.trim() && topicCanStart(topic) && <PickWritingSource item={{
       source: { kind: 'selection_fragment', topic_ref: topic.ref, plan_ref: item.plan_ref, revision_ref: item.revision_ref,
         fragment_key: item.fragment_key, slot_key: item.slot_key },
       label: current.title ?? '讲法片段', domain: topic.domain,
       expressionOnly: !current.evidence.some(evidence => evidence.role === 'support'),
       topicHints: [{ ref: topic.ref, decision: topic.decision }],
-    }} label="选这段写法" selectedLabel="已选这段" referenceLabel="选为参考"/>}
-    {current.text ? <p>{current.text}</p> : <p className={s.muted}>这一处的来源待核或已不可用。</p>}
+    }} label="加入待用" selectedLabel="已加入待用" referenceLabel="加入待用作参考"/>}
+    {current.text?.trim() ? <p>{current.text}</p> : <p className={s.muted}>{current.available ? '内容待核，暂不能带入。' : '来源待核或已不可用，暂不能带入。'}</p>}
     {!!current.evidence.length && <details className={s.subsection}>
       <summary>回查这项材料</summary>
       <ul className={s.stackList}>{current.evidence.map(item => <li key={item.ref + item.role}>
@@ -311,7 +329,7 @@ function SelectionLine({ topic, item, index, size, plan, data, items, openSource
         回查跨篇来源
       </ActionButton>}
     </div>)}
-    <div className={s.editFields}>
+    {editable ? <div className={s.editFields}>
       {plan && others.some(fragment => fragment.key !== key) && <div className={s.formField}>
         <label htmlFor={id + '-swap'}>替换{slotName(item.slot_key)}</label>
         <select id={id + '-swap'} value={key} onChange={event => {
@@ -327,7 +345,7 @@ function SelectionLine({ topic, item, index, size, plan, data, items, openSource
         <input id={id} value={item.note ?? ''} maxLength={1000} onChange={event =>
           replace({ ...item, note: event.target.value || null })}/>
       </div>
-    </div>
+    </div> : item.note && <p className={s.muted}>批注 · {item.note}</p>}
   </li>;
 }
 

@@ -65,6 +65,8 @@ struct Resolved {
     title: Option<String>,
     text: Option<String>,
     context: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    evidence: Vec<serde_json::Value>,
     profile_ref: Option<Uuid>,
     editorial_use: Option<String>,
     limits: Option<String>,
@@ -79,6 +81,7 @@ impl Resolved {
             title: None,
             text: None,
             context: None,
+            evidence: Vec::new(),
             profile_ref: None,
             editorial_use: None,
             limits: None,

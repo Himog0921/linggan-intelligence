@@ -164,6 +164,12 @@
 .formField > label > button { display: block; margin-top: var(--lgi-space-1); }
 .plan { justify-items: start; }
 .editor { margin: 0; padding: 0; min-width: 0; border: 0; }
+.openWriting {
+  padding: var(--lgi-space-3);
+  border: var(--lgi-action-border-width) solid var(--lgi-hairline);
+  background: var(--lgi-canvas-low);
+}
+.openWriting p { margin: var(--lgi-space-2) 0; }
 .editor legend { font-weight: var(--lgi-weight-semibold); padding: 0; }
 .selectionLine > * + *, .editor > .formField, .crossWork { margin-top: var(--lgi-space-2); }
 .selectionLine .subsection { border: 0; padding-top: 0; }

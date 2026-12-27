@@ -121,11 +121,11 @@ it('查找五类材料，寻找相反情况，单句收藏和撤回经回执后�
   fireEvent.click(button('找相反情况'));
   await waitFor(() => expect(urlOf(send.mock.lastCall![0]).searchParams.get('counter')).toBe('true'));
   expect(await screen.findByText(quote)).toBeVisible();
-  fireEvent.click(button('留这句'));
-  expect(await screen.findByRole('button', { name: '取消留句' })).toBeVisible();
+  fireEvent.click(button('收藏原话'));
+  expect(await screen.findByRole('button', { name: '取消收藏原话' })).toBeVisible();
   fireEvent.click(button('本人材料收藏'));
   await waitFor(() => expect(urlOf(send.mock.lastCall![0]).searchParams.get('bookmarked')).toBe('true'));
-  fireEvent.click(await screen.findByRole('button', { name: '取消留句' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取消收藏原话' }));
   expect(await screen.findByText('当前范围没有可查看的本人材料收藏。')).toBeVisible();
   expect(send.mock.calls.filter(([path]) => path.includes('/bookmark?')).map(([, init]) => init?.method)).toEqual(['PUT', 'DELETE']);
 });

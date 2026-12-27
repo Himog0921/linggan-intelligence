@@ -1,5 +1,6 @@
 import { decode, list, num, obj, optBool, optStr, ShapeError, str, type Json } from '../../shared/decode';
 import { isRecord, requestJson } from '../../shared/api';
+import { topicEvidence, type TopicEvidence } from '../insights/topicsApi';
 
 export type Source = {kind:'work';profile_ref:string;evaluation_ref:string}
  | {kind:'reader_quote';material_ref:string;revision_ref:string;evidence_ref:string}
@@ -9,7 +10,8 @@ export interface Material {id:string; source:Source; usage:'candidate'|'adopted'
 export interface Paragraph {id:string;text:string;material_id?:string|null}
 export interface PlanDocument {paragraphs:Paragraph[]; materials:Material[]; layout:Record<string,{x:number;y:number}>}
 export interface Summary {plan_ref:string;domain_ref:string;revision:number;title:string;updated_at:string}
-export interface Resolved {material_id:string;state:'available'|'unavailable';title:string|null;text:string|null;context:string|null;profile_ref:string|null;editorial_use?:string|null;limits?:string|null;expression_only?:boolean}
+export type WritingEvidence = TopicEvidence & { kind: string | null };
+export interface Resolved {material_id:string;state:'available'|'unavailable';title:string|null;text:string|null;context:string|null;profile_ref:string|null;editorial_use?:string|null;limits?:string|null;expression_only?:boolean;evidence?:WritingEvidence[]}
 export interface Plan extends Summary {document:PlanDocument;sources:Resolved[]}
 export type Picked = {source:Source;label:string;domain?:string;expressionOnly?:boolean;topicHints?: {ref:string;decision:string}[]}
 export const writingUrl=(domain:string,id?:string)=>'/ops/creation?'+new URLSearchParams({view:'writing',domain,...(id?{plan:id}:{})}).toString();
@@ -48,7 +50,8 @@ function resolved(row:Json):Resolved {
   const state = str(row,'state');
   if (state!=='available' && state!=='unavailable') throw new ShapeError('state');
   return {material_id:id(row,'material_id'),state,title:optStr(row,'title'),text:optStr(row,'text'),context:optStr(row,'context'),
-    profile_ref:optStr(row,'profile_ref'),editorial_use:optStr(row,'editorial_use'),limits:optStr(row,'limits'),expression_only:optBool(row,'expression_only')??undefined};
+    profile_ref:optStr(row,'profile_ref'),editorial_use:optStr(row,'editorial_use'),limits:optStr(row,'limits'),expression_only:optBool(row,'expression_only')??undefined,
+    evidence:row.evidence==null?undefined:list(row,'evidence',entry=>({...topicEvidence(entry),kind:optStr(entry,'kind')}))};
 }
 
 export function parsePlan(value:unknown,ref:string):Plan {

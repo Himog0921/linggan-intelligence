@@ -73,6 +73,23 @@
 .selectionBar:has(.titleChooser), .selectionBar:has(.plans) { width: var(--lgi-cr-inspector-width); }
 .titleChooser button, .plans button { white-space: normal; height: auto; text-align: left; overflow-wrap: anywhere; }
 .titleChooser, .titleChooser > * { max-width: 100%; min-width: 0; }
+.topicChoices { display: grid; gap: var(--lgi-space-2); margin-top: var(--lgi-space-2); }
+.titleChooser .titleChoice[data-action-button][data-size],
+.fullLabel[data-action-button][data-variant] {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--lgi-action-height);
+  padding-block: var(--lgi-space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.titleChooser .titleChoice[data-action-button][data-size] {
+  width: 100%;
+  justify-content: start;
+  min-height: var(--lgi-action-compact-height);
+}
+.titleChoice > span:last-child, .fullLabel > span:last-child { display: block; min-width: 0; }
 @media (max-width: 820px) {
   .selectionBar { inset-inline: var(--lgi-space-2); max-width: calc(100% - var(--lgi-space-4)); bottom: max(var(--lgi-space-2), env(safe-area-inset-bottom)); padding: var(--lgi-space-2); }
   .selectionActions { gap: var(--lgi-space-1); }

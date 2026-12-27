@@ -53,6 +53,8 @@ pub(super) struct Fragment {
     label: &'static str,
     text: String,
     evidence: Vec<Value>,
+    #[serde(skip)]
+    editorial_suggestion: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cross_work_changes: Vec<CrossWork>,
 }
@@ -114,6 +116,7 @@ impl Item<'_> {
 
 #[derive(Default)]
 pub(super) struct Catalog {
+    pub archived: bool,
     pub domain: Uuid,
     pub options: Vec<Plan>,
     pub gaps: Vec<Gap>,
@@ -150,9 +153,10 @@ impl Catalog {
 }
 
 pub(in crate::insights::research) struct WritingFragment {
-    pub profile: Uuid,
-    pub label: &'static str,
+    pub profile: Option<Uuid>,
     pub text: String,
+    pub evidence: Vec<Value>,
+    pub editorial_use: Option<String>,
     pub reference_only: bool,
     pub expression_only: bool,
     pub limits: Option<String>,
@@ -189,24 +193,22 @@ impl Catalog {
         let profile = fragment
             .evidence
             .iter()
-            .find_map(|entry| entry["profile_ref"].as_str()?.parse().ok())
-            .unwrap_or(plan.profile_ref);
+            .find_map(|entry| entry["profile_ref"].as_str()?.parse().ok());
         let guidance = fragment
             .cross_work_changes
-            .first()
-            .map(|change| change.changed.as_str())
-            .or_else(|| {
-                reference_only.then(|| {
-                    if fragment
-                        .evidence
-                        .iter()
-                        .any(|item| item["role"] == "counter")
-                    {
-                        "只作为独立反例对照。"
-                    } else {
-                        "只参考表达或适用边界。"
-                    }
-                })
+            .iter()
+            .map(|change| change.changed.as_str());
+        let reference_limit =
+            (reference_only && fragment.cross_work_changes.is_empty()).then(|| {
+                if fragment
+                    .evidence
+                    .iter()
+                    .any(|item| item["role"] == "counter")
+                {
+                    "只作为独立反例对照。"
+                } else {
+                    "只参考表达或适用边界。"
+                }
             });
         let plan_limits = plan
             .fragments
@@ -219,7 +221,7 @@ impl Catalog {
             .map(|part| part.text.as_str());
         let mut seen = BTreeSet::new();
         let lines: Vec<_> = guidance
-            .into_iter()
+            .chain(reference_limit)
             .chain(plan_limits)
             .flat_map(str::lines)
             .map(str::trim)
@@ -227,8 +229,10 @@ impl Catalog {
             .collect();
         Some(WritingFragment {
             profile,
-            label: fragment.label,
             text: fragment.text.clone(),
+            evidence: fragment.evidence.clone(),
+            editorial_use: (expression_only && fragment.editorial_suggestion)
+                .then(|| fragment.text.clone()),
             reference_only,
             expression_only,
             limits: (!lines.is_empty()).then(|| lines.join("\n")),
@@ -263,6 +267,7 @@ pub(super) async fn load(
     let profiles: BTreeSet<_> = current.iter().map(|a| a.profile_ref).collect();
     let profile_refs: Vec<_> = profiles.iter().copied().collect();
     let mut catalog = Catalog {
+        archived: info["status"] == "archived",
         domain,
         profiles,
         ..Default::default()
@@ -346,6 +351,12 @@ pub(super) async fn load(
         &mut catalog,
     )
     .await?;
+    // Archiving closes new choices. Existing pins stay readable through
+    // the same evidence checks as other historical fragments.
+    if catalog.archived {
+        catalog.options.clear();
+        catalog.gaps.clear();
+    }
     Ok(catalog)
 }
 
@@ -664,14 +675,6 @@ fn proof(
     }
 }
 
-fn citation(id: Uuid, role: &str, entry: &Evidence) -> Value {
-    json!({
-        "evidence_ref":id,"profile_ref":entry.profile,"quote":entry.source.text.as_ref().map(|text| &text["quote"]),
-        "role":role,"source_version":entry.details["source_version"],"text_location":entry.source.text,
-        "image_location":entry.source.image,
-    })
-}
-
 fn fragment(
     graph: &Graph<'_>,
     support: &BTreeSet<Contribution>,
@@ -691,9 +694,10 @@ fn fragment(
             .iter()
             .filter_map(|entry| {
                 let live = graph.evidence.get(&entry.evidence)?;
-                Some(citation(entry.evidence, &entry.role, live))
+                Some(read::citation(entry.evidence, &entry.role, live))
             })
             .collect(),
+        editorial_suggestion: false,
         cross_work_changes: vec![],
     })
 }
@@ -897,6 +901,7 @@ fn add_asset(
         let Some(mut fragment) = fragment(graph, &support, &key, slot, part.text) else {
             continue;
         };
+        fragment.editorial_suggestion = part.claim_kind == "editorial_suggestion";
         if foreign {
             fragment.cross_work_changes.push(CrossWork {
                 profile_ref: profile,
@@ -967,6 +972,7 @@ fn reviewed_plan(
             let expression = matches!(slot, "title" | "visual" | "alternative");
             let support = proof(graph, row, part.key, expression, pinned);
             let mut fragment = fragment(graph, &support, part.key, slot, part.text)?;
+            fragment.editorial_suggestion = part.claim_kind == "editorial_suggestion";
             if let Ok(records) = serde_json::from_value::<Vec<CrossWork>>(
                 defined["cross_work_changes"][part.key].clone(),
             ) {

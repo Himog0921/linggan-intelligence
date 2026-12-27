@@ -33,7 +33,8 @@
   padding: var(--lgi-space-4);
   background: var(--lgi-canvas);
 }
-.listRow time, .moment { color: var(--lgi-muted); font-variant-numeric: tabular-nums; }
+.listMeta { display: flex; flex-wrap: wrap; gap: var(--lgi-space-2) var(--lgi-space-3); }
+.listRow time, .listMeta, .moment { color: var(--lgi-muted); font-variant-numeric: tabular-nums; }
 .listRow a { overflow-wrap: anywhere; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--lgi-space-6); margin-block-start: var(--lgi-space-4); }
 .canvas { min-width: 0; align-self: start; position: sticky; top: 0; }

@@ -88,6 +88,9 @@ pub(in crate::insights::research) async fn writing_fragments(
         catalog.domain,
         pins.iter()
             .map(|pin| {
+                if catalog.archived && !existing.iter().any(|old| old.same_fragment(pin)) {
+                    return None;
+                }
                 catalog.writing_fragment(
                     pin,
                     can_use_history(pin),

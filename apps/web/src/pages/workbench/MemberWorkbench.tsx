@@ -4,6 +4,7 @@ import { Link, useBeforeUnload, useBlocker, useNavigate, useSearchParams } from 
 import { ActionButton } from '../../shared/ActionButton';
 import { ApiError } from '../../shared/api';
 import { OpsFrame } from '../ops/OpsFrame';
+import { OriginalWritingLink } from './OriginalWritingLink';
 import { OpsScopePicker } from '../ops/OpsScopePicker';
 import { CreationPublicationButton } from './CreationPublicationButton';
 import { creationPublicationHref } from '../ops/api';
@@ -90,7 +91,7 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
   return <OpsFrame section="creation" domain={domain} restricted creationPageKey={section} onNavigate={href => { void navigate(href); }}
     scope={<OpsScopePicker creation options={domains.data ?? []} value={domain} loading={domains.isPending} failed={domains.isError}
       disabled={creating || unconfirmed} onChange={next => { setAssetAccount(null); setParams({ domain: next, section }); }} />}
-    meta={firstAccount ? <ActionButton variant="outline" onClick={() => setAssetAccount(assetAccount ? null : firstAccount.ref)}>账号资产</ActionButton> : null}>
+    meta={<><OriginalWritingLink domain={domain} work={work}/>{firstAccount ? <ActionButton variant="outline" onClick={() => setAssetAccount(assetAccount ? null : firstAccount.ref)}>账号资产</ActionButton> : null}</>}>
     <main className={styles.workspace} aria-label="运营创作">
       {domains.isError ? <p role="alert">创作领域读取失败。</p> : domains.isPending ? <p role="status">正在读取创作领域…</p>
         : !activeDomain ? <section className={styles.library}><h1>选择创作领域</h1><p>从页面上方选择领域，查看稿件或开始写作。</p></section>
@@ -100,7 +101,7 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
           {error ? <p role="alert" className={styles.error}>{error}</p> : null}
           {workspace.isError ? <p role="alert">创作列表暂时无法读取。<ActionButton onClick={() => void workspace.refetch()}>重新读取</ActionButton></p> : null}
           {work ? <>
-            <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>返回我的创作</Link>
+            <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>返回运营稿件</Link>
             {draft.isPending ? <p role="status">正在读取稿件…</p> : draft.isError ? <p role="alert">{errorMessage(draft.error)}</p> :
               draft.data.domainRef !== domain ? <p role="alert">稿件不属于当前领域。</p> :
               <MemberDraft key={work} draft={draft.data} accounts={workspace.data?.accounts ?? []}
@@ -114,9 +115,9 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
               {idea.sourceWithdrawn ? <p>已撤回</p> : null}
               <p>{idea.intent}</p>
             </article>)}
-            <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>去我的创作</Link>
+            <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>去运营稿件</Link>
           </> : <>
-            <h1>我的创作</h1>
+            <h1>运营稿件</h1>
             <CreationNavigationGuard hasPendingCreation={hasPendingCreation} />
             <form className={styles.createForm} onSubmit={event => { event.preventDefault(); void create(); }}>
               <input aria-label="稿件标题" placeholder="稿件标题" value={title} disabled={creating || unconfirmed} onChange={event => setTitle(event.target.value)} />
@@ -148,7 +149,7 @@ function CreationNavigationGuard({ hasPendingCreation }: { hasPendingCreation: (
 
   return blocker.state === 'blocked' ? <div role="alert" className={styles.warning}>
     <p>新建稿件尚未确认，请留在当前页面。</p>
-    <ActionButton onClick={() => blocker.reset()}>留在我的创作</ActionButton>
+    <ActionButton onClick={() => blocker.reset()}>留在运营稿件</ActionButton>
   </div> : null;
 }
 

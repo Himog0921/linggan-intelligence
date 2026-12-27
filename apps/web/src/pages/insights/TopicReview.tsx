@@ -10,7 +10,7 @@ import { Moment } from './Notes';
 import { EvidenceCard } from './TopicEvidence';
 import { TopicQuestions } from './TopicQuestions';
 import { TopicSelection } from './TopicSelection';
-import { feedbackKinds, readTopic, sendTopicFeedback, type FeedbackKind, type TopicDetail, type TopicSummary } from './topicsApi';
+import { feedbackKinds, readTopic, sendTopicFeedback, topicCanStart, type FeedbackKind, type TopicDetail, type TopicSummary } from './topicsApi';
 import s from './TopicBrowser.module.css';
 
 type EvidenceFilter = 'all' | 'counter' | 'multi' | 'discussion';
@@ -32,7 +32,9 @@ export function TopicStatus({ topic }: { topic: TopicSummary }) {
   return <div className={s.toolbar}>
     <span className={s.badge} data-state={topic.status}>{states[topic.status]}</span>
     {topic.leadSource && <span className={s.muted}>{topic.leadSource === 'reader' ? '评论独立发现' : '原作选题'}</span>}
-    {topic.onHold && <strong className={s.muted}>暂缓动笔</strong>}
+    {topic.status !== 'archived' && <strong className={s.muted}>
+      {topic.onHold ? '证据待补 · 暂缓动笔' : topic.status === 'candidate' ? '可选讲法起笔 · 证据仍待补充' : '可选讲法起笔'}
+    </strong>}
   </div>;
 }
 
@@ -60,7 +62,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       <TopicStatus topic={topic}/>
       <div className={s.heroTitle}>
         <h2 ref={title} tabIndex={-1}>{topic.decision}</h2>
-        <ActionButton variant={topic.bookmarked ? 'outline' : 'ink'} aria-pressed={topic.bookmarked} busy={marking} onClick={mark}>
+        <ActionButton variant="outline" aria-pressed={topic.bookmarked} busy={marking} onClick={mark}>
           {topic.bookmarked ? '取消收藏选题' : '收藏选题'}
         </ActionButton>
       </div>
@@ -107,7 +109,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       </section>
       <section className={s.panel} aria-labelledby={id + '-paths'}>
         <h3 id={id + '-paths'}>升格依据</h3>
-        <p className={s.muted}>满足任一路径可升为正式选题。{!topic.onHold && topic.status !== 'archived' && '候选也可先写。'}发言数与人数分别统计。</p>
+        <p className={s.muted}>满足任一路径可升为正式选题。{topicCanStart(topic) && '候选也可先写。'}发言数与人数分别统计。</p>
         <div className={s.pathStack}>
           {topic.paths.map(path => <Path key={path.kind} path={path}
             showEvidence={() => filterEvidence(path.kind)} openSource={openSource}/>)}

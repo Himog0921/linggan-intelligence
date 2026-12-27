@@ -83,6 +83,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--lgi-space-8) var(--lgi-space-5);
 }
+.quoteRail { grid-column: 1 / -1; }
 .card { position: relative; min-width: 0; display: flex; align-items: flex-start; flex-direction: column; gap: var(--lgi-space-2); }
 .card .read { flex: 1; }
 .read {

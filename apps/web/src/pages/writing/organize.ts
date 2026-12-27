@@ -1,7 +1,7 @@
 // Offline editor. Use existing licensed studies and the user's current draft only.
 // These cues describe editorial moves; they never classify a child, account or author.
 import type { Material, Plan, Resolved, Slot } from './api';
-import { readerOpening, readableParagraphs } from './presentation';
+import { readerOpening, readableParagraphs, verifiedQuoteOpening } from './presentation';
 
 export interface Suggestion {
   materialId:string;
@@ -76,8 +76,9 @@ function propose(card:Material,src:Resolved,focus:string,body:string):Suggestion
   if(card.source.kind==='selection_fragment'){
     if(!text)return null;
     const key=card.source.slot_key;
-    const slot=/open|hook|lead/.test(key)?'opening':/image|visual|cover/.test(key)?'visual':/end|close/.test(key)?'ending':/contrast|counter/.test(key)?'contrast':'body';
-    return item(slot,'沿用选题的讲法',text,'从选中的讲法提取，请对照原始依据。','reuse');
+    const slot=/open|hook|lead|^quote$/.test(key)?'opening':/image|visual|cover/.test(key)?'visual':/end|close/.test(key)?'ending':/contrast|counter/.test(key)?'contrast':'body';
+    const excerpt=key==='quote'?verifiedQuoteOpening(src):text;
+    return excerpt?item(slot,'沿用选题的讲法',excerpt,'从选中的讲法提取，请对照原始依据。','reuse'):null;
   }
   if(card.source.kind==='work'){
     if(!hint||duplicate(hint,body)||focus&&!related(hint+' '+(src.title??''),focus))return null;
@@ -134,25 +135,25 @@ export function organize(plan:Plan):Suggestion[]{
   return results;
 }
 
-export function combination(plan:Plan):string|null{
-  const paragraphs=readableParagraphs(plan);
-  const used=plan.sources.filter(s=>s.state==='available'&&paragraphs.some(p=>p.material_id===s.material_id));
-  if(used.length<2)return null;
-  const body=paragraphs.map(p=>p.text).join('\n');
-  const facts=used.filter(s=>!s.expression_only).map(s=>s.text).join('\n');
-  let idea:string|null=null;
-  const hasSequence=/第一张|图一/.test(body)&&/第二张|图二/.test(body);
-  if(hasSequence&&used.some(s=>s.expression_only)){
-    if(!lenses.delivery.test(facts)||/[?？]|结尾|收尾/.test(body))return null;
-    idea='图序已经齐了。结尾可以问，“如果老师临时改了页码，孩子会去哪儿确认？” 把读者遇到的交接困难留给这一问。';
-  }else if(lenses.delivery.test(facts)&&lenses.begin.test(facts)){
-    idea='先问任务在哪看，再示范第一步怎么做。最后一张图留三格，写下任务入口、先做什么、还有什么要确认。';
-  }else if(lenses.homework.test(facts)&&lenses.check.test(facts)){
-    idea='画成两栏，开工前拿出第一项要用的本子，收书包前拿清单逐项核对。结尾问一句，“你家最容易卡在哪一步？”';
-  }else if(lenses.instruction.test(facts)){
-    idea='把老师看到的动作和孩子完成的任务并排。不同发言分开呈现，只核对同一节课的要求与回应。';
-  }else if(used.some(s=>s.expression_only)&&facts.trim()){
-    idea='把开头的具体问题放在封面，第二张拍判断时要看的细节，最后一张留给读者自己核对。画面用自己的示例。';
+export function combination(plan: Plan): { text: string; materialIds: string[] } | null {
+  const paragraphs = readableParagraphs(plan);
+  const used = plan.sources.filter(source => source.state === 'available' && paragraphs.some(part => part.material_id === source.material_id));
+  const body = paragraphs.map(part => part.text).join('\n');
+  const facts = used.filter(source => !source.expression_only && source.text?.trim());
+  const expressions = used.filter(source => source.expression_only && source.editorial_use?.trim());
+  const matches = (lens: RegExp) => facts.filter(source => lens.test(source.text ?? ''));
+  const result = (text: string, ...groups: Resolved[][]) => {
+    if (groups.some(group => !group.length)) return null;
+    const materialIds = Array.from(new Set(groups.flat().map(source => source.material_id)));
+    return materialIds.length >= 2 && !duplicate(text, body) ? { text, materialIds } : null;
+  };
+  const hasSequence = /第一张|图一/.test(body) && /第二张|图二/.test(body);
+  if (hasSequence && expressions.length) {
+    if (/[?？]|结尾|收尾/.test(body)) return null;
+    return result('图序已经齐了。结尾可以问，“如果老师临时改了页码，孩子会去哪儿确认？” 把读者遇到的交接困难留给这一问。', matches(lenses.delivery), expressions);
   }
-  return idea&&!duplicate(idea,body)?idea:null;
+  return result('先问任务在哪看，再示范第一步怎么做。最后一张图留三格，写下任务入口、先做什么、还有什么要确认。', matches(lenses.delivery), matches(lenses.begin))
+    ?? result('画成两栏，开工前拿出第一项要用的本子，收书包前拿清单逐项核对。结尾问一句，“你家最容易卡在哪一步？”', matches(lenses.homework), matches(lenses.check))
+    ?? result('把老师看到的动作和孩子完成的任务并排。不同发言分开呈现，只核对同一节课的要求与回应。', matches(lenses.instruction))
+    ?? result('把开头的具体问题放在封面，第二张拍判断时要看的细节，最后一张留给读者自己核对。画面用自己的示例。', facts, expressions);
 }

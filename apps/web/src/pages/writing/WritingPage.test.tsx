@@ -81,6 +81,62 @@ it('替换选中的已采用段落，保留手写正文并允许撤销', async (
   expect(editor.getByRole('textbox', { name: '开头' })).toHaveValue(fromA.text);
 });
 
+it('移出并保存后撤销会重新校验材料，完整保存批注', async () => {
+  let persisted = plan;
+  vi.mocked(getPlan).mockImplementation(async () => persisted);
+  vi.mocked(savePlan).mockImplementation(async draft => {
+    persisted = {
+      ...draft, revision: draft.revision + 1,
+      sources: plan.sources.filter(source => draft.document.materials.some(card => card.id === source.material_id)),
+    };
+    return persisted;
+  });
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '素材' }));
+  const note = '复核标记 · 只借开场';
+  fireEvent.change(editor.getAllByRole('textbox', { name: '材料思路' })[1]!, { target: { value: note } });
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+
+  fireEvent.click(editor.getByRole('button', { name: '移出这篇' }));
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(persisted.sources.map(source => source.material_id)).toEqual([sourceA.id]);
+
+  fireEvent.click(editor.getByRole('button', { name: '撤销' }));
+  expect(editor.getByText('等待保存时核对来源')).toBeVisible();
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(persisted.document.materials.find(card => card.id === sourceB.id)?.note).toBe(note);
+  expect(editor.getByDisplayValue(note)).toBeVisible();
+
+  fireEvent.click(editor.getByRole('button', { name: '预览写案' }));
+  expect(await editor.findByRole('region', { name: '本篇出处' })).toBeVisible();
+  fireEvent.click(editor.getByRole('button', { name: '素材' }));
+  expect(editor.getByDisplayValue(note)).toBeVisible();
+});
+
+it('组合建议逐项列出共同依据，撤回其一后隐藏建议', async () => {
+  const withTwo: Plan = { ...plan, document: { ...plan.document, paragraphs: [
+    ...plan.document.paragraphs, { id: uuid(32), text: fromB.text!, material_id: sourceB.id },
+  ] } };
+  vi.mocked(getPlan).mockResolvedValue(withTwo);
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '素材' }));
+  const advice = within(editor.getByRole('complementary', { name: '编排建议' }));
+  expect(advice.getByRole('button', { name: '复制建议' })).toBeEnabled();
+  const references = within(advice.getByRole('list', { name: '共同依据' }));
+  expect(references.getAllByRole('button')).toHaveLength(2);
+  vi.mocked(getPlan).mockResolvedValue({ ...withTwo, sources: [
+    fromA, { ...fromB, state: 'unavailable', text: null, context: null },
+  ] });
+  fireEvent.click(references.getByRole('button', { name: /书包收好以后/ }));
+  expect(await screen.findByText(/来源暂不可用。可以/)).toBeVisible();
+  expect(editor.queryByRole('complementary', { name: '编排建议' })).not.toBeInTheDocument();
+});
+
 it('预览按母作品分组，重核以后隐藏撤回内容', async () => {
   const withTwo: Plan = { ...plan, document: { ...plan.document, paragraphs: [...plan.document.paragraphs, { id: uuid(31), text: fromB.text!, material_id: sourceB.id }] } };
   vi.mocked(getPlan).mockResolvedValue(withTwo);
@@ -96,6 +152,31 @@ it('预览按母作品分组，重核以后隐藏撤回内容', async () => {
   expect(await dialog.findByText(/来源暂不可用/)).toBeVisible();
   expect(dialog.queryByText(fromB.text!)).not.toBeInTheDocument();
   expect(editor.queryByText(fromB.text!)).not.toBeInTheDocument();
+});
+
+it('从组合素材回查全部证据及原句位置', async () => {
+  const part = { ...sourceA, source: {
+    kind: 'selection_fragment', topic_ref: uuid(50), plan_ref: uuid(51), revision_ref: uuid(52),
+    fragment_key: 'quote', slot_key: 'quote',
+  } } satisfies Material;
+  const evidence = [
+    { ref: uuid(53), profile: uuid(54), quote: '还能答出来', text: { before: '老师说', quote: '还能答出来', after: '。' } },
+    { ref: uuid(55), profile: uuid(56), quote: '需要另一次观察', text: { before: '另一人记录', quote: '需要另一次观察', after: '。' } },
+  ].map(item => ({ ...item, kind: 'comment', role: 'support' as const, context: null, image: null,
+    sourceVersion: '已核版本', observedAt: null, occurredAt: null }));
+  vi.mocked(getPlan).mockResolvedValue({ ...plan,
+    document: { ...plan.document, materials: [part, sourceB] },
+    sources: [{ ...fromA, text: evidence[0]!.quote, evidence }, fromB],
+  });
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '看出处' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '素材出处' }));
+  const list = within(await dialog.findByRole('list', { name: '可核对依据' }));
+  expect(list.getAllByRole('listitem')).toHaveLength(2);
+  expect(list.getByText('还能答出来').tagName).toBe('MARK');
+  expect(list.getByText('需要另一次观察').tagName).toBe('MARK');
+  expect(list.getAllByRole('button', { name: '查看来源原作' })).toHaveLength(2);
 });
 
 it('另存成稿经显式确认，且只带选中的自写正文', async () => {

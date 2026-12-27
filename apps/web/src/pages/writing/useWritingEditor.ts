@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPlan, savePlan, type Plan } from './api';
-import { hasStatus, readableParagraphs, writingError } from './presentation';
+import { hasStatus, writingError } from './presentation';
 
 type Status = 'saved' | 'dirty' | 'saving' | 'failed' | 'conflict';
 
@@ -76,11 +76,12 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     if (saving.current) return saving.current;
     if (!uncertain.current && content(current.current) === content(saved.current)) { setStatus('saved'); return true; }
     const snapshot = current.current;
-    const visible = new Set(readableParagraphs(snapshot).map(paragraph => paragraph.id));
-    const readableSources = new Set(snapshot.sources.filter(source => source.state === 'available').map(source => source.material_id));
+    // A restored card may not have a check in the last receipt. The server checks
+    // it again when saving. Only a confirmed unavailable source redacts the payload.
+    const unavailable = new Set(snapshot.sources.filter(source => source.state === 'unavailable').map(source => source.material_id));
     const safeSnapshot = { ...snapshot, document: { ...snapshot.document,
-      paragraphs: snapshot.document.paragraphs.map(paragraph => visible.has(paragraph.id) ? paragraph : { ...paragraph, text: '' }),
-      materials: snapshot.document.materials.map(material => readableSources.has(material.id) ? material : { ...material, note: null }),
+      paragraphs: snapshot.document.paragraphs.map(paragraph => paragraph.material_id && unavailable.has(paragraph.material_id) ? { ...paragraph, text: '' } : paragraph),
+      materials: snapshot.document.materials.map(material => unavailable.has(material.id) ? { ...material, note: null } : material),
     } };
     setMessage('');
     setStatus('saving');

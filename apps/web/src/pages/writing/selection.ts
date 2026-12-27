@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { readerOpening } from './presentation';
+import { readerOpening, verifiedQuoteOpening } from './presentation';
 import { ApiError } from '../../shared/api';
 import { createPlan, emptyDocument, getPlan, savePlan, sourceKey, type Material, type Picked, type Plan, type Source } from './api';
 
@@ -33,14 +33,14 @@ export function withOpening(plan:Plan, wholeSelection=false):Plan {
       if(!src||src.state!=='available'||src.expression_only||!src.text?.trim())return m;
       const key=m.source.slot_key;
       if(key!=='quote'&&key!=='step'&&key!=='approach')return m;
-      const text=key==='quote'?readerOpening(src.text,src.context):src.text.trim();
-      if(paragraphs.some(p=>p.text===text))return m;
+      const text=key==='quote'?verifiedQuoteOpening(src):src.text.trim();
+      if(!text||paragraphs.some(p=>p.text===text))return m;
       const paragraph={id:crypto.randomUUID(),material_id:m.id,text};
       if(key==='quote')paragraphs.unshift(paragraph);
       else paragraphs.push(paragraph);
       return {...m,usage:'adopted' as const,slot:key==='quote'?'opening' as const:key==='approach'?'visual' as const:'body' as const};
     });
-    return {...plan,document:{...plan.document,materials,paragraphs}};
+    return paragraphs.length?{...plan,document:{...plan.document,materials,paragraphs}}:plan;
   }
   if(plan.document.paragraphs.length)return plan;
   const m=plan.document.materials.find(x=>x.source.kind==='reader_quote'&&x.usage==='candidate');
@@ -48,7 +48,7 @@ export function withOpening(plan:Plan, wholeSelection=false):Plan {
   if(!m||!src||src.state!=='available'||src.expression_only||!src.text?.trim())return plan;
   return {...plan,document:{...plan.document,
     materials:plan.document.materials.map(x=>x===m?{...x,usage:'adopted',slot:'opening'}:x),
-    paragraphs:[{id:crypto.randomUUID(),material_id:m.id,text:readerOpening(src.text,src.context)}],
+    paragraphs:[{id:crypto.randomUUID(),material_id:m.id,text:verifiedQuoteOpening(src)??readerOpening(src.text,src.context)}],
   }};
 }
 

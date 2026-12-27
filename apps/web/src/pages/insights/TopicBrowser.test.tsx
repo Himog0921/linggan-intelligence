@@ -275,13 +275,56 @@ it('选题的当前讲法片段可放入私有写案，使用实际版本和具�
   const item = screen.getByRole('heading', { name: '场景 · 写作时间段' }).closest('li')!;
   fireEvent.click(within(item).getByText('回查这项材料'));
   expect(within(item).getByText(proof.quote)).toBeVisible();
-  fireEvent.click(within(item).getByRole('button', { name: '选这段写法' }));
+  fireEvent.click(within(item).getByRole('button', { name: '加入待用' }));
   fireEvent.click(await screen.findByRole('button', { name: '开始写' }));
-  fireEvent.click(screen.getByRole('button', { name: decision }));
+  fireEvent.click(await screen.findByRole('button', { name: decision }));
   fireEvent.click(screen.getByRole('button', { name: '打开新写案' }));
   await waitFor(() => expect(created).toHaveBeenCalled());
   expect(created.mock.calls[0]![0]).toMatchObject({ title: decision, document: {
     materials: [{ source: { kind: 'selection_fragment', topic_ref: topic, ...pin }, usage: 'candidate' }],
   } });
   expect(send.mock.calls.some(([url, init]) => url.includes('/selections/') && init.method !== 'GET')).toBe(false);
+});
+
+it('用老组合开案时，已核对的片段保留各自版本，无法核对的片段按项说明', async () => {
+  const old = { ...pin, revision_ref: ref(12), state: 'available', text: '仍可核对的旧场景。', evidence: [proof] };
+  const unavailable = { ...pin, fragment_key: 'title-lost', slot_key: 'title', state: 'unavailable', evidence: [] };
+  const create = vi.fn();
+  mount('&topics=true&topic=' + topic, (url, init) => {
+    if (url === '/api/insights/selections/' + topic) return json({ ...selection, version: 2, items: [old, unavailable] });
+    if (!url.startsWith('/api/insights/writing-plans') || !init.body) return;
+    const body = JSON.parse(String(init.body));
+    if (init.method === 'POST') create(body);
+    return json({ plan_ref: body.plan_ref ?? url.split('/').at(-1), title: body.title, domain_ref: domain, revision: 1,
+      updated_at: '2026-12-26T00:00:00Z', document: body.document,
+      sources: body.document.materials.map((item: { id: string }) => ({
+        material_id: item.id, state: 'available', title: '旧作品', text: old.text, profile_ref: profile,
+      })),
+    });
+  }, true);
+  fireEvent.click(await screen.findByRole('button', { name: '选讲法开写案' }));
+  const start = await screen.findByRole('region', { name: '开案材料' });
+  expect(within(start).getByText('已选 2 项，可带入 1 项。')).toBeVisible();
+  expect(screen.getByText('来源待核或已不可用，暂不能带入。')).toBeVisible();
+  fireEvent.click(within(start).getByText('预览将带入的材料'));
+  expect(within(start).getByText(old.text)).toBeVisible();
+  fireEvent.click(within(start).getByRole('button', { name: '用这 1 项开新写案' }));
+  await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ document: expect.objectContaining({
+    materials: [expect.objectContaining({ source: { kind: 'selection_fragment', topic_ref: topic, plan_ref: plan,
+      revision_ref: old.revision_ref, fragment_key: old.fragment_key, slot_key: old.slot_key } })],
+  }) })));
+});
+
+it('归档选题保留已选讲法与来源回查，隐藏新开案入口', async () => {
+  const saved = { ...pin, state: 'available', text: fragments[0]!.text, evidence: [proof] };
+  mount('&topics=true&topic=' + topic, url => {
+    if (url === '/api/insights/topics/' + topic) return json({ ...detail, status: 'archived' });
+    if (url === '/api/insights/selections/' + topic) return json({ ...selection, version: 1, items: [saved] });
+  }, true);
+  fireEvent.click(await screen.findByRole('button', { name: '回看个人组合' }));
+  const combination = await screen.findByRole('group', { name: '我的组合' });
+  expect(within(combination).getByText(saved.text)).toBeVisible();
+  expect(within(combination).queryByRole('button', { name: /加入待用|开新写案/ })).toBeNull();
+  fireEvent.click(within(combination).getByText('回查这项材料'));
+  expect(within(combination).getByText(proof.quote)).toBeVisible();
 });

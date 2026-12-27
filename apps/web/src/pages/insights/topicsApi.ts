@@ -40,6 +40,10 @@ function summary(row: Json) {
 }
 export type TopicSummary = ReturnType<typeof summary>;
 
+export function topicCanStart(topic: TopicSummary) {
+  return topic.status !== 'archived' && topic.onHold !== true;
+}
+
 export function topicEvidence(row: Json) {
   const text = optObj(row, 'text_location');
   const image = optObj(row, 'image_location');

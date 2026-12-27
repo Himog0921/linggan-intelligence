@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppShell } from '../../app/AppShell';
@@ -12,6 +12,7 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { SlowWaitHint } from '../../shared/SlowWaitHint';
 import * as api from './api';
 import { Filters } from './Filters';
+import type { DiscoveryOrigin } from './discoveryReturn';
 import { MaterialBrowser } from './Materials';
 import { Card, Moment, type Save } from './Notes';
 import { Original } from './Original';
@@ -35,6 +36,7 @@ function clearPrivateData(client: ReturnType<typeof useQueryClient>) {
 
 export function DiscoveryPage({ memberRef }: { memberRef?: string } = {}) {
   const [params, setParams] = useSearchParams();
+  const origin = useRef<(() => DiscoveryOrigin) | null>(null);
   useEffect(() => { document.title = '每日发现 · 洞察'; }, []);
   const client = useQueryClient();
   const scope = useQuery({
@@ -87,8 +89,9 @@ export function DiscoveryPage({ memberRef }: { memberRef?: string } = {}) {
   </DomainScopePicker>;
   return <AppShell active="insights" restrictedOps={!options.admin} boundaryLabel="小红书"
     contextBar={{ breadcrumb: <ContextBreadcrumb items={['洞察', picker]}/> }}>
-    {option ? <WritingEntryScope key={accessKey(options)} member={memberRef} domain={option.ref}>
-      <Discovery key={accessKey(options) + option.ref} domain={option.ref} options={options} showQuotes={!!memberRef}/>
+    {option ? <WritingEntryScope key={accessKey(options)} member={memberRef} domain={option.ref}
+      origin={() => origin.current?.() ?? { search: params.toString(), contentTop: 0, documentTop: 0, originalTop: 0, pages: 0 }}>
+      <Discovery key={accessKey(options) + option.ref} domain={option.ref} options={options} showQuotes={!!memberRef} originRef={origin}/>
     </WritingEntryScope> :
       <EmptyState title={options.domains.length ? '当前领域不可用' : '暂无可见领域'}>
         {options.domains.length ? '请从上方选择有权查看的领域。' : '请联系管理员核对可见范围。'}
@@ -96,7 +99,9 @@ export function DiscoveryPage({ memberRef }: { memberRef?: string } = {}) {
   </AppShell>;
 }
 
-function Discovery({ domain, options, showQuotes }: { domain: string; options: Scope; showQuotes: boolean }) {
+function Discovery({ domain, options, showQuotes, originRef }: {
+  domain: string; options: Scope; showQuotes: boolean; originRef: RefObject<(() => DiscoveryOrigin) | null>;
+}) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -116,15 +121,59 @@ function Discovery({ domain, options, showQuotes }: { domain: string; options: S
   const originalScroll = useRef<{ profile: string; top: number } | null>(null);
   const main = useRef<HTMLElement>(null);
   const wasInTopics = useRef(topics);
+  const returning: DiscoveryOrigin | undefined = location.state?.restoreDiscovery;
+  const viewportKey = JSON.stringify([query, generation, materials, topics]);
+  const previousViewport = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (previousViewport.current === viewportKey) return;
+    previousViewport.current = viewportKey;
     const restore = !topics && wasInTopics.current;
     wasInTopics.current = topics;
+    if (returning) return;
     if (main.current) main.current.scrollTop = restore ? readingTop.current.content : 0;
     if (document.scrollingElement) document.scrollingElement.scrollTop = restore ? readingTop.current.document : 0;
-  }, [query, generation, materials, topics]);
+  }, [viewportKey, topics, returning]);
   const topicProfile = params.get('topic_profile');
   const topic = params.get('topic');
   const topicReturn = location.state?.topicReturn === true;
+
+  const origin = useCallback((): DiscoveryOrigin => {
+    const container = main.current;
+    const viewport = container ? feedViewport(container) : null;
+    const anchor = container && viewport?.scroller?.scrollTop ? Array.from(container.querySelectorAll<HTMLElement>('button[data-profile]')).find(card => {
+      const bounds = card.getBoundingClientRect();
+      return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+    }) : undefined;
+    return {
+      search: location.search,
+      contentTop: main.current?.scrollTop ?? 0,
+      documentTop: document.scrollingElement?.scrollTop ?? 0,
+      originalTop: main.current?.querySelector<HTMLElement>('dialog .' + s.content)?.scrollTop ?? 0,
+      pages: client.getQueryData<Pages>(['insights', 'feed', query, generation])?.pages.length ?? 0,
+      anchor: anchor?.dataset.profile && viewport ? {
+        profile: anchor.dataset.profile, offset: anchor.getBoundingClientRect().top - viewport.top,
+      } : undefined,
+    };
+  }, [client, generation, location.search, query]);
+  useLayoutEffect(() => {
+    originRef.current = origin;
+    return () => { originRef.current = null; };
+  }, [origin, originRef]);
+
+  function restorePosition(value: DiscoveryOrigin) {
+    const container = main.current;
+    const anchor = value.anchor && container &&
+      container.querySelector<HTMLElement>('button[data-profile="' + CSS.escape(value.anchor.profile) + '"]');
+    if (value.anchor && container && anchor) {
+      const viewport = feedViewport(container);
+      if (viewport.scroller) {
+        viewport.scroller.scrollTop += anchor.getBoundingClientRect().top - viewport.top - value.anchor.offset;
+        return;
+      }
+    }
+    if (container) container.scrollTop = value.contentTop;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = value.documentTop;
+  }
 
   function openTopics(profile?: string, readingAt = 0) {
     readingTop.current = { content: main.current?.scrollTop ?? 0, document: document.scrollingElement?.scrollTop ?? 0 };
@@ -157,7 +206,7 @@ function Discovery({ domain, options, showQuotes }: { domain: string; options: S
   function openTopicSource(profile: string) {
     const next = new URLSearchParams(params);
     next.set('note', profile);
-    setParams(next, { state: { ...location.state, drawer: true } });
+    setParams(next, { state: { topicReturn, drawer: true } });
   }
   function update(changes: Changes, replace = false) {
     const next = new URLSearchParams(params);
@@ -221,8 +270,9 @@ function Discovery({ domain, options, showQuotes }: { domain: string; options: S
         <Feed key={domain + generation} query={query} generation={generation}
           domain={domain} admin={options.admin} materials={materials && !topics} collection={saved}
           showQuotes={showQuotes && !saved} visible={!topics} update={update}
+          returning={returning} restorePosition={restorePosition}
           lost={setDenied} reload={() => reload(n => n + 1)} openTopics={openTopics}
-          restoreReadingAt={() => !topics && originalScroll.current?.profile === params.get('note') ? originalScroll.current.top : undefined}
+          restoreReadingAt={() => returning?.originalTop ?? (!topics && originalScroll.current?.profile === params.get('note') ? originalScroll.current.top : undefined)}
           clearReadingAt={() => { if (!topics) originalScroll.current = null; }}/>
         <WritingSelectionBar/>
       </>}
@@ -231,12 +281,13 @@ function Discovery({ domain, options, showQuotes }: { domain: string; options: S
 }
 
 function Feed({ domain, admin, materials, collection, showQuotes, visible, query, generation, update, reload, lost,
-  openTopics, restoreReadingAt, clearReadingAt }: {
+  openTopics, restoreReadingAt, clearReadingAt, returning, restorePosition }: {
   generation: number; lost: (error: Error) => void;
   domain: string; admin: boolean; materials: boolean; collection: boolean; showQuotes: boolean; visible: boolean; query: string;
   update: (changes: Changes, replace?: boolean) => void; reload: () => void;
   openTopics: (profile: string, readingAt: number) => void;
   restoreReadingAt: () => number | undefined; clearReadingAt: () => void;
+  returning?: DiscoveryOrigin; restorePosition: (value: DiscoveryOrigin) => void;
 }) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -247,6 +298,8 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<{ note: api.Note; reason: unknown }>();
   const sentinel = useRef<HTMLDivElement>(null);
+  const restored = useRef<string | null>(null);
+  const firstRow = useSyncExternalStore(watchViewport, firstRowSize);
   const feed = useInfiniteQuery({
     queryKey: key, enabled: visible && !materials,
     queryFn: ({ pageParam, signal }) => api.page(query, pageParam, signal),
@@ -260,7 +313,18 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
   const overview = params.has('overview');
   const selected = items.find(note => note.ref === id);
   const { fetchNextPage, isFetching, hasNextPage } = feed;
-  const automatic = visible && !materials && hasNextPage && !isFetching && !feed.isError && !id && !overview;
+  const reloadingPages = !!returning && visible && !materials && !feed.isError && hasNextPage &&
+    (feed.data?.pages.length ?? 0) < returning.pages;
+  useEffect(() => {
+    if (reloadingPages && !isFetching) void fetchNextPage({ cancelRefetch: false });
+  }, [fetchNextPage, isFetching, reloadingPages]);
+  useLayoutEffect(() => {
+    if (!returning || restored.current === location.key || reloadingPages ||
+        (visible && !materials && (feed.isPending || first?.building))) return;
+    restored.current = location.key;
+    restorePosition(returning);
+  }, [feed.isPending, first?.building, location.key, materials, reloadingPages, restorePosition, returning, visible]);
+  const automatic = !reloadingPages && visible && !materials && hasNextPage && !isFetching && !feed.isError && !id && !overview;
   useEffect(() => {
     if (!automatic || !sentinel.current || !window.IntersectionObserver) return;
     const observer = new IntersectionObserver(entries => {
@@ -363,6 +427,9 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
   }
   const expired = api.status(feed.error) === 409 || (api.status(feed.error) === 422 && feed.isFetchNextPageError);
   const invalid = !expired && api.status(feed.error) === 422;
+  const quotes = showQuotes && !overview && <MaterialBrowser domain={domain} lost={lost} openSource={open} preview more={() =>
+    update({ materials: 'true', bookmarked: null, topics: null, topic: null, topic_profile: null })}/>;
+  const card = (note: api.Note) => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>;
   return <>
     {visible && (materials ? <MaterialBrowser key={String(collection)} domain={domain} lost={lost} openSource={open} collection={collection}/> : <>
       <div className={s.asOf}>
@@ -376,8 +443,6 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
       {probe.error && <InlineNotice action={<ActionButton size="compact" onClick={() => void check()}>重试</ActionButton>}>
         暂时无法检查更新，保留上次读取的作品。
       </InlineNotice>}
-      {showQuotes && !overview && <MaterialBrowser domain={domain} lost={lost} openSource={open} preview more={() =>
-        update({ materials: 'true', bookmarked: null, topics: null, topic: null, topic_profile: null })}/>}
       {!id && feedback}
       {feed.isPending || first?.building ? <>
         <p role="status">{first?.building ? '正在建立每日发现 ' + (first.progress || '') : '正在加载作品…'}</p>
@@ -385,12 +450,15 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
           void client.cancelQueries({ queryKey: key, exact: true }, { silent: true }).then(() => feed.refetch());
         }} />
         <div className={s.grid} aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <div className={s.skeleton} key={i}/>)}</div>
-      </> : items.length ? <div className={s.grid}>
-        {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>)}
-      </div> : !feed.isError && !hasNextPage ? <EmptyState title={saved ? '当前范围没有收藏' : '没有符合条件的作品'}
+      </> : !items.length && !feed.isError && !hasNextPage ? <EmptyState title={saved ? '当前范围没有收藏' : '没有符合条件的作品'}
         action={<ActionButton onClick={() => update({ ...clearFilters, featured: 'false', bookmarked: null })}>清空条件，看全部样本</ActionButton>}>
         {saved ? '点击作品旁的书签图标即可加入我的收藏。' : '可以扩大范围或切换其他领域。'}
       </EmptyState> : null}
+      {(!feed.isPending && !first?.building) && (items.length > 0 || quotes) && <div className={s.grid}>
+        {items.slice(0, firstRow).map(card)}
+        {quotes && <div className={s.quoteRail} key="quotes">{quotes}</div>}
+        {items.slice(firstRow).map(card)}
+      </div>}
       <div className={s.end} ref={sentinel}>
         {feed.isError ? <InlineNotice tone="error" action={<ActionButton onClick={() => {
           if (invalid) update({ ...clearFilters, featured: null });
@@ -407,4 +475,27 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
       restoreReadingAt={restoreReadingAt()} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
     {visible && overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
   </>;
+}
+
+function feedViewport(container: HTMLElement) {
+  if (getComputedStyle(container).overflowY === 'auto') {
+    const bounds = container.getBoundingClientRect();
+    return { top: bounds.top, bottom: bounds.bottom, scroller: container };
+  }
+  return { top: 0, bottom: window.innerHeight, scroller: document.scrollingElement };
+}
+
+function watchViewport(notify: () => void) {
+  window.addEventListener('resize', notify);
+  return () => window.removeEventListener('resize', notify);
+}
+
+function firstRowSize() {
+  // Keep the quote rail after one row of covers at each grid breakpoint.
+  const width = window.innerWidth;
+  if (width <= 350 || window.matchMedia?.('(max-width: 19em)').matches) return 1;
+  if (width <= 719) return 2;
+  if (width <= 999) return 3;
+  if (width <= 1279) return 4;
+  return 5;
 }

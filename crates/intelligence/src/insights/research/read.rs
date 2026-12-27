@@ -176,16 +176,9 @@ fn preferred_writing_hint(blocks: &[Value], reference_only: bool) -> Option<&str
         .filter_map(|slot| blocks.iter().find(|block| &block["slot"] == slot))
         .filter_map(|block| block["fragments"].as_array())
         .flatten()
+        .filter(|part| part["claim_kind"] == "editorial_suggestion")
         .filter_map(|part| Some((part, part["text"].as_str()?)))
-        .min_by_key(|(part, _)| {
-            if part["claim_kind"] != "editorial_suggestion" {
-                2
-            } else if part["fragment_key"] == "transfer" {
-                0
-            } else {
-                1
-            }
-        })
+        .min_by_key(|(part, _)| part["fragment_key"] != "transfer")
         .map(|(_, text)| text)
 }
 
@@ -384,6 +377,32 @@ pub(super) async fn load_evidence(
     Ok(result)
 }
 
+pub(super) fn citation(id: Uuid, role: &str, entry: &Evidence) -> Value {
+    let mut context = entry.source.context.clone();
+    if let Some((context, parent)) = context.as_mut().zip(
+        entry
+            .source
+            .comment
+            .as_ref()
+            .and_then(|comment| comment.parent_excerpt.as_ref()),
+    ) {
+        context["parent_quote"] = json!(parent);
+    }
+    json!({
+        "evidence_ref": id,
+        "profile_ref": entry.profile,
+        "kind": entry.details["kind"],
+        "quote": entry.source.text.as_ref().map(|text| &text["quote"]),
+        "role": role,
+        "source_version": entry.details["source_version"],
+        "observed_at": entry.details["observed_at"],
+        "occurred_at": entry.details["occurred_at"],
+        "text_location": entry.source.text,
+        "image_location": entry.source.image,
+        "context": context,
+    })
+}
+
 fn version(
     profile: &ResearchProfile,
     projection: &Projection,
@@ -480,10 +499,11 @@ mod tests {
         blocks[1]["fragments"].as_array_mut().unwrap().remove(3);
         assert_eq!(preferred_writing_hint(&blocks, true), Some("另一种写法"));
         blocks[1]["fragments"].as_array_mut().unwrap().remove(2);
-        assert_eq!(preferred_writing_hint(&blocks, true), Some("原篇的提示"));
-        assert_eq!(preferred_writing_hint(&blocks, false), Some("原篇结构"));
+        assert_eq!(preferred_writing_hint(&blocks, true), None);
+        assert_eq!(preferred_writing_hint(&blocks, false), None);
 
         blocks[0]["fragments"][0]["claim_kind"] = json!("editorial_suggestion");
-        assert_eq!(preferred_writing_hint(&blocks, true), Some("原篇的提示"));
+        assert_eq!(preferred_writing_hint(&blocks, true), None);
+        assert_eq!(preferred_writing_hint(&blocks, false), Some("原篇结构"));
     }
 }

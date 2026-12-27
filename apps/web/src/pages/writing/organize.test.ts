@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyDocument, parsePlan, type Picked, type Plan, type Resolved } from './api';
+import { emptyDocument, parsePlan, type Picked, type Plan, type Resolved, type WritingEvidence } from './api';
 import { preparePicks, withOpening } from './selection';
 import { combination, organize } from './organize';
 
@@ -12,6 +12,14 @@ function writing(title:string,...texts:string[]):Plan {
   plan.document.materials=preparePicks(plan.domain_ref,texts.map(picked));
   plan.sources=plan.document.materials.map((m,i):Resolved=>({state:'available',material_id:m.id,text:texts[i]!,title:null,context:null,profile_ref:null,expression_only:false}));
   return plan;
+}
+
+function commentEvidence(quote: string, before = '', after = ''): WritingEvidence {
+  return {
+    ref: crypto.randomUUID(), profile: crypto.randomUUID(), kind: 'comment', role: 'support',
+    quote, text: { before, quote, after }, context: null, image: null,
+    sourceVersion: '已核版本', observedAt: null, occurredAt: null,
+  };
 }
 
 describe('私有写案与本地整理',()=>{
@@ -58,7 +66,7 @@ describe('私有写案与本地整理',()=>{
     p.sources[1]!.editorial_use='依次画出现场细节和最后一格';
     expect(organize(p).find(x=>x.mode==='reference')?.slot).toBe('visual');
     p.document.paragraphs=p.document.materials.map(m=>({id:crypto.randomUUID(),material_id:m.id,text:'现场'}));
-    expect(combination(p)).toContain('自己的示例');
+    expect(combination(p)).toEqual({ text: expect.stringContaining('自己的示例'), materialIds: p.document.materials.map(item => item.id) });
     p.sources[0]!.state='unavailable';
     expect(combination(p)).toBeNull();
   });
@@ -110,6 +118,7 @@ describe('编辑增量与跨作品边界',()=>{
     const p=writing('如何分辨','切口','限制','原话','步骤','不可用的步骤');
     const slots=['approach','constraint','quote','step','step'];
     p.document.materials.forEach((item,i)=>{item.source={kind:'selection_fragment',topic_ref:crypto.randomUUID(),plan_ref:crypto.randomUUID(),revision_ref:crypto.randomUUID(),fragment_key:'f'+i,slot_key:slots[i]!};});
+    p.sources[2]!.evidence=[commentEvidence('原话')];
     p.sources[4]!.state='unavailable';
     const next=withOpening(p,true);
     expect(next.document.paragraphs.map(x=>x.text)).toEqual(['有读者说，“原话”','切口','步骤']);
@@ -120,9 +129,42 @@ describe('编辑增量与跨作品边界',()=>{
 
 it('跨作品已采用图序后只补缺口，收尾已写则不再建议',()=>{
   const p=writing('交接作业','家长收到作业通知','借用图序');
-  p.sources[1]!.expression_only=true;
+  Object.assign(p.sources[1]!, { expression_only: true, editorial_use: '将任务入口和细节按两张图片展示' });
   p.document.paragraphs=p.document.materials.map((m,i)=>({id:crypto.randomUUID(),material_id:m.id,text:i?'第一张展示入口，第二张展示清单':'家长收到作业通知'}));
-  expect(combination(p)).toContain('结尾');
+  expect(combination(p)?.text).toContain('结尾');
   p.document.paragraphs.push({id:crypto.randomUUID(),text:'临时更正了，去哪里查？'});
   expect(combination(p)).toBeNull();
+});
+
+it('同一条转述从手选和选题组合开篇时保留同一说话人', () => {
+  const plan = writing('课堂观察', '还能答出来');
+  const source = plan.sources[0]!;
+  const evidence = commentEvidence(source.text!, '家长记下老师说：“', '”');
+  source.evidence = [evidence, commentEvidence('另一条独立的发言')];
+  const expected = '有读者转述老师的话，“还能答出来”';
+  expect(withOpening(plan).document.paragraphs[0]?.text).toBe(expected);
+
+  plan.document.materials[0]!.source = {
+    kind: 'selection_fragment', topic_ref: crypto.randomUUID(), plan_ref: crypto.randomUUID(),
+    revision_ref: crypto.randomUUID(), fragment_key: 'quote', slot_key: 'quote',
+  };
+  expect(withOpening(plan, true).document.paragraphs[0]?.text).toBe(expected);
+  expect(organize(plan)[0]?.text).toBe(expected);
+  source.evidence.push(commentEvidence(source.text!, '另一位家长写：', ''));
+  expect(withOpening(plan, true).document.paragraphs[0]?.text).toBe('“还能答出来”');
+  source.evidence = [commentEvidence('未对应到原句的研究转述')];
+  expect(withOpening(plan, true)).toBe(plan);
+  expect(organize(plan)).toEqual([]);
+});
+
+it('跨域作品缺少明确写法时只作来源参考', () => {
+  const plan = writing('面向家长的入门说明', '第一张图拍到了自习室的门头');
+  const card = plan.document.materials[0]!;
+  card.source = { kind: 'work', profile_ref: crypto.randomUUID(), evaluation_ref: crypto.randomUUID() };
+  card.usage = 'reference_only';
+  const source = plan.sources[0]!;
+  source.expression_only = true;
+  expect(organize(plan)).toEqual([]);
+  source.editorial_use = '第一张图交代场景，第二张图标注一个判断细节';
+  expect(organize(plan)[0]).toMatchObject({ mode: 'reference', slot: 'visual', text: source.editorial_use });
 });

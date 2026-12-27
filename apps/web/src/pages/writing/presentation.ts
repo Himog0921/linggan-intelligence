@@ -36,6 +36,18 @@ export function readableParagraphs(plan: Plan, sources: readonly Resolved[] = pl
   return plan.document.paragraphs.filter(paragraph => !paragraph.material_id || available.has(paragraph.material_id));
 }
 
+export function verifiedQuoteOpening(source: Resolved) {
+  const quote = source.text?.trim();
+  if (!quote) return null;
+  const matches = source.evidence?.filter(entry => entry.role === 'support' && entry.quote?.trim() === quote) ?? [];
+  if (!matches.length) return null;
+  const first = matches[0];
+  if (matches.length !== 1 || first?.kind !== 'comment') return '“' + quote + '”';
+  const bounds = first.text;
+  const context = bounds && [(bounds.before ?? ''), '〔', quote, '〕', (bounds.after ?? '')].join('');
+  return readerOpening(quote, context);
+}
+
 export function readerOpening(quote:string, context?:string|null) {
   const text=quote.trim();
   const marker='〔'+text+'〕';
@@ -46,6 +58,10 @@ export function readerOpening(quote:string, context?:string|null) {
     const speaker=before.match(/(老师|医生)(?:说|问)[，,“：: ]*$/)?.[1]
       ??after.match(/^[””，。 ]*(?:这是|是)(老师|医生)的原话/)?.[1];
     if(speaker)return '有读者转述'+speaker+'的话，“'+text+'”';
+    if (/(?:说|问|写道|转述|回应|[“「『])[，,“：: ]*$/.test(before) || /^[”」』]/.test(after.trimStart())
+      || /^[””，。 ]*(?:这是|是).{1,12}的原话/.test(after)) {
+      return '“' + text + '”';
+    }
   }
   return '有读者说，“'+text+'”';
 }

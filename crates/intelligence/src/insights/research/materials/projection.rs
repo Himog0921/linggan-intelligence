@@ -2,6 +2,7 @@ use super::{
     Field, Search,
     read_graph::{Graph, Revision},
 };
+use crate::insights::research::read;
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
 use uuid::Uuid;
@@ -45,11 +46,11 @@ fn quotes(
         let before = text["before"].as_str().unwrap_or_default();
         let after = text["after"].as_str().unwrap_or_default();
         let mut contexts = vec![];
-        if complete
+        let is_counter = complete
             && r.edges
                 .iter()
-                .any(|edge| edge.evidence_ref == Some(id) && edge.role == "counter")
-        {
+                .any(|edge| edge.evidence_ref == Some(id) && edge.role == "counter");
+        if is_counter {
             contexts.push("相反情况，单独对照，不并入这段经历。".to_owned());
         }
         let parent = comment.parent_excerpt.as_ref().or_else(|| {
@@ -75,7 +76,13 @@ fn quotes(
                 text["quote"].as_str().unwrap_or_default()
             ))
         }
-        let mut quote = json!({"evidence_ref":id,"quote":text["quote"],"context":(!contexts.is_empty()).then(||contexts.join("\n"))});
+        let role = if is_counter { "counter" } else { "support" };
+        let mut quote = json!({
+            "evidence_ref": id,
+            "quote": text["quote"],
+            "context": (!contexts.is_empty()).then(|| contexts.join("\n")),
+            "evidence": read::citation(id, role, e),
+        });
         if complete
             && let Some(segment) = p["segments"]
                 .as_array()

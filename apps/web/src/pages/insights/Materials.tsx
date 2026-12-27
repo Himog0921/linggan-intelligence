@@ -287,7 +287,7 @@ function MaterialCard({ item, active, saving, open, close, onBookmark, openSourc
       {!active && item.quotes[0] && <QuotePick item={item} quote={item.quotes[0]}/>}
       {item.quotes.length > 0 && <ActionButton size="compact" variant="quiet" aria-pressed={item.bookmarked}
         title={item.bookmarked ? '取消收藏这份素材' : '收藏这份素材'}
-        disabled={saving} onClick={onBookmark}>{item.bookmarked ? '取消留句' : '留这句'}</ActionButton>}
+        disabled={saving} onClick={onBookmark}>{item.bookmarked ? '取消收藏原话' : '收藏原话'}</ActionButton>}
       {openSource && <ActionButton size="compact" variant="quiet" onClick={() => openSource(item.profile)}>查看来源作品</ActionButton>}
     </div>
     <div id={id} hidden={!active}>{children}</div>
@@ -299,7 +299,7 @@ function QuotePick({ item, quote }: { item: ReaderMaterial; quote: ReaderMateria
     source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
     label: Array.from(quote.text).slice(0, 45).join(''), domain: item.domain,
     topicHints: item.uses.flatMap(use => use.topic && use.decision ? [{ ref: use.topic, decision: use.decision }] : []),
-  }} label="选这句原话" selectedLabel="已选这句"/>;
+  }} label="加入待用" selectedLabel="已加入待用"/>;
 }
 
 function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialEpisode; includeUnknown?: boolean }) {

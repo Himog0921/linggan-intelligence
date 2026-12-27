@@ -1,5 +1,5 @@
 {
-  "fingerprint": "6457c661a01879203272ee024a8705e53eab63151b9aef0a641e575912513bfb",
+  "fingerprint": "425ab00c734cdf4dcecdc442979540ab5169aa0fe1e0120c86ac7b75a4b67cc5",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "a82ba3bdfb2bc9ad6335792bd3837ecd9e042aba5e973f40bbea575da6cac106"
+      "sha256": "7152f04f864f97641337b712a23e25168b9e2c4c9c8d286af060254c87d3de99"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -395,7 +395,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "371830ec59e143f716ec398c445cc2e93051c46b674e5c5e089ae9d52c9a30de"
+      "sha256": "3b9fb2deb2351c3732589644db75fb1877010726a0c2f07453a437e5cc10b54a"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "034fc1a31254cacf37e79de1dc06fe1964b6f89a7db2d948cd978444648d75cb"
+      "sha256": "59982ba5395201a3e441573e7a8711840f1ffc8eac29dd089f555cf3dcbeeef7"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

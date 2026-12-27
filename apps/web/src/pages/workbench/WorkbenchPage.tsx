@@ -8,8 +8,9 @@ import { retryableImport } from '../../app/retryableImport';
 import { lazyPanel } from '../../app/lazyPanel';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useBlocker, useSearchParams } from 'react-router';
+import { useBlocker, useLocation, useSearchParams } from 'react-router';
 import { OpsFrame } from '../ops/OpsFrame';
+import { OriginalWritingLink } from './OriginalWritingLink';
 import { OpsScopePicker } from '../ops/OpsScopePicker';
 import { ApiError } from '../../shared/api';
 import { RequestIdentities } from '../../shared/requestIdentity';
@@ -95,7 +96,7 @@ function targetLocation(target: UseTarget, document: WorkDocument): {
       }
   }
 }
-const SECTION_TITLE = { today: '今日选题', works: '我的创作', assets: '资产库' } as const;
+const SECTION_TITLE = { today: '今日选题', works: '运营稿件', assets: '资产库' } as const;
 function viewValue(value: string | null): View {
   return VIEWS.find(v => v.id === value)?.id ?? 'body';
 }
@@ -129,6 +130,7 @@ function Modal({
 }
 export function WorkbenchPage() {
   const [params, setParams] = useSearchParams();
+  const { state: routeState } = useLocation();
   const work = params.get('work');
   const sectionParam = params.get('section');
   const section: 'today' | 'works' = work || sectionParam === 'works' ? 'works' : 'today';
@@ -276,17 +278,17 @@ export function WorkbenchPage() {
       : undefined}
     page={view === 'desk' && work ? '选题与材料' : undefined}
     // The desk is left through a frame's own 去稿件; a second "back to writing" up here only repeated it.
-    meta={view === 'desk' && work ? <span>选题组织 · 材料编排 · 多账号开稿</span> : <>
+    meta={<><OriginalWritingLink domain={domain} work={work}/>{view === 'desk' && work ? <span>选题组织 · 材料编排 · 多账号开稿</span> : <>
       {works.data ? <span>待完成 <b>{works.data.filter(item => !item.publishedRevisionId).length}</b> · 已发布 <b>{works.data.filter(item => item.publishedRevisionId).length}</b></span> : null}
       <ActionButton variant="outline" disabled={!domain || !validDomain} onClick={() => openAssets()}>资产库</ActionButton>
-    </>}>
+    </>}</>}>
 <main className={`${styles.workspace}${work && view !== 'cover' && view !== 'inner' && view !== 'export' ? ` ${styles.studioBleed}` : ''}`} aria-label="运营创作">
     {blocker.state === 'blocked' ? assetDirty && !assetPending && !anyTemplatePending && !anyPublicationPending && !anyTitlePending && !anyWritingPending ? <p role="alert" className={styles.error}>当前内容有未保存编辑。 <button type="button" onClick={() => blocker.reset()}>继续编辑</button> <button type="button" onClick={() => { setAssetDirty(false); setAssetReset(value => value + 1); blocker.proceed(); }}>丢弃编辑并离开</button></p> : <p role="alert" className={styles.error}>操作结果尚未确认，请先留在当前页面并沿用原请求重试。 <button type="button" onClick={() => blocker.reset()}>返回当前页面</button></p> : null}
     {domainQuery.error ? <p className={styles.error} role="alert">{api.errorText(domainQuery.error)}</p> : null}
-    {domainQuery.isPending ? <div className={styles.empty} role="status">正在读取创作领域…</div> : !domain || !validDomain ? <div className={styles.entryEmpty}><span className={styles.entryIndex} aria-hidden="true">01 / CREATE</span><h1>{domain ? '当前领域不可用于创作' : '从一个领域开始创作'}</h1><p>{domain ? '请在上方面包屑中切换可用领域，再查看选题和稿件。' : '在上方面包屑选择创作领域，随后可以建立选题，或继续已保存的稿件。'}</p>{domainQuery.isError ? <ActionButton onClick={() => void domainQuery.refetch()}>重新读取领域</ActionButton> : <p>今日选题 · 方案与材料 / 我的创作 · 正文与图页</p>}</div> : work ? <>{current.isPending ? <p>恢复服务器草稿中…</p> : current.error ? <p role="alert" className={styles.error}>{api.errorText(current.error)} <ActionButton variant="outline" onClick={() => void current.refetch()}>重新读取</ActionButton>
+    {domainQuery.isPending ? <div className={styles.empty} role="status">正在读取创作领域…</div> : !domain || !validDomain ? <div className={styles.entryEmpty}><span className={styles.entryIndex} aria-hidden="true">01 / CREATE</span><h1>{domain ? '当前领域不可用于创作' : '从一个领域开始创作'}</h1><p>{domain ? '请在上方面包屑中切换可用领域，再查看选题和稿件。' : '在上方面包屑选择创作领域，随后可以建立选题，或继续已保存的稿件。'}</p>{domainQuery.isError ? <ActionButton onClick={() => void domainQuery.refetch()}>重新读取领域</ActionButton> : <p>今日选题 · 方案与材料 / 运营稿件 · 正文与图页</p>}</div> : work ? <>{current.isPending ? <p>恢复服务器草稿中…</p> : current.error ? <p role="alert" className={styles.error}>{api.errorText(current.error)} <ActionButton variant="outline" onClick={() => void current.refetch()}>重新读取</ActionButton>
 </p> : current.data && current.data.domainRef === domain ? null : <p className={styles.error}>作品不属于当前领域。</p>}</> : <section className={styles.library}>
 <div className={styles.libraryTools}>
-<h1 className={styles.srOnly}>{section === 'today' ? '今日选题' : '我的创作'}</h1>
+<h1 className={styles.srOnly}>{section === 'today' ? '今日选题' : '运营稿件'}</h1>
 <small>{works.isError ? '作品读取失败' : works.data ? `${works.data.length} 篇已保存作品` : '读取中'}</small>
 </div>
 {error ? <p role="alert" className={styles.error}>{error}</p> : null}{works.error ? <p role="alert" className={styles.error}>{api.errorText(works.error)}</p> : null}<TopicLibrary key={domain} section={section} works={works.isError ? [] : works.data ?? []} ideas={ideas.data ?? []} ideasStatus={ideas.status} onRetryIdeas={() => void ideas.refetch()} loading={works.isPending} failed={works.isError} onOpen={open} action={<form className={styles.createForm} onSubmit={e => {
@@ -300,7 +302,7 @@ export function WorkbenchPage() {
           domain: w.domainRef,
           work: w.workId,
           view
-        })} />
+        }, { state: routeState })} />
 </div>)}
     </main>
     {assetsOpen && domain ? <div className={`gm-studio ${styles.assetLayer}`}><div className="back asset-back" onMouseDown={event => { if (event.target === event.currentTarget) closeAssets(); }}>

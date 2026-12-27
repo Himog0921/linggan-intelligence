@@ -10,11 +10,13 @@ use super::{
 
 mod comment;
 pub(super) mod comment_legacy;
+mod historical_core;
 mod need;
 mod preview;
 mod reconcile;
 mod work;
 
+pub use historical_core::preview_historical_core;
 pub use preview::{HistoricalDisposition, HistoricalRegistration, preview_historical};
 
 pub(super) async fn materials_for_research(

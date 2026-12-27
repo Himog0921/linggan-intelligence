@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { emptyDocument, type PlanDocument } from '../writing/api';
 import { DiscoveryPage } from './DiscoveryPage';
+import { useDiscoveryReturn } from './discoveryReturn';
 
 const ref = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const [domain, crossDomain, member, profile, evaluation, material, revision, firstQuote, secondQuote, currentRef, topic] =
@@ -23,6 +24,11 @@ const reading = {
   uses: [{ topic_ref: topic, decision: '作业通知该怎么传', editorial_use: '展示任务交接', limits: '只是一户的经历' }],
 };
 const date = '2026-12-26T00:00:00Z';
+const suggestedTopic = {
+  topic_ref: topic, domain_ref: domain, revision: 'current', status: 'candidate', on_hold: false,
+  reader: '要接通知的家长', scene: '核对作业通知', decision: '作业通知该怎么传', answer_scope: '目前只看过一户',
+  bookmarked: false, angles: [], paths: [], evidence: [],
+};
 const writingApi = '/api/insights/writing-plans';
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -30,7 +36,9 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 
 function Location() {
   const { search } = useLocation();
-  return <p>已打开写案 {new URLSearchParams(search).get('plan')}</p>;
+  const id = new URLSearchParams(search).get('plan');
+  const back = useDiscoveryReturn(domain, id ?? undefined);
+  return <><p>已打开写案 {id}</p><Link {...back}>回发现找素材</Link></>;
 }
 
 function mount(entry: string, serve: (url: URL, init?: RequestInit) => Response | undefined) {
@@ -70,6 +78,7 @@ it('从首页选整篇和一条准确原话，明确起题后才创建写案', a
     if (url.pathname === '/api/insights/discovery/notes') return discovery();
     if (url.pathname === '/api/insights/materials') return materials();
     if (url.pathname === '/api/insights/materials/' + material) return response(reading);
+    if (url.pathname === '/api/insights/topics/' + topic) return response(suggestedTopic);
     if (url.pathname === writingApi && init?.method === 'POST') {
       const input = JSON.parse(String(init.body));
       created(input);
@@ -80,20 +89,21 @@ it('从首页选整篇和一条准确原话，明确起题后才创建写案', a
       return plan(url.pathname.split('/').at(-1)!, input.title, input.document, 2);
     }
   });
-  expect(await screen.findByRole('link', { name: '我的写作' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=' + domain);
-  await screen.findByText(note.title, { selector: 'span' });
-  click('选整篇');
+  expect(await screen.findByRole('link', { name: '我的写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=' + domain);
+  const work = await screen.findByText(note.title, { selector: 'span' });
+  click('整篇加入待用');
   const rail = await screen.findByRole('region', { name: '读者原话' });
-  fireEvent.click(within(rail).getByRole('button', { name: '看完整经历与原声' }));
+  expect(work.compareDocumentPosition(rail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(await within(rail).findByRole('button', { name: '看完整经历与原声' }));
   const statement = await within(rail).findByText(reading.quotes[1].quote);
   expect(within(statement.parentElement!).getByText('评论在谈这一个周末。', { exact: false })).toBeVisible();
-  fireEvent.click(within(statement.parentElement!).getByRole('button', { name: '选这句原话' }));
-  expect(await screen.findByRole('button', { name: '已选 2 份' })).toBeVisible();
+  fireEvent.click(within(statement.parentElement!).getByRole('button', { name: '加入待用' }));
+  expect(await screen.findByRole('button', { name: '待用 2 份' })).toBeVisible();
   click('开始写');
   expect(screen.getByRole('heading', { name: '想写哪一篇？' })).toBeVisible();
   expect(screen.getByLabelText('自己起题')).toHaveValue('');
   expect(created).not.toHaveBeenCalled();
-  click('作业通知该怎么传');
+  fireEvent.click(await screen.findByRole('button', { name: '作业通知该怎么传' }));
   expect(screen.getByLabelText('自己起题')).toHaveValue('作业通知该怎么传');
   fireEvent.change(screen.getByLabelText('自己起题'), { target: { value: '写给刚接通知的家庭' } });
   click('打开新写案');
@@ -131,7 +141,7 @@ it('跨行业只借作品表达，回到原篇时保持既有正文及目标领�
   await within(rail).findByText(reading.quotes[0].quote);
   expect(within(rail).queryByRole('button', { name: '借表达' })).toBeNull();
   click('借表达');
-  fireEvent.click(await screen.findByRole('button', { name: '放进当前篇' }));
+  fireEvent.click(await screen.findByRole('button', { name: '放进《目标写案》' }));
   expect(await screen.findByText('已打开写案 ' + currentRef)).toBeVisible();
   expect(updated).toHaveBeenCalledWith(expect.objectContaining({ title: '目标写案', expected_revision: 1, document: {
     paragraphs: [{ id: ref(30), text: '保留我自己的正文。', material_id: null }], layout: {},
@@ -146,8 +156,8 @@ it('收藏入口按当前领域分别读取作品、材料、选题，保留待�
     if (url.pathname === '/api/insights/materials') return materials();
     if (url.pathname === '/api/insights/topics') return response({ items: [], next_cursor: null });
   });
-  await screen.findByRole('button', { name: '选整篇' });
-  click('选整篇');
+  await screen.findByRole('button', { name: '整篇加入待用' });
+  click('整篇加入待用');
   click('我的收藏');
   const tabs = screen.getByRole('navigation', { name: '收藏分类' });
   fireEvent.click(within(tabs).getByRole('button', { name: '读者素材' }));
@@ -160,6 +170,29 @@ it('收藏入口按当前领域分别读取作品、材料、选题，保留待�
   expect(requests.some(url => url.pathname.endsWith('/notes') && url.searchParams.get('bookmarked') === 'true' &&
     url.searchParams.get('scope') === 'current')).toBe(true);
   expect(requests.some(url => url.pathname.endsWith('/topics') && url.searchParams.get('bookmarked') === 'true')).toBe(true);
-  expect(await screen.findByRole('button', { name: '已选 1 份' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: '待用 1 份' })).toBeVisible();
   expect(requests.every(url => !url.pathname.startsWith(writingApi))).toBe(true);
+});
+
+it('从个人写案返回时保留发现筛选，重新加载读过的分页后恢复滚动', async () => {
+  const nextNote = { ...note, profile_ref: ref(50), title: '继续加载才读到的作品' };
+  const send = mount('/insights/discovery?domain_ref=' + domain + '&view=peers&q=保留搜索', url => {
+    if (url.pathname === '/api/insights/discovery/notes') {
+      return url.searchParams.get('cursor') ? discovery([nextNote]) :
+        response({ items: [note], has_more: true, next_cursor: 'next-page', as_of: date, building: false });
+    }
+    if (url.pathname === '/api/insights/materials') return materials();
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '继续加载' }));
+  await screen.findByText(nextNote.title);
+  screen.getByRole('main').scrollTop = 480;
+  fireEvent.click(screen.getByRole('link', { name: '我的写案' }));
+  const link = await screen.findByRole('link', { name: '回发现找素材' });
+  const params = new URL(link.getAttribute('href')!, 'http://local.test').searchParams;
+  expect(params.get('view')).toBe('peers');
+  expect(params.get('q')).toBe('保留搜索');
+  fireEvent.click(link);
+  await screen.findByText(nextNote.title);
+  expect(screen.getByRole('main').scrollTop).toBe(480);
+  expect(send.mock.calls.filter(([path]) => new URL(path, 'http://local.test').searchParams.get('cursor') === 'next-page')).toHaveLength(2);
 });

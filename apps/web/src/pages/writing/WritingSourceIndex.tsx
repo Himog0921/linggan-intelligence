@@ -21,11 +21,14 @@ export function WritingSourceIndex({ plan, open }: { plan: Plan; open: (id: stri
       {[...limits].map(limit => <p key={limit}>{limit}</p>)}
     </aside>}
     <h2>本篇出处</h2>
-    <ul className={styles.materialList}>{[...groups.entries()].map(([group, materials]) => <li className={styles.card} key={group}>
-      <h3>{sources.get(materials[0]!.id)?.title || '来源记录'}</h3>
-      {materials.map(material => <ActionButton key={material.id} size="compact" variant="quiet" onClick={() => open(material.id)}>
-        {material.slot ? slotLabel[material.slot] : materialLabel(material)} · {sources.get(material.id)?.state === 'available' ? '看出处' : '暂不可用'}
-      </ActionButton>)}
-    </li>)}</ul>
+    <ul className={styles.materialList}>{[...groups.entries()].map(([group, materials]) => {
+      const title = materials.map(material => sources.get(material.id)?.title?.trim()).find(Boolean);
+      return <li className={styles.card} key={group}>
+        <h3>{title || '作品标题待核'}</h3>
+        {materials.map(material => <ActionButton key={material.id} size="compact" variant="quiet" onClick={() => open(material.id)}>
+          {material.slot ? slotLabel[material.slot] : materialLabel(material)} · {sources.get(material.id)?.state === 'available' ? '看出处' : '暂不可用'}
+        </ActionButton>)}
+      </li>;
+    })}</ul>
   </section>;
 }

@@ -107,6 +107,13 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
         "标题先说眼下的困难，再问长期变化。"
     );
     assert_eq!(made["sources"][2]["text"], FIRST);
+    assert_eq!(made["sources"][2]["title"], TITLE);
+    let manual_evidence = &made["sources"][0]["evidence"][0];
+    let composition_evidence = &made["sources"][2]["evidence"][0];
+    assert_eq!(manual_evidence["evidence_ref"], json!(seed.first));
+    assert_eq!(manual_evidence["kind"], "comment");
+    assert_eq!(manual_evidence["text_location"]["quote"], FIRST);
+    assert_eq!(manual_evidence, composition_evidence);
     assert_eq!(
         made["sources"][2]["limits"],
         format!("{DIFFERENT_FAMILIES}\n{NO_LATER_EFFECTS}"),
@@ -139,6 +146,8 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     assert_eq!(hidden["sources"][0]["state"], "unavailable");
     assert_eq!(hidden["sources"][2]["state"], "unavailable");
     assert_eq!(hidden["sources"][2]["limits"], Value::Null);
+    assert!(hidden["sources"][0].get("evidence").is_none());
+    assert!(hidden["sources"][2].get("evidence").is_none());
     assert_eq!(hidden["document"]["paragraphs"][0]["text"], "");
     assert_eq!(
         hidden["document"]["paragraphs"][1]["text"],

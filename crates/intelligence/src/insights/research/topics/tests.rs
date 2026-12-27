@@ -583,6 +583,10 @@ async fn assert_archive_requires_new_evidence(
         detail(&proof.viewer, topic).await.unwrap()["status"],
         "archived"
     );
+    let selection = super::super::composition::get(&proof.viewer, topic)
+        .await
+        .unwrap();
+    assert_eq!(selection["options"], json!([]));
     let restarted = proof
         .utterance(
             distinct,
