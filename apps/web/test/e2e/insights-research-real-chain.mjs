@@ -249,6 +249,9 @@ async function proof() {
   await advance('expression');
   await refresh(dialog);
   await dialog.getByText('仅供表达参考').waitFor();
+  await button(dialog, '只借表达').waitFor();
+  assert.equal(await button(dialog, '整篇加入待用').count(), 0);
+  assert.equal(await button(dialog, '查看相关选题').count(), 0);
   await dialog.getByRole('heading', { name: '表达可以借什么' }).waitFor();
   assert.equal(await dialog.getByRole('heading', { name: '一句话判断' }).count(), 0);
   assert.equal(await dialog.getByText(oral, { exact: true }).count(), 0);

@@ -199,8 +199,10 @@ export function TakeWritingGroup({ items, unavailableLabels = [], title = '' }: 
 
 export function PickWork({ note }: { note: Note }) {
   const source: Source = { kind: 'work', profile_ref: note.ref, evaluation_ref: note.evaluation };
-  return <PickWritingSource item={{ source, label: note.title || '未命名作品', domain: note.domain,
-    expressionOnly: note.own }} label="整篇加入待用" selectedLabel="整篇已待用"/>;
+  const expressionOnly = note.own || note.workSummary?.allowedUse === 'expression_only' ||
+    note.domains?.some(item => item.ref === note.domain && item.role === 'reference');
+  return <PickWritingSource item={{ source, label: note.title || '未命名作品', domain: note.domain, expressionOnly }}
+    label="整篇加入待用" selectedLabel={expressionOnly ? '已加入参考' : '整篇已待用'}/>;
 }
 
 export function WritingSelectionBar({ insideOriginal = false }: { insideOriginal?: boolean }) {

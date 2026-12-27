@@ -239,7 +239,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
       {note && <>
         <Reading note={note} focused={target?.section === 'basis'} zoom={setImage}/>
-        {note.workSummary?.allowedUse === 'expression_only' && <p className={s.subtle}>只借表达</p>}
+        {note.workSummary?.allowedUse === 'expression_only' && <p className={s.subtle}>本作仅供表达参考，不能作为选题依据。</p>}
         {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
           target={target?.section === 'borrow' ? target : undefined}
           recheckOriginal={async () => {
