@@ -1,7 +1,10 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
 use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
 use crate::{
-    ai_foundation::{TaskKey, comment_understanding::consolidation_queue::ConsolidationMode},
+    ai_foundation::{
+        TaskKey, batch_store::InputRef,
+        comment_understanding::consolidation_queue::ConsolidationMode,
+    },
     model_secrets::ModelSecretStore,
     model_worker_drain::ModelWorkerDrain,
     pi_adapter::PiAdapter,
@@ -358,10 +361,7 @@ async fn fill_slots(
         }
         let (db, secrets, adapter) = (db.clone(), secrets.clone(), adapter.clone());
         tasks.spawn(async move {
-            if matches!(
-                item.input,
-                super::super::batch_store::InputRef::InsightsResearch { .. }
-            ) {
+            if matches!(item.input, InputRef::InsightsResearch { .. }) {
                 return insights_research::execute(&db, &item, secrets.as_ref(), &adapter).await;
             }
             if topic_research::retire_queued_author_v6(&db, &item).await? {
