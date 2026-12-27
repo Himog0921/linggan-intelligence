@@ -60,6 +60,7 @@ mod evidence_guard_tests;
 mod evidence_seed;
 #[cfg(test)]
 mod full_schema_fixture;
+mod derivative_batch;
 mod local_asset_delivery;
 mod local_media_routes;
 #[cfg(test)]
@@ -224,7 +225,7 @@ fn router_with_public_access(
         .route("/", get(route_groups::local_entry))
         .route("/health", get(health::health))
         .merge(route_groups::producer())
-        .merge(route_groups::materials())
+        .merge(route_groups::materials(&state))
         .merge(route_groups::collection_commands())
         .merge(browser_station::routes())
         .merge(route_groups::collection_views())

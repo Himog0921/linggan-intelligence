@@ -44,7 +44,7 @@ async fn loopback_media_projection_exposes_only_local_replica_and_honest_process
     )
     .await
     .expect("a second qualified materialization may share the content-addressed blob");
-    let derivative_ref = complete_ocr_derivative(&database, admission.processing_jobs[1]).await;
+    let derivative_ref = admit_historical_ocr(&database, &admission.processing_jobs).await;
     let blob_path = local_media_root()
         .join("blobs/8a/8a126be6897fab75359a5d57f5889376aac0fadec42a4c4be9dcf1080cccdd62");
     std::fs::create_dir_all(blob_path.parent().unwrap()).unwrap();
@@ -138,6 +138,21 @@ async fn loopback_media_projection_exposes_only_local_replica_and_honest_process
         .expect("acquired OCR exposes a controlled derivative handle");
     assert_asset_response(&database, derivative_url, b"ocr-proof-bytes").await;
     assert_derivative_integrity_is_checked(&database, derivative_url, &derivative_path).await;
+    let app = app_with_database(database.clone());
+    let get = |url: &str| {
+        app.clone()
+            .oneshot(Request::builder().uri(url).body(Body::empty()).unwrap())
+    };
+    let unknown = format!("/api/local/derivative/{}", uuid::Uuid::new_v4());
+    let (a, b, c) = tokio::join!(get(derivative_url), get(derivative_url), get(&unknown));
+    for response in [a.unwrap(), b.unwrap()] {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            &to_bytes(response.into_body(), usize::MAX).await.unwrap()[..],
+            b"ocr-proof-bytes"
+        );
+    }
+    assert_eq!(c.unwrap().status(), StatusCode::NOT_FOUND);
     assert_disposition_precedence(
         database,
         admission.materialization_ref,
@@ -147,6 +162,10 @@ async fn loopback_media_projection_exposes_only_local_replica_and_honest_process
         derivative_url,
     )
     .await;
+    assert_eq!(
+        get(derivative_url).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -294,4 +313,25 @@ fn assert_media_payload(payload: &Value) {
         !payload.to_string().contains("media.example"),
         "remote candidate URIs stay out of the ordinary read API"
     );
+}
+
+async fn admit_historical_ocr(database: &Database, jobs: &[uuid::Uuid]) -> uuid::Uuid {
+    // Image admission queues only the thumbnail. Supply the historical OCR
+    // receipt explicitly so this delivery test exercises a real derivative.
+    assert_eq!(jobs.len(), 1);
+    let ocr: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO linggan_media_processing_job(job_ref,blob_sha256,slot_key,processor_kind,processor_version,input_scope) \
+         SELECT gen_random_uuid(),blob_sha256,slot_key,'image_ocr','local-v5','full_blob' \
+         FROM linggan_media_processing_job WHERE job_ref=$1 AND processor_kind='thumbnail' RETURNING job_ref",
+    )
+    .bind(jobs[0])
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO linggan_media_processing_job_event(event_ref,job_ref,state,reason) VALUES(gen_random_uuid(),$1,'pending','synthetic_queued_receipt')")
+        .bind(ocr)
+        .execute(database.pool())
+        .await
+        .unwrap();
+    complete_ocr_derivative(database, ocr).await
 }

@@ -24,13 +24,19 @@ pub(super) async fn materialization(
 }
 
 pub(super) async fn derivative(
-    State(state): State<LocalWebState>,
+    axum::Extension(batch): axum::Extension<Option<derivative_batch::Batch>>,
     Path(derivative_ref): Path<String>,
 ) -> Response {
     let Ok(derivative_ref) = uuid::Uuid::parse_str(&derivative_ref) else {
         return invalid_handle();
     };
-    local_asset_delivery::deliver(state, QualifiedAssetRequest::Derivative { derivative_ref }).await
+    let Some(batch) = batch else {
+        return local_read_json_error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "producer_not_connected",
+        );
+    };
+    batch.deliver(derivative_ref).await
 }
 
 fn invalid_handle() -> Response {
