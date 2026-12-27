@@ -1,7 +1,6 @@
 import type { TopicProgress } from './topicResearchModel';
 /** Handwritten synthetic UI contract fixtures; no copied source material. */
 import type {
-  Counts,
   Journey,
   Snapshot,
   Statistics,
@@ -148,39 +147,6 @@ export function topicSnapshot(works = [topicWork(0), topicWork(1)]): Snapshot {
       recentReferenceWorkRefs: works.map((w) => w.workRef),
       loadedWorkCount: works.length,
       canonicalWorkCount: works.length,
-    },
-  };
-}
-export function topicCounts(): Counts {
-  return {
-    correctiveQueuedCount: 0,
-    correctiveRunningCount: 0,
-    reviewQueuedCount: 0,
-    reviewRunningCount: 0,
-    queuedCount: 0,
-    runningCount: 0,
-    succeededCount: 0,
-    noSignalCount: 0,
-    insufficientCount: 0,
-    failedCount: 0,
-    unknownDispatchCount: 0,
-    extractedWindowCount: 0,
-    staleCount: 0,
-    stoppedCount: 0,
-    initialQueuedCount: 0,
-    completedInitialWindowCount: 0,
-    coveredWorkCount: 0,
-    reassessmentQueuedCount: 0,
-    reassessmentCompletedCount: 0,
-    totalRunCount: 0,
-    totalTaskCount: 0,
-    phases: {
-      extracting: 0,
-      extractQueued: 0,
-      resolving: 0,
-      resolveQueued: 0,
-      comparing: 0,
-      compareQueued: 0,
     },
   };
 }

@@ -3,8 +3,7 @@ import { useRef, useState } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { Drawer } from './Drawer';
-import { errorText, num, studyTime } from './format';
-import { archiveId } from './researchModel';
+import { errorText, num, shortRef, studyTime } from './format';
 import type { StudyNavigation } from './studyApi';
 import { commandError, readProblem, readProblems, revokeRedirect, uncertain } from './understandingApi';
 import { c } from './styles';
@@ -40,7 +39,7 @@ export function ProblemDrawer({ domain, problemRef, nav, close, back, showCommen
       {data && data.comments > 0 ? <ActionButton variant="ink" className={c('icon-gap')} onClick={() => showComments(problemRef)}>查看全部支持评论 <IntelligenceIcon name="forward" size={16} /></ActionButton> : null}</>}>
     {detail.isPending ? <p className={c('view-status')}>正在读取用户问题…</p> : !data ? <p className={c('view-status')} role="alert">用户问题读取失败：{errorText(detail.error)} <button type="button" className={c('text-action')} onClick={() => void detail.refetch()}>重试读取</button></p> : <>
       <section className={c('drawer-section')}>
-        <div className={c('result-title')}><span className={c('pa-archive-id')}>ARCHIVE / {archiveId(problemRef)}</span><span className={c('pa-state', data.state)}>{formal ? '正式问题' : '候选问题'}</span></div>
+        <div className={c('result-title')}><span className={c('pa-archive-id')}>ARCHIVE / {shortRef(problemRef)}</span><span className={c('pa-state', data.state)}>{formal ? '正式问题' : '候选问题'}</span></div>
         <h3 className={c('detail-title')}>{data.label}</h3>
         {summary ? <p className={c('detail-desc')}>{summary}</p> : null}
         <div className={c('detail-metrics')}><div><b>{num(data.authors)}</b><span>独立作者</span></div><div><b>{num(data.comments)}</b><span>评论证据</span></div><div><b>{num(data.works)}</b><span>相关作品</span></div></div>

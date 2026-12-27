@@ -11,7 +11,7 @@ mod schema;
 pub use schema::response_schema;
 pub(crate) use schema::{IMAGE_READING_ORDER, image_reading_max_chars, response_schema_for_images};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub const METHOD: &str = "content-understanding.l1.v1";
 

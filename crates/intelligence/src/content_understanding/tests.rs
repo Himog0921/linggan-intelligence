@@ -1,6 +1,6 @@
 use super::*;
 
-fn fixture() -> (Value, Snapshot, Generation) {
+pub(crate) fn fixture() -> (Value, Snapshot, Generation) {
     let snapshot = Snapshot {
         work_ref: Uuid::from_u128(1),
         material_snapshot_identity: "a".repeat(64),

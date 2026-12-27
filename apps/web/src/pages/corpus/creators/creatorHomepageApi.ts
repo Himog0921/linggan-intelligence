@@ -29,7 +29,7 @@ export interface RunReceipt {
   replayed: boolean;
 }
 
-function uuid(): string {
+export function newCommandRef(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   throw new Error('当前浏览器不支持安全请求标识');
 }
@@ -89,7 +89,6 @@ function parseRunReceipt(value: unknown): RunReceipt {
   }
   return { runRef: raw.runRef, domainRef: typeof raw.domainRef === 'string' ? raw.domainRef : null, replayed: raw.replayed };
 }
-export function newCommandRef(): string { return uuid(); }
 export async function startHomepagePreview(domain: string, creatorKey: string, commandRef: string): Promise<RunReceipt> {
   return parseRunReceipt(await requestJson(
     `/api/local/creators/${encodeURIComponent(creatorKey)}/preview`,

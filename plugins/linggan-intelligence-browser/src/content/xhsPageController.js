@@ -661,7 +661,7 @@ export function createXhsPageController({
           }
           batchNoteCtrl = new BatchNoteController();
           startBatchTask('batchNotes');
-          await batchNoteCtrl.start(params.mode, (p) => {
+          const summary = await batchNoteCtrl.start(params.mode, (p) => {
             const taskState = resolveTaskState({
               taskState: p.taskState,
               status: p.status,
@@ -677,6 +677,9 @@ export function createXhsPageController({
           }, batchSettings);
           if (batchNoteCtrl.stopReason) {
             return { success: false, state: batchNoteCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
+          }
+          if (summary?.itemsFailed) {
+            return { success: true, state: 'page_read_partial', ...summary };
           }
           return { success: true, state: 'page_read_completed' };
         }

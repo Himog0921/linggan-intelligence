@@ -515,10 +515,3 @@ export async function downloadNoteMedia(note) {
 export function getUnifiedAuthorHandle(author = {}) {
   return String(author.handle || author.redId || author.douyinId || '').trim();
 }
-
-export function normalizeServerUrl(serverUrl = '', fallback = '') {
-  const raw = String(serverUrl || fallback || '').trim();
-  return raw
-    .replace(/\/+$/, '')
-    .replace(/^(?!https?:\/\/)/, 'http://');
-}

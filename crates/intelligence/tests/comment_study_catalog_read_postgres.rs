@@ -21,10 +21,6 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-async fn database(name: &str) -> Database {
-    proof_database(name).await
-}
-
 fn query() -> CommentCatalogQuery {
     serde_json::from_value(json!({"domain": ADHD_DOMAIN_REF})).unwrap()
 }
@@ -53,7 +49,7 @@ async fn cache(db: &Database) {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn catalog_paginates_more_than_200_comments_without_a_run_and_searches_literally() {
-    let db = database("catalog_read_pagination").await;
+    let db = proof_database("catalog_read_pagination").await;
     detail_with_author(&db, "catalog-page", "SYNTHETIC 分页作品", Some("creator")).await;
     for index in 0..223 {
         add_comment(
@@ -148,7 +144,7 @@ async fn catalog_paginates_more_than_200_comments_without_a_run_and_searches_lit
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn catalog_likes_only_use_projections_available_at_the_requested_time() {
-    let db = database("catalog_like_projection_time").await;
+    let db = proof_database("catalog_like_projection_time").await;
     detail_with_author(&db, "catalog-likes", "SYNTHETIC 点赞", Some("creator")).await;
     let first = add_comment(
         &db,
@@ -217,7 +213,7 @@ async fn catalog_likes_only_use_projections_available_at_the_requested_time() {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn malformed_observations_are_not_selected_by_catalog_or_study() {
-    let db = database("catalog_bad_observation_time").await;
+    let db = proof_database("catalog_bad_observation_time").await;
     detail_with_author(&db, "catalog-bad-time", "SYNTHETIC 时间", Some("creator")).await;
     let valid = add_comment(
         &db,
@@ -508,7 +504,7 @@ async fn malformed_observations_are_not_selected_by_catalog_or_study() {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn catalog_and_study_sources_share_the_author_known_at_the_requested_time() {
-    let db = database("catalog_author_projection_time").await;
+    let db = proof_database("catalog_author_projection_time").await;
     detail_with_author(&db, "catalog-author", "SYNTHETIC 作者时点", Some("creator")).await;
     let source_ref = add_comment(
         &db,
@@ -614,7 +610,7 @@ async fn catalog_and_study_sources_share_the_author_known_at_the_requested_time(
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn catalog_distinguishes_visibility_eligibility_and_pending_index() {
-    let db = database("catalog_read_voices").await;
+    let db = proof_database("catalog_read_voices").await;
     detail_with_author(&db, "catalog-voices", "SYNTHETIC 声音角色", Some("creator")).await;
     add_comment(
         &db,
@@ -685,7 +681,7 @@ async fn catalog_distinguishes_visibility_eligibility_and_pending_index() {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn newer_unknown_or_restricted_source_never_resurrects_old_cached_text() {
-    let db = database("catalog_read_restriction").await;
+    let db = proof_database("catalog_read_restriction").await;
     detail_with_author(&db, "catalog-safe", "SYNTHETIC 来源边界", Some("creator")).await;
     let old = add_comment(
         &db,
@@ -728,7 +724,7 @@ async fn newer_unknown_or_restricted_source_never_resurrects_old_cached_text() {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn cursor_rejects_changed_filters_and_summary_does_not_count_only_the_first_page() {
-    let db = database("catalog_read_cursor_scope").await;
+    let db = proof_database("catalog_read_cursor_scope").await;
     detail_with_author(&db, "catalog-cursor", "SYNTHETIC 游标", Some("creator")).await;
     for index in 0..3 {
         add_comment(
@@ -770,7 +766,7 @@ async fn cursor_rejects_changed_filters_and_summary_does_not_count_only_the_firs
 #[tokio::test]
 #[ignore = "isolated disposable PostgreSQL only; validates real source gate and stable comment identity"]
 async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_source_keys() {
-    let db = database("word_cloud_eligible_gate").await;
+    let db = proof_database("word_cloud_eligible_gate").await;
     // Producer packages require an explicit UTC timestamp, not PostgreSQL's display format.
     let observed: String = sqlx::query_scalar(
         r#"SELECT to_char((scope_001_now() - interval '2 days') AT TIME ZONE 'UTC',
@@ -887,7 +883,7 @@ async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_s
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn creator_context_comments_stay_out_of_the_domain_catalog_cloud_works_candidates_and_overview()
  {
-    let db = database("catalog_creator_context").await;
+    let db = proof_database("catalog_creator_context").await;
     // Producer packages require an explicit UTC timestamp, not PostgreSQL's display format.
     let observed: String = sqlx::query_scalar(
         r#"SELECT to_char((scope_001_now() - interval '2 days') AT TIME ZONE 'UTC',
@@ -1078,7 +1074,7 @@ async fn add_creator_context_usage(db: &Database, domain: Uuid, work: Uuid, role
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
-    let db = database("catalog_role_creator_context").await;
+    let db = proof_database("catalog_role_creator_context").await;
     detail_with_author(&db, "role-work", "SYNTHETIC 角色作品", Some("creator")).await;
     add_comment(
         &db,
@@ -1182,7 +1178,7 @@ async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn creator_context_comments_alone_leave_the_overview_observation_series_empty() {
-    let db = database("overview_series_creator_context").await;
+    let db = proof_database("overview_series_creator_context").await;
     detail_with_author(&db, "series-context", "SYNTHETIC 序列作品", Some("creator")).await;
     for index in 0..2 {
         add_comment(

@@ -3,13 +3,13 @@
 //! A successful call records only a discovery surface's visible cards and coverage. It does not
 //! create detail evidence, media, Observation, Topic, Research, Insight, or a claim about XHS.
 
+use crate::collection_control::sha256_hex;
 use linggan_contracts::{
     DiscoveryContractError, DiscoveryPackage, DiscoveryStopReason, EvidenceQuery, EvidenceTimeView,
     PublishedWindow, is_rfc3339_timestamp, parse_discovery_package,
 };
 use linggan_storage_postgres::Database;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 use thiserror::Error;
 use uuid::Uuid;
@@ -111,7 +111,7 @@ pub async fn ingest_discovery_package(
     let package = parse_discovery_package(body)?;
     let payload: serde_json::Value = serde_json::from_str(body)
         .expect("the discovery parser accepted JSON that serde_json can retain");
-    let package_hash = sha256_hex(body);
+    let package_hash = sha256_hex(body.as_bytes());
     let mut transaction = database
         .pool()
         .begin()
@@ -247,14 +247,14 @@ pub async fn read_discovery_library(
     })
 }
 
-fn published_window_days(window: PublishedWindow) -> i32 {
+pub(crate) fn published_window_days(window: PublishedWindow) -> i32 {
     match window {
         PublishedWindow::Last7Days => 7,
         PublishedWindow::Last30Days => 30,
     }
 }
 
-fn time_view_code(view: EvidenceTimeView) -> &'static str {
+pub(crate) fn time_view_code(view: EvidenceTimeView) -> &'static str {
     match view {
         EvidenceTimeView::LatestAcceptedDiscovery => "latest_accepted_discovery",
         EvidenceTimeView::PublishedLast7Days => "last_7_days",
@@ -453,13 +453,6 @@ async fn count_unknown_published_at(
     .fetch_one(database.pool())
     .await
     .map(|row| row.get::<i64, _>("count") as u64)
-}
-
-fn sha256_hex(input: &str) -> String {
-    Sha256::digest(input.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn stop_reason(value: DiscoveryStopReason) -> &'static str {

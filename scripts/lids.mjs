@@ -49,7 +49,6 @@ async function inputs(c){
  for(const file of manifest.files){const p=fontRoot+'/'+file.file;const bytes=await fs.readFile(path.join(ROOT,p));if(hash(bytes)!==file.sha256)throw new Error('Font/license drift: '+file.file);files.add(p);}
  const rows=[];for(const p of [...files].sort())rows.push({path:p,sha256:hash(await fs.readFile(path.join(ROOT,p)))});return rows;
 }
-function componentDoc(c){return '# LIDS 标准件实现目录（生成）\n\n> 状态: 权威当前\n> 最后核对: 2026-10-20\n> 适用范围: 已接通同源展示的标准件；不授予CMP\n> 事实来源: component-contracts.json；lids:sync生成\n> 冲突时以谁为准: 正式规则源和业务合同\n\n'+Object.entries(c.components).map(([id,v])=>`## ${id} · ${v.name}\n\n- 实现：[${v.implementation}](../../../${v.implementation})\n- 样式：[${v.styles}](../../../${v.styles})\n- 变体/触发：${(v.variants||v.triggers).join(' / ')}\n${v.sizes?`- 尺寸：${v.sizes.join(' / ')}\n`:''}- 状态：${v.states.join(' / ')}\n- 负责：${v.owns.join('；')}\n- 页面负责：${v.excludes.join('；')}\n- 测试：${v.tests.join('、')}\n- 展示：${v.demo}（引用同一真实组件）\n`).join('\n');}
 export function applyContractsToRegistry(registry,c){
  registry.designAssets=[];
  for(const [id,contract] of Object.entries(c.components)){

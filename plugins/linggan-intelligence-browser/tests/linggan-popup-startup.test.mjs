@@ -175,3 +175,25 @@ test('the recovery surface names the version Chrome actually loaded, never a sta
     else globalThis.chrome = originalChrome;
   }
 });
+
+test('popup theme reads the saved value and follows local storage changes', async t => {
+  const { initThemeManager, setTheme, getCurrentTheme } = await import('../src/themes/themeManager.js');
+  const originalChrome = globalThis.chrome;
+  t.after(() => { globalThis.chrome = originalChrome; });
+  const saved = { lgboom_theme: 'ac-ui' };
+  let onChange;
+  globalThis.chrome = { storage: {
+    local: { get: async () => saved, set: async patch => Object.assign(saved, patch) },
+    onChanged: { addListener: listener => { onChange = listener; } },
+  } };
+  assert.equal(await initThemeManager(), 'ac-ui');
+  await setTheme('default');
+  assert.equal(saved.lgboom_theme, 'default');
+  const change = { lgboom_theme: { newValue: 'ac-ui' } };
+  onChange(change, 'sync');
+  assert.equal(getCurrentTheme(), 'default');
+  onChange(change, 'local');
+  assert.equal(getCurrentTheme(), 'ac-ui');
+  onChange({ lgboom_theme: {} }, 'local');
+  assert.equal(getCurrentTheme(), 'default');
+});

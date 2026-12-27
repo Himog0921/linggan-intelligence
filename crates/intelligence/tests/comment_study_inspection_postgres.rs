@@ -20,10 +20,6 @@ fn domain() -> Uuid {
     Uuid::parse_str(ADHD_DOMAIN_REF).unwrap()
 }
 
-async fn database(name: &str) -> Database {
-    proof_database(name).await
-}
-
 async fn key(db: &Database, source: Uuid, id: &str) -> CommentDetailQuery {
     let work_ref = sqlx::query_scalar(
         "SELECT content_public_ref FROM linggan_material_comment WHERE material_ref=$1",
@@ -100,7 +96,7 @@ async fn retained_counts(db: &Database) -> Value {
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn detail_keeps_current_comment_parent_and_cleaning_separate_without_writes() {
-    let db = database("inspection_parent_readonly").await;
+    let db = proof_database("inspection_parent_readonly").await;
     detail_with_author(&db, "inspect-parent", "SYNTHETIC 父语境", Some("creator")).await;
     comment_with_author(
         &db,
@@ -149,7 +145,7 @@ async fn detail_keeps_current_comment_parent_and_cleaning_separate_without_write
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn parent_latest_unknown_and_restriction_never_revive_the_old_known_body() {
-    let db = database("inspection_parent_boundaries").await;
+    let db = proof_database("inspection_parent_boundaries").await;
     detail_with_author(
         &db,
         "inspect-latest",
@@ -194,7 +190,7 @@ async fn parent_latest_unknown_and_restriction_never_revive_the_old_known_body()
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn restricted_unknown_and_dropped_current_sources_do_not_leak_history_text() {
-    let db = database("inspection_source_boundaries").await;
+    let db = proof_database("inspection_source_boundaries").await;
     detail_with_author(&db, "inspect-state", "SYNTHETIC 来源状态", Some("creator")).await;
     let source = comment_with_author(
         &db,
@@ -258,7 +254,7 @@ async fn restricted_unknown_and_dropped_current_sources_do_not_leak_history_text
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn versions_pagination_is_not_comment_count_and_cursors_cannot_cross_resources() {
-    let db = database("inspection_versions_cursors").await;
+    let db = proof_database("inspection_versions_cursors").await;
     detail_with_author(
         &db,
         "inspect-version",

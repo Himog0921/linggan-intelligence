@@ -350,10 +350,6 @@ function findClickableCandidatesByGroupAndLabel(doc, groupTitle, optionLabel) {
   }).sort((a, b) => scoreClickableCandidate(b, normalizedLabel) - scoreClickableCandidate(a, normalizedLabel));
 }
 
-function findClickableByGroupAndLabel(doc, groupTitle, optionLabel) {
-  return findClickableCandidatesByGroupAndLabel(doc, groupTitle, optionLabel)[0] || null;
-}
-
 function isOptionSelected(doc, groupTitle, optionLabel) {
   return findClickableCandidatesByGroupAndLabel(doc, groupTitle, optionLabel)
     .some((element) => isAlreadySelected(element));
@@ -526,12 +522,10 @@ export async function waitForXhsSearchResultsSettled({
   let lastSignature = '';
   let lastCount = -1;
   let stableCount = 0;
-  let lastSnapshot = baseline;
 
   while (Date.now() - startedAt < timeoutMs) {
     const elapsed = Date.now() - startedAt;
     const snapshot = readXhsSearchResultFeedSnapshot(doc);
-    lastSnapshot = snapshot;
     const ready = hasUsableFeedSnapshot(snapshot);
     const changed = ready && didFeedChange(baseline, snapshot);
     const unchangedAllowed = ready && elapsed >= unchangedGraceMs;

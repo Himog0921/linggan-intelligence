@@ -1,5 +1,6 @@
 use super::material_asset_route_fixture::{LocalFixtureFiles, assert_asset_response};
 use super::material_projection_media_fixture::seed_media;
+use super::material_projection_tests::proof_database;
 use super::*;
 use axum::{
     body::{Body, to_bytes},
@@ -9,13 +10,11 @@ use linggan_evidence::{
     MaterialMediaDisposition, admit_media_blob, record_blob_disposition,
     record_materialization_disposition, record_slot_disposition,
 };
-use linggan_storage_postgres::testing::isolated_proof_schema;
 use tower::ServiceExt;
 
 const M1_SHA256: &str = "0a8c8287ec12c5cebead27e5212d079358a60d6735f855f5083fe5390d33ca77";
 const M2_SHA256: &str = "852a8bcbfad35ef908c0a4e05c637223146bd4fe5d6caf269af23879a057ae93";
 const M3_SHA256: &str = "09be326f576bbc385eedacc9fd29a7b33fb5262b075dd12521cd2c31e5269e1c";
-const MIGRATIONS: &str = full_schema_fixture::FULL_MIGRATIONS;
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL 16 proof harness"]
@@ -252,11 +251,4 @@ fn write_fixture(hash: &str, prefix: &str, bytes: &[u8]) {
 
 fn fixture_path(hash: &str, prefix: &str) -> std::path::PathBuf {
     local_media_root().join(format!("blobs/{prefix}/{hash}"))
-}
-
-async fn proof_database(schema: &str) -> Database {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof URL is supplied");
-    isolated_proof_schema(&url, schema, MIGRATIONS)
-        .await
-        .expect("migrations apply")
 }

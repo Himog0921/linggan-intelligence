@@ -9,7 +9,6 @@ export async function exportLocalData() {
   return total;
 }
 
-import { MSG, COMMENT_DEPTH_MODE } from '../shared/constants.js';
 import { sendToTab as sendSharedToTab } from '../shared/messaging.js';
 import { unwrapCompatResponseData } from '../shared/responseEnvelope.js';
 
@@ -255,9 +254,7 @@ export function sendToTab(tabId, payload, options = {}) {
   });
 }
 
-export function unwrapTabResponseData(result, fallback) {
-  return unwrapCompatResponseData(result, fallback);
-}
+export { unwrapCompatResponseData as unwrapTabResponseData };
 
 export function sendToBackground(action, payload, { timeoutMs = 15000 } = {}) {
   return new Promise((resolve, reject) => {

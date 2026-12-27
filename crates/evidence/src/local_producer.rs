@@ -4,13 +4,13 @@
 //! immutable visible-card package to LOCAL-001; no scheduler, platform request, media, or
 //! Evidence interpretation is hidden here.
 
+use crate::collection_control::sha256_hex;
 use linggan_contracts::{
     LocalProducerAttempt, LocalProducerContractError, LocalProducerSubmission, LocalTaskSpec,
     parse_discovery_package,
 };
 use linggan_storage_postgres::Database;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
@@ -89,7 +89,7 @@ pub async fn create_manual_task(
     database: &Database,
     task: &LocalTaskSpec,
 ) -> Result<LocalTaskOutcome, LocalProducerError> {
-    let task_hash = sha256_hex(&task.raw().to_string());
+    let task_hash = sha256_hex(task.raw().to_string().as_bytes());
     let mut transaction = database
         .pool()
         .begin()
@@ -207,7 +207,7 @@ pub async fn submit_local_package(
 ) -> Result<LocalSubmissionOutcome, LocalProducerError> {
     let package_json = submission.discovery_package().to_string();
     parse_discovery_package(&package_json).map_err(|_| LocalProducerError::DiscoveryContract)?;
-    let package_hash = sha256_hex(&package_json);
+    let package_hash = sha256_hex(package_json.as_bytes());
     let mut transaction = database
         .pool()
         .begin()
@@ -367,13 +367,6 @@ fn discovery_refs(outcome: DiscoveryIngressOutcome) -> (Uuid, Uuid, &'static str
             ..
         } => (package_ref, accepted_receipt_ref, "replay"),
     }
-}
-
-fn sha256_hex(value: &str) -> String {
-    Sha256::digest(value.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {

@@ -1555,9 +1555,7 @@ pub(crate) fn required_capabilities_for(
         return required;
     }
     match (target_kind, lane) {
-        ("creator", "deep_archive") => vec!["author_profile", "profile_discovery"],
-        ("creator", "patrol") => vec!["author_profile", "profile_discovery"],
-        ("keyword", "deep_archive") => vec!["discovery_search"],
+        ("creator", "deep_archive" | "patrol") => vec!["author_profile", "profile_discovery"],
         ("creator", _) => vec!["profile_discovery"],
         _ => vec!["discovery_search"],
     }
@@ -3379,6 +3377,14 @@ mod tests {
         assert_eq!(
             required_capabilities_for("creator", "deep_archive", true, true, true, true),
             vec!["content_detail", "comments", "replies", "media_slots"],
+        );
+        assert_eq!(
+            required_capabilities_for("creator", "deep_archive", false, false, false, false),
+            vec!["author_profile", "profile_discovery"],
+        );
+        assert_eq!(
+            required_capabilities_for("keyword", "deep_archive", false, false, false, false),
+            vec!["discovery_search"],
         );
         assert_eq!(
             required_capabilities_for("creator", "patrol", false, false, false, false),

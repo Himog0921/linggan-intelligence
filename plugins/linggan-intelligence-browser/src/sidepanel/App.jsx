@@ -214,7 +214,8 @@ export default function SidePanelApp() {
             return { ...previous, [tabInfo.id]: res.state === 'stopped' ? null : { ...progress, taskState: res.state } };
           });
         }
-        if (label) showToast(label, res.state === 'page_read_started' ? 'info' : 'success');
+        if (key === 'batchNotes' && res.state === 'page_read_partial') showToast(res.message, 'warning');
+        else if (label) showToast(label, res.state === 'page_read_started' ? 'info' : 'success');
       }
       void refreshActiveTab();
       void refreshGlobalData();
@@ -244,16 +245,24 @@ export default function SidePanelApp() {
   };
 
   const handleProjectChange = async (projectId) => {
+    if (tabInfo.workId && localStatus?.collected) {
+      try {
+        const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, {
+          op: 'bulkAssignProject',
+          payload: { noteIds: [localStatus.noteId], projectId },
+        });
+        if (result?.success !== true || result.data !== 1) {
+          throw new Error(result?.message || '项目未更新，请刷新后重试。');
+        }
+      } catch (error) {
+        showToast(toFriendlyError(error), 'warning');
+        return;
+      }
+      void refreshActiveTab();
+      showToast(projectId ? '已归入项目' : '已移出项目', 'success');
+    }
     setActiveProjectIdState(projectId);
     await writeActiveProjectId(projectId);
-    if (tabInfo.workId && localStatus?.collected) {
-      await sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, {
-        op: 'bulkAssignProject',
-        payload: { noteIds: [localStatus.noteId], projectId },
-      }).catch(() => {});
-      void refreshActiveTab();
-      showToast('已归入项目', 'success');
-    }
   };
 
   const handleOpenDashboard = async () => {
