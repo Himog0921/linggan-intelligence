@@ -1,4 +1,5 @@
 import { mediaFilename, downloadBlob, basenameFromPath } from './mediaDownloadUtils.js';
+import { assertCompleteMp4 } from '../shared/mp4Structure.js';
 
 // A valid content type alone doesn't distinguish a slideshow soundtrack, an
 // error body, or the beginning of a range response from an entire video.
@@ -19,21 +20,7 @@ export async function validateMedia(blob, kind) {
     return '图片可解码';
   }
   if (type === 'video/mp4') {
-    let offset = 0;
-    const boxes = new Set();
-    while (offset + 8 <= blob.size) {
-      const data = new DataView(await blob.slice(offset, offset + 16).arrayBuffer());
-      const name = String.fromCharCode(...new Uint8Array(data.buffer, 4, 4));
-      let size = data.getUint32(0);
-      if (size === 1 && data.byteLength === 16) size = Number(data.getBigUint64(8));
-      if (size === 0) size = blob.size - offset;
-      if (size < 8 || offset + size > blob.size) throw new Error('MP4 数据不完整');
-      if (size > 8) boxes.add(name);
-      offset += size;
-    }
-    if (offset !== blob.size || !['ftyp', 'moov', 'mdat'].every(name => boxes.has(name))) {
-      throw new Error('MP4 缺少完整的媒体数据');
-    }
+    await assertCompleteMp4(blob);
   } else if (type !== 'video/webm') throw new Error('视频格式暂不支持');
   const url = URL.createObjectURL(blob);
   try {

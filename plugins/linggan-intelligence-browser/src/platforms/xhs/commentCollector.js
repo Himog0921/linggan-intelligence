@@ -33,6 +33,7 @@ const DEFAULT_DOM_TOP_UP_SETTLE_MS = 2600;
 const DEFAULT_COMMENT_ACTION_COOLDOWN_MS = 1200;
 const DEFAULT_COMMENT_SCROLL_DISTANCE = 280;
 const MAX_COMMENT_BOTTOM_NUDGES = 3;
+const MAIN_COMMENT_ROW = '.comment-item:not(.comment-item-sub)';
 // CSS layout and device scaling can leave an element a fraction of a pixel beyond the
 // scroll-parent edge even after scrollIntoView({ block: 'nearest' }). Treating that as
 // offscreen makes the collector reveal the same control forever without ever clicking it.
@@ -1289,7 +1290,7 @@ async function collectCommentsFromDom({
     }
     diagnose('dom', { captured: allComments.length });
     const scannedSurface = getCommentSurfaceFingerprint(container);
-    const parentComments = container.querySelectorAll('.parent-comment');
+    const parentComments = commentThreadRoots(container);
     const perRootLimit = sampleReplyLimit?.() ?? maxSubComments;
     const requiresStableId = Boolean(incrementalBudget || sampleReplyLimit);
     let foundNew = false;
@@ -1870,8 +1871,16 @@ function extractMentionLinks(el, profileUrl = '') {
 }
 
 function findMainCommentItem(parent) {
-  return parent?.querySelector(':scope > .comment-item:not(.comment-item-sub)')
-    || parent?.querySelector('.comment-item:not(.comment-item-sub)');
+  if (parent?.matches?.(MAIN_COMMENT_ROW)) return parent;
+  return parent?.querySelector(`:scope > ${MAIN_COMMENT_ROW}`)
+    || parent?.querySelector(MAIN_COMMENT_ROW);
+}
+
+function commentThreadRoots(container) {
+  const wrapped = Array.from(container.querySelectorAll('.parent-comment'));
+  const direct = Array.from(container.querySelectorAll(MAIN_COMMENT_ROW)).filter(row =>
+    !row.closest('.parent-comment') && !row.parentElement?.closest('.comment-item') && readDomCommentId(row));
+  return [...wrapped, ...direct];
 }
 
 function readDomCommentId(el) {

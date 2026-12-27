@@ -76,20 +76,6 @@ export async function executeClaimedMediaAcquisition({
     upload = claimedMediaUpload({ claim, installKey, allowCandidate, normalizeCandidate });
     await scheduleRecovery(60);
     await outbox.enqueue(upload);
-    // Give the exact newly leased generation priority over unrelated historical rows.
-    await flush(upload.uploadId);
-    const row = typeof outbox.get === 'function' ? await outbox.get(upload.uploadId) : null;
-    const acknowledged = row?.status === 'acknowledged';
-    const terminal = row?.status === 'terminal';
-    return {
-      success: acknowledged || (!row && !terminal),
-      state: acknowledged
-        ? 'media_generation_acknowledged'
-        : (terminal ? 'media_generation_failed' : 'media_generation_queued'),
-      executed: true,
-      workRef: upload.serverWorkRef,
-      nextPollAfterSeconds: acknowledged ? (claim.nextPollAfterSeconds ?? 300) : 60,
-    };
   } catch (error) {
     if (upload && typeof recordFailure === 'function') {
       await recordFailure(upload, error).catch(() => null);
@@ -105,4 +91,19 @@ export async function executeClaimedMediaAcquisition({
       nextPollAfterSeconds: 60,
     };
   }
+  // Once queued, an offscreen response failure is not a CDN result. The worker may
+  // still be transferring bytes and recovery will inspect this same generation.
+  await flush(upload.uploadId).catch(() => {});
+  const row = typeof outbox.get === 'function' ? await outbox.get(upload.uploadId).catch(() => null) : null;
+  const acknowledged = row?.status === 'acknowledged';
+  const terminal = row?.status === 'terminal';
+  return {
+    success: acknowledged || !row,
+    state: acknowledged
+      ? 'media_generation_acknowledged'
+      : (terminal ? 'media_generation_failed' : 'media_generation_queued'),
+    executed: true,
+    workRef: upload.serverWorkRef,
+    nextPollAfterSeconds: acknowledged ? (claim.nextPollAfterSeconds ?? 300) : 60,
+  };
 }

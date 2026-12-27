@@ -148,6 +148,26 @@ test('a post-claim enqueue failure is reported instead of silently expiring its 
   ]);
 });
 
+test('a worker response timeout preserves the already queued media generation', async () => {
+  const failures = [];
+  const result = await executeClaimedMediaAcquisition({
+    claim,
+    installKey: 'installation-1',
+    allowCandidate: () => true,
+    outbox: {
+      async enqueue() {},
+      async get() { return { status: 'in_flight' }; },
+      async terminal() { failures.push('terminal'); },
+    },
+    flush: async () => { throw new Error('media_worker_timeout'); },
+    recordFailure: async () => { failures.push('download_failure'); },
+  });
+
+  assert.equal(result.state, 'media_generation_queued');
+  assert.equal(result.nextPollAfterSeconds, 60);
+  assert.deepEqual(failures, []);
+});
+
 test('a server backoff after a confirmed upload stops the actual acquisition loop', async () => {
   let calls = 0;
   await drainPublicMediaAcquisitions(async () => {

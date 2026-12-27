@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   allowedMediaCandidateUri,
+  fetchMediaCandidate,
   flushMediaOutboxInExecutionContext,
   mediaUploadUnitsForRecord,
   normalizeMediaCandidateUri,
@@ -161,6 +162,46 @@ test('ordinary media remains one normalized single byte unit', () => {
     componentKind: 'single',
     candidateUris: ['https://sns-webpic-qc.xhscdn.com/image.webp'],
   }]);
+});
+
+test('a failed video origin can fall back to a complete MP4 served as binary', async () => {
+  const primary = 'https://sns-video-v4.xhscdn.com/master.mp4';
+  const backup = 'https://sns-bak-v6.xhscdn.com/backup.mp4';
+  const box = (name, body) => {
+    const bytes = Buffer.alloc(8 + body.length);
+    bytes.writeUInt32BE(bytes.length);
+    bytes.write(name, 4, 4, 'ascii');
+    body.copy(bytes, 8);
+    return bytes;
+  };
+  const mp4 = Buffer.concat([
+    box('ftyp', Buffer.from('isom\0\0\0\x01isom')),
+    box('moov', box('free', Buffer.from([1]))),
+    box('mdat', Buffer.from([1, 2, 3])),
+  ]);
+  const responseFor = (bytes) => new Response(bytes, { headers: { 'content-type': 'application/octet-stream' } });
+  const result = await fetchMediaCandidate([primary, backup], async (url) => {
+    if (url === primary) throw new TypeError('Failed to fetch');
+    return responseFor(mp4);
+  });
+  assert.equal(result.candidate, backup);
+  assert.equal(result.mimeType, 'video/mp4');
+  assert.deepEqual(Buffer.from(await result.bytes.arrayBuffer()), mp4);
+
+  await assert.rejects(fetchMediaCandidate([backup], async () => responseFor(mp4.subarray(0, -1))), /media_mime_not_allowed/);
+  await assert.rejects(fetchMediaCandidate([backup], async () => responseFor('CDN error')), /media_mime_not_allowed/);
+});
+
+test('a request for one claimed upload returns without draining unrelated media', async () => {
+  const preferred = { uploadId: 'new', componentKind: 'motion', status: 'pending' };
+  const processed = [];
+  const outbox = {
+    async dueById() { return preferred; },
+    async due() { return [{ uploadId: 'older', componentKind: 'motion', status: 'pending' }]; },
+    async terminal(id) { processed.push(id); },
+  };
+  await flushMediaOutboxInExecutionContext({ outbox, preferredUploadId: 'new' });
+  assert.deepEqual(processed, ['new']);
 });
 
 test('offscreen media uses one named Port and leaves one-shot capture messages to the service worker', async () => {
@@ -357,7 +398,7 @@ test('offscreen execution reports failure against the exact server generation', 
     claimGeneration: 4,
     installKey: 'installation-2',
     mediaObservationRef: 'observation-2',
-    candidateUris: ['https://sns-webpic-qc.xhscdn.com/missing.webp'],
+    candidateUris: ['https://sns-webpic-qc.xhscdn.com/missing.webp', 'https://sns-bak-v6.xhscdn.com/missing.webp'],
     status: 'pending',
   };
   const events = [];
@@ -385,7 +426,7 @@ test('offscreen execution reports failure against the exact server generation', 
   });
 
   assert.deepEqual(failureBody, {
-    attemptedUri: upload.candidateUris[0],
+    attemptedUri: upload.candidateUris[1],
     terminalReason: 'expired_url',
     workRef: 'work-2',
     claimGeneration: 4,

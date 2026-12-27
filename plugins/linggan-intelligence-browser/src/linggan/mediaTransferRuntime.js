@@ -2,6 +2,7 @@ import { BROWSER_API, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
 import { browserFetch } from './browserConnection.js';
 import { LINGGAN_LOCAL_ORIGIN } from './adapter.js';
 import { prioritizeMediaUploads } from './mediaAcquisitionExecution.js';
+import { assertCompleteMp4 } from '../shared/mp4Structure.js';
 
 const MAX_MEDIA_BYTES = 256 * 1024 * 1024;
 const MEDIA_CHUNK_BYTES = 1024 * 1024;
@@ -78,8 +79,9 @@ export async function fetchMediaCandidate(candidateUris, fetchImpl) {
       if (response.status === 206) throw new Error('仅返回部分文件，请重新打开原作品');
       if (!response.ok) throw new Error(`media_http_${response.status}`);
       if (!allowedMediaCandidateUri(response.url || candidate)) throw new Error('media_redirect_origin_not_allowed');
-      const mimeType = String(response.headers.get('content-type') || '').split(';')[0].trim();
-      if (!/^(image|video|audio)\//.test(mimeType)) throw new Error('media_mime_not_allowed');
+      let mimeType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const genericMime = !mimeType || mimeType === 'application/octet-stream';
+      if (!genericMime && !/^(image|video|audio)\//.test(mimeType)) throw new Error('media_mime_not_allowed');
       const declaredSize = Number(response.headers.get('content-length'));
       if (Number.isFinite(declaredSize) && declaredSize > MAX_MEDIA_BYTES) throw new Error('media_size_limit_exceeded');
       const bytes = await response.blob();
@@ -88,10 +90,17 @@ export async function fetchMediaCandidate(candidateUris, fetchImpl) {
       if (declaredSize > 0 && !response.headers.get('content-encoding') && bytes.size !== declaredSize) {
         throw new Error('文件长度不符');
       }
+      if (genericMime) {
+        const header = new Uint8Array(await bytes.slice(0, 8).arrayBuffer());
+        if (String.fromCharCode(...header.subarray(4)) !== 'ftyp') throw new Error('media_mime_not_allowed');
+        await assertCompleteMp4(bytes).catch(() => { throw new Error('media_mime_not_allowed'); });
+        mimeType = 'video/mp4';
+      }
       return { bytes, mimeType, candidate, candidateIndex: candidateUris.indexOf(sourceCandidate) };
     } catch (error) {
-      if (/^media_http_(401|403|429)$/.test(error.message)) throw error;
       lastError = controller.signal.aborted ? new Error('media_candidate_timeout') : error;
+      lastError.attemptedUri = sourceCandidate;
+      if (/^media_http_(401|403|429)$/.test(lastError.message)) throw lastError;
     } finally {
       clearTimeout(timer);
     }
@@ -165,7 +174,8 @@ async function uploadMediaInChunks({ mediaObservationRef, blob, mimeType, sha256
 }
 
 export async function recordMediaDownloadFailure(upload, error, fetchImpl = fetch, installationCredential = '') {
-  const attemptedUri = String(upload?.candidateUris?.[0] || '').trim();
+  const candidates = upload?.candidateUris || [];
+  const attemptedUri = String(candidates.includes(error?.attemptedUri) ? error.attemptedUri : candidates[0] || '').trim();
   const observationRef = String(upload?.mediaObservationRef || '').trim();
   if (!attemptedUri || !observationRef) return null;
   const message = String(error?.message || error || 'unknown');
@@ -200,9 +210,9 @@ export async function flushMediaOutboxInExecutionContext({
   installationCredential = '',
   installKey,
 } = {}) {
-  const preferred = preferredUploadId ? await outbox.dueById(preferredUploadId) : null;
-  const due = await outbox.due(installKey ? { limit, installKey } : { limit });
-  const uploads = prioritizeMediaUploads(preferred, due, limit);
+  const uploads = preferredUploadId
+    ? prioritizeMediaUploads(await outbox.dueById(preferredUploadId), [], 1)
+    : await outbox.due(installKey ? { limit, installKey } : { limit });
   const results = [];
   for (const upload of uploads) {
     // Only Live Photo byte units use motion; ordinary videos use single.

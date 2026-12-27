@@ -2250,6 +2250,88 @@ async fn exact_share_uses_one_detail_and_media_without_discovery() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL harness"]
+async fn media_retry_reaches_candidates_outside_the_initial_download_window() {
+    use linggan_evidence::{
+        MediaAcquisitionDecision::Acquired, claim_media_acquisition,
+        record_media_acquisition_failure,
+    };
+    let db = fixture::proof_database("media_candidate_retry").await;
+    let (install, credential) = station(&db).await;
+    let domain = domain(&db).await;
+    let (_, _, observation) = deliver_note_image(
+        &db,
+        domain,
+        install,
+        &credential,
+        "abcdef123456789012345681",
+    )
+    .await;
+    for ordinal in 2..=9 {
+        sqlx::query(
+            "INSERT INTO linggan_material_media_candidate \
+             (candidate_ref,observation_ref,candidate_ordinal,external_uri,producer_primary,source_field_state,expires_at_state) \
+             VALUES($1,$2,$3,$4,false,'UNKNOWN','UNKNOWN')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(observation)
+        .bind(ordinal)
+        .bind(format!("https://sns-bak-v6.xhscdn.com/source-{ordinal}.jpg"))
+        .execute(db.pool())
+        .await
+        .unwrap();
+    }
+    let key = install.to_string();
+    let Acquired {
+        work_ref,
+        claim_generation,
+        candidate_uris,
+        ..
+    } = claim_media_acquisition(&db, &key, &credential)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the first media lease");
+    };
+    assert_eq!(claim_generation, 1);
+    assert_eq!(candidate_uris.len(), 6);
+    assert!(candidate_uris[5].ends_with("/source-6.jpg"));
+    let failed = record_media_acquisition_failure(
+        &db,
+        work_ref,
+        observation,
+        &key,
+        &credential,
+        claim_generation,
+        "network_error",
+    )
+    .await
+    .unwrap();
+    assert_eq!(failed.state, "retry_wait");
+    sqlx::query(
+        "UPDATE linggan_media_acquisition_work SET next_attempt_at=now() WHERE work_ref=$1",
+    )
+    .bind(work_ref)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let Acquired {
+        claim_generation,
+        candidate_uris,
+        ..
+    } = claim_media_acquisition(&db, &key, &credential)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a new media lease for the retry");
+    };
+    assert_eq!(claim_generation, 2);
+    assert_eq!(candidate_uris.len(), 6);
+    assert!(candidate_uris[5].ends_with("/source-9.jpg"));
+}
+
 async fn deliver_note_image(
     db: &linggan_storage_postgres::Database,
     domain: Uuid,
