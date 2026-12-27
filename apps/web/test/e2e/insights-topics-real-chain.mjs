@@ -108,11 +108,14 @@ try {
   const existing = review.getByRole('combobox', { name: '选择已有任务' });
   await existing.scrollIntoViewIfNeeded();
   await existing.press('Enter');
-  const options = review.getByRole('option');
-  await review.getByRole('option', { name: oral }).waitFor();
-  const index = (await options.allTextContents()).indexOf(oral);
+  const chooser = review.getByRole('listbox', { name: '选择已有任务' });
+  const topicOption = chooser.getByRole('option', { name: oral, exact: true });
+  await topicOption.waitFor();
+  const index = (await chooser.getByRole('option').allTextContents()).indexOf(oral);
   assert.ok(index > 0);
-  for (let i = 0; i < index; i++) await review.keyboard.press('ArrowDown');
+  await existing.press('Home');
+  for (let i = 0; i < index; i++) await existing.press('ArrowDown');
+  assert.equal(await existing.getAttribute('aria-activedescendant'), await topicOption.getAttribute('id'));
   await review.keyboard.press('Enter');
   assert.equal(await existing.textContent().then(value => value.includes(oral)), true);
   await formTask.locator('[name="reason"]').fill('家长描述了口述与落笔两次不同的观察。');
