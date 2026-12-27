@@ -29,6 +29,15 @@ impl Invocation {
         tx: &mut Transaction<'_, Postgres>,
         item: &ClaimedItem,
     ) -> Result<(), sqlx::Error> {
+        self.insert_scoped_in(tx, item, None).await
+    }
+
+    pub async fn insert_scoped_in(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+        item: &ClaimedItem,
+        domain: Option<Uuid>,
+    ) -> Result<(), sqlx::Error> {
         let bucket = if item.task_key == TaskKey::ModelProbe {
             "probe"
         } else {
@@ -39,10 +48,10 @@ impl Invocation {
                 invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,
                 state,reserved_tokens,charged_tokens,task_key,task_config_ref,batch_ref,round_no,
                 quota_bucket,classification_source,dispatch_admitted_at,deadline_at,egress_event_ref,
-                result,created_at,price_ref)
+                result,created_at,price_ref,budget_domain_ref)
              VALUES($1,$2,$3,$4,$5,$6,'running',$7,$7,$8,$9,$10,$11,$12,'producer_v1',
                 $13::text::timestamptz,$13::text::timestamptz+make_interval(secs=>$14),
-                $15,$16,$13::text::timestamptz,$17)",
+                $15,$16,$13::text::timestamptz,$17,$18)",
         )
         .bind(self.reference)
         .bind(self.connection)
@@ -61,6 +70,7 @@ impl Invocation {
         .bind(self.egress)
         .bind(self.result)
         .bind(self.price)
+        .bind(domain)
         .execute(&mut **tx)
         .await?;
         Ok(())

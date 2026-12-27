@@ -12,11 +12,15 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 });
 const emptyPolicy = {
   domain_ref: domain, policy_ref: null, revision: null, purpose: null, read_enabled: null, dispatch_enabled: false,
-  impact: { profiles: '0', tasks: '0', materials: '0', enabled_scope: false }, preview: 'initial-preview',
+  dispatch_approval: null, impact: { profiles: '0', tasks: '0', materials: '0', enabled_scope: false }, preview: 'initial-preview',
+};
+const approval = {
+  state: 'active', starts_at: '2026-12-27T10:00:00Z', ends_at: '2026-12-30T10:00:00Z',
+  stopped_at: null, stop_reason: null,
 };
 const configured = {
   ...emptyPolicy, policy_ref: id(2), revision: 1, purpose: 'operating', read_enabled: true,
-  impact: { profiles: '15', tasks: '8', materials: '24', enabled_scope: true }, preview: 'operating-preview',
+  dispatch_approval: approval, impact: { profiles: '15', tasks: '8', materials: '24', enabled_scope: true }, preview: 'operating-preview',
 };
 
 function mount(admin: boolean, reply: (method: string, body: unknown) => Response = () => json(emptyPolicy)) {
@@ -60,6 +64,7 @@ it('空库可设置用途，停用会关闭读取，预览仅查询，确认后�
   });
   const refresh = vi.spyOn(client, 'invalidateQueries');
   fireEvent.click(await screen.findByRole('button', { name: '管理研究用途' }));
+  expect(await screen.findByText('未登记审批')).toBeVisible();
   const impact = await screen.findByLabelText('研究用途影响范围');
   expect(within(impact).getAllByText('0')).toHaveLength(3);
   fireEvent.click(screen.getByRole('button', { name: '修改研究用途' }));
@@ -89,20 +94,26 @@ it('预览告知已启用范围将暂停，过期的策略须重新预览和确�
     if (method === 'GET') return json(current);
     writes(body);
     if (writes.mock.calls.length === 1) {
-      current = { ...configured, policy_ref: id(4), revision: 2, preview: 'latest-preview' };
+      current = { ...configured, policy_ref: id(4), revision: 2, preview: 'latest-preview',
+        dispatch_approval: { ...approval, state: 'invalidated' } };
       return json({}, 409);
     }
     return json({ ...current, policy_ref: id(5), revision: 3, purpose: 'expression', preview: 'applied-preview',
+      dispatch_approval: { ...approval, state: 'invalidated' },
       impact: { ...current.impact, enabled_scope: false } });
   });
   fireEvent.click(await screen.findByRole('button', { name: '管理研究用途' }));
   fireEvent.click(await screen.findByRole('button', { name: '修改研究用途' }));
+  const status = screen.getByLabelText('持续派发审批');
+  expect(within(status).getByText('审批有效')).toBeVisible();
+  expect(status.querySelector('time')).toHaveAttribute('datetime', approval.ends_at);
   fireEvent.change(screen.getByLabelText('变更理由'), { target: { value: '改用跨篇表达参照。' } });
   expect(screen.getByRole('button', { name: '预览变更' })).toBeDisabled();
   choose('表达参考');
   fireEvent.click(screen.getByRole('button', { name: '预览变更' }));
   const confirm = await screen.findByRole('region', { name: '确认变更范围' });
   expect(within(confirm).getByText('当前领域的增量范围绑定了原版本。保存新版本后，该范围将暂停。')).toBeVisible();
+  expect(within(confirm).getByText('保存新版本后，独立派发审批将失效。')).toBeVisible();
   const impact = within(confirm).getByLabelText('研究用途影响范围');
   expect(within(impact).getByText('24')).toBeVisible();
   fireEvent.click(within(confirm).getByRole('button', { name: '确认更新研究用途' }));
@@ -116,5 +127,18 @@ it('预览告知已启用范围将暂停，过期的策略须重新预览和确�
   expect(writes).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: '确认更新研究用途' }));
   expect(await screen.findByText('研究用途已更新至版本 3。')).toBeVisible();
+  expect(screen.getByText('审批已失效')).toBeVisible();
   expect(writes.mock.calls[1]?.[0]).toMatchObject({ preview: 'latest-preview', previous_policy_ref: id(4), purpose: 'expression' });
+});
+
+it('已停止的审批展示截止时间、停止时间和理由', async () => {
+  const stoppedAt = '2026-12-28T10:00:00Z';
+  mount(true, () => json({ ...configured, dispatch_approval: {
+    ...approval, state: 'stopped', stopped_at: stoppedAt, stop_reason: '试点验收已完成',
+  } }));
+  fireEvent.click(await screen.findByRole('button', { name: '管理研究用途' }));
+  const status = await screen.findByLabelText('持续派发审批');
+  expect(within(status).getByText('审批已停止')).toBeVisible();
+  expect(within(status).getByText('试点验收已完成')).toBeVisible();
+  expect([...status.querySelectorAll('time')].map(time => time.dateTime)).toEqual([approval.ends_at, stoppedAt]);
 });

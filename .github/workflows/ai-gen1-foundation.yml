@@ -66,6 +66,8 @@ jobs:
           node scripts/check-insights-clippy.mjs
       - name: Insights PostgreSQL invariants and projections
         if: matrix.segment == 'contracts'
+        env:
+          INSIGHTS_RESEARCH_SDK_PROOF: '1'
         run: bash scripts/test-insights-postgres.sh
       - name: Automation readiness signals and transition ledger
         if: matrix.segment == 'contracts'

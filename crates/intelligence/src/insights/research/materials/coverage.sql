@@ -21,7 +21,12 @@ WITH work AS (
                 WHERE newer.domain_ref=s.domain_ref AND newer.revision>s.revision)
  LEFT JOIN LATERAL (
    SELECT t.state FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
-   WHERE t.need_ref=n.need_ref AND t.source_ref=c.material_ref AND u.stage='comment' AND u.origin IN ('legacy','codex_session')
+   WHERE t.need_ref=n.need_ref AND u.stage='comment'
+    AND ((u.origin IN ('legacy','codex_session') AND t.source_ref=c.material_ref)
+      OR (u.origin='production' AND insights_comment_b_same_source(t.source_ref,c.material_ref)
+       AND (t.state NOT IN ('accepted','needs_context') OR EXISTS(
+            SELECT FROM insights_research_dispatch_receipt receipt
+            WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned'))))
    ORDER BY u.created_at DESC,u.unit_ref DESC LIMIT 1
  ) t ON true
  WHERE n.profile_ref=$1 AND n.lane='B' AND n.state NOT IN ('superseded','cancelled','blocked')

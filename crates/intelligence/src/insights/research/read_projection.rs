@@ -43,7 +43,11 @@ pub(super) fn project(rows: &[Revision], graph: &Graph<'_>, expression_only: boo
         {
             if let Some(task) = task(row, graph, &mut view) {
                 if task["origin"] == "original" {
-                    view.original_task = Some(task);
+                    if view.original_task.as_ref().is_none_or(|current| {
+                        current["disposition"] == "hold" && task["disposition"] != "hold"
+                    }) {
+                        view.original_task = Some(task);
+                    }
                 } else {
                     view.independent_tasks
                         .get_or_insert_with(Vec::new)

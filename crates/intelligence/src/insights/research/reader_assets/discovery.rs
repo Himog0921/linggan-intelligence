@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::insights::research) const DISCOVERY_METHOD: &str = "reader-discovery.r2.1.v1";
@@ -13,7 +12,6 @@ pub(in crate::insights::research) struct DiscoveryTarget<'a> {
     pub clean_state: &'a str,
 }
 
-#[cfg(test)]
 pub(in crate::insights::research) struct DiscoveryBatch {
     pub accepted: BTreeMap<String, Value>,
     pub rejected: BTreeMap<String, &'static str>,
@@ -39,7 +37,6 @@ pub(super) struct Task {
     pub answer_boundary: String,
 }
 
-#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawOutput {
@@ -96,7 +93,6 @@ pub(in crate::insights::research) fn discovery_schema() -> Value {
 /// Each observation is checked against its own frozen original. A bad entry only affects
 /// its own target. An omitted target is an accepted empty discovery, as the frozen method
 /// allows a reply with no observations.
-#[cfg(test)]
 pub(in crate::insights::research) fn accept_discovery(
     output: &Value,
     targets: &[DiscoveryTarget<'_>],

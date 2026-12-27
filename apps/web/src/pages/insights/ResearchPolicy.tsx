@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
 import { InlineNotice } from '../../shared/InlineNotice';
+import { humanMoment } from '../../shared/formatting';
 import { SelectField } from '../../shared/SelectField';
 import { failure, revoked, status } from './api';
 import { quantity } from './model';
@@ -42,7 +43,7 @@ function PolicySettings({ domain, lost }: { domain: string; lost: (error: Error)
   const confirmTitle = useRef<HTMLHeadingElement>(null);
   const id = useId();
   const query = useQuery({
-    queryKey: key, retry: false, gcTime: 0, networkMode: 'always', refetchOnWindowFocus: false,
+    queryKey: key, retry: false, gcTime: 0, networkMode: 'always', refetchInterval: 60000,
     queryFn: ({ signal }) => readResearchPolicy(domain, signal),
   });
   useLayoutEffect(() => {
@@ -95,7 +96,8 @@ function PolicySettings({ domain, lost }: { domain: string; lost: (error: Error)
       <div><dt>研究读取</dt><dd>{readingLabel(current.read)}</dd></div>
     </dl>
     {!review && <PolicyImpact data={current}/>}
-    <p className={s.muted}>成员访问范围沿用团队授权。这里可以更改研究用途和读取设置，派发保持关闭。</p>
+    <DispatchApproval approval={current.approval}/>
+    <p className={s.muted}>审批到期、被停止或绑定的研究策略失效后将停止派发。每次派发还须通过预算、模型与材料授权检查。</p>
     {receipt && <ActionFeedback state="applied">研究用途已更新至版本 {receipt.revision}。</ActionFeedback>}
     {save.isError && <ActionFeedback state={status(save.error) ? 'rejected' : 'unconfirmed'}>
       {status(save.error) === 409 ? '策略版本或影响范围已变化，请重新预览后确认。' : failure(save.error)}
@@ -142,6 +144,9 @@ function PolicySettings({ domain, lost }: { domain: string; lost: (error: Error)
       {review.current.impact.enabledScope && <InlineNotice tone="warning">
         当前领域的增量范围绑定了原版本。保存新版本后，该范围将暂停。
       </InlineNotice>}
+      {(review.current.approval?.state === 'active' || review.current.approval?.state === 'scheduled') && <InlineNotice tone="warning">
+        保存新版本后，独立派发审批将失效。
+      </InlineNotice>}
       <p><strong>变更理由</strong> · {review.edit.reason}</p>
       <div className={s.actions}>
         <ActionButton variant="ink" busy={save.isPending} onClick={() => save.mutate(review)}>确认更新研究用途</ActionButton>
@@ -149,6 +154,27 @@ function PolicySettings({ domain, lost }: { domain: string; lost: (error: Error)
       </div>
     </section>}
   </div>;
+}
+
+const approvalLabels = {
+  scheduled: '审批未到生效时间', active: '审批有效', expired: '审批已到期',
+  stopped: '审批已停止', invalidated: '审批已失效',
+};
+
+function DispatchApproval({ approval }: { approval: ResearchPolicyData['approval'] }) {
+  return <dl className={s.policy} aria-label="持续派发审批">
+    <div><dt>持续派发审批</dt><dd>{approval ? approvalLabels[approval.state] : '未登记审批'}</dd></div>
+    {approval?.state === 'scheduled' && <div><dt>生效时间</dt>
+      <dd><time dateTime={approval.startsAt}>{humanMoment(approval.startsAt)}</time></dd>
+    </div>}
+    {approval && <div><dt>审批截止</dt>
+      <dd><time dateTime={approval.endsAt}>{humanMoment(approval.endsAt)}</time></dd>
+    </div>}
+    {approval?.stoppedAt && <div><dt>停止时间</dt>
+      <dd><time dateTime={approval.stoppedAt}>{humanMoment(approval.stoppedAt)}</time></dd>
+    </div>}
+    {approval?.stopReason && <div><dt>停止理由</dt><dd>{approval.stopReason}</dd></div>}
+  </dl>;
 }
 
 function PolicyImpact({ data }: { data: ResearchPolicyData }) {

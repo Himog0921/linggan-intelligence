@@ -42,6 +42,10 @@ pub struct ProbeProfile {
     deny_unknown_fields
 )]
 pub enum InputRef {
+    InsightsResearch {
+        job_ref: Uuid,
+        lane: crate::insights::research::dispatch::Lane,
+    },
     Probe {
         sample_ref: Uuid,
         connection_version_ref: Uuid,
@@ -133,6 +137,7 @@ pub enum InputRef {
 impl InputRef {
     fn matches(&self, task: TaskKey, trial: bool) -> bool {
         match self {
+            Self::InsightsResearch { lane, .. } => lane.task() == task && !trial,
             Self::Probe {
                 model_ref,
                 operation,

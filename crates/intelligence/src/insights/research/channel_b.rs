@@ -1,7 +1,10 @@
-//! Consume independent P11 reader targets. Live execution imports proven legacy
-//! results. Frozen candidate dispatch runs only in the isolated test driver.
+//! Consume independent reader targets and publish evidence-backed reader assets.
 mod current;
 mod packet;
+mod production;
+mod validate;
+pub(super) use production::dispatch_current_in;
+pub use production::dispatch_tick;
 #[cfg(test)]
 mod replay;
 pub mod session;
@@ -17,8 +20,7 @@ use super::{reader_assets, schedule::comment_legacy};
 
 const PAGE_SIZE: i64 = 40;
 
-/// Paid dispatch has no runtime entry point here. Reuse adopts the actual
-/// result and original invocation, without generating another AI receipt.
+/// Import proven legacy results and record planning separately from dispatch.
 pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
     consume(
         db,
@@ -179,7 +181,11 @@ async fn plan_in(
         }
         for need in needs {
             cursor = Some(need.id);
-            let Some(observation) = observe_in(tx, &need).await? else {
+            let Some(observation) = (if origin == "production" {
+                current::observe_production_in(tx, &need).await?
+            } else {
+                observe_in(tx, &need).await?
+            }) else {
                 continue;
             };
             let target = packet::Target { need, observation };
@@ -242,3 +248,7 @@ pub(super) use replay::{Reply, tick_with_transport};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "channel_b/production_tests.rs"]
+mod production_tests;

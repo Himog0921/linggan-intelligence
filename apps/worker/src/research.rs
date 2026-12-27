@@ -1,4 +1,4 @@
-use linggan_intelligence::insights::research::{channel_b, schedule};
+use linggan_intelligence::insights::research;
 use linggan_storage_postgres::Database;
 use tokio::{
     sync::watch,
@@ -13,7 +13,10 @@ pub async fn run(db: Database, domain: Option<Uuid>, mut stop: watch::Receiver<b
         let result = tokio::select! {
             biased;
             _ = stop.changed() => return,
-            result = async {timer.tick().await; schedule::tick(&db,domain).await?; channel_b::tick(&db,domain).await} => result,
+            result = async {
+                timer.tick().await;
+                research::maintain(&db, domain).await
+            } => result,
         };
         if let Err(error) = result {
             let code = error.as_database_error().and_then(|error| error.code());

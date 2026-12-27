@@ -485,9 +485,10 @@ pub(super) async fn projection_conflict(
               $3 IN ('conclusion','construction','readers','expression') OR
               ($3='task' AND $4 AND EXISTS(
                   SELECT FROM insights_research_revision r WHERE r.revision_ref=insights_research_brief_item.revision_ref
-                  AND r.payload->>'origin'='original')))))",
+                  AND r.payload->>'origin'='original' AND r.schema_version<>$5)))))",
     ).bind(c.object_ref).bind(c.profile_ref).bind(c.projection.as_ref().map(|p| &p.slot))
-    .bind(c.payload["origin"] == "original")
+    .bind(c.payload["origin"] == "original" && c.schema_version != super::super::work_lane::METHOD)
+    .bind(super::super::work_lane::METHOD)
     .fetch_one(conn).await
 }
 

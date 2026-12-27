@@ -12,6 +12,15 @@ pub(crate) async fn check_queue_input_scope(
     config: Uuid,
     input: &InputRef,
 ) -> Result<(), FoundationError> {
+    if let InputRef::InsightsResearch { lane, .. } = input {
+        if task != lane.task() {
+            return Err(FoundationError::Invalid);
+        }
+        for material_class in lane.material_classes() {
+            require_egress(tx, task, config, material_class, "egress_not_approved").await?;
+        }
+        return Ok(());
+    }
     if let InputRef::TopicAssignmentUnit { unit_ref, .. } = input {
         if task != TaskKey::TopicResearch {
             return Err(FoundationError::Invalid);

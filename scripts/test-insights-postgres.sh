@@ -156,6 +156,8 @@ if [[ "${INSIGHTS_RESEARCH_SDK_PROOF:-0}" == 1 ]]; then
   cargo test -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
   cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
   cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 schedule_reuses_old_comment_outcomes_and_keeps_per_target_failures
+  cargo test -p linggan-intelligence --locked --test insights_work_lane_postgres -- --ignored --test-threads=1
+  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::channel_b::production_tests:: insights::research::dispatch::tests::
 fi
 echo "Synthetic API media fixtures retained: $proof_media_dir"
 

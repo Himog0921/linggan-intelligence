@@ -4,7 +4,7 @@ use crate::{
     research_text::content_hash,
 };
 use serde_json::Value;
-use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
 use super::super::source::{context_version, observation_version};
@@ -15,6 +15,7 @@ pub(super) struct Need {
     pub work: Uuid,
     pub key: String,
     pub source: Uuid,
+    pub policy_revision: i32,
     pub basis: String,
     pub context: String,
     pub(super) detail: Value,
@@ -22,6 +23,10 @@ pub(super) struct Need {
 }
 
 impl Need {
+    pub fn parent_source(&self) -> Option<Uuid> {
+        self.detail["context"]["source_ref"].as_str()?.parse().ok()
+    }
+
     pub fn from_row(row: PgRow) -> sqlx::Result<Self> {
         let detail: Value = row.try_get("detail")?;
         Ok(Self {
@@ -30,6 +35,7 @@ impl Need {
             work: row.try_get("work_ref")?,
             key: row.try_get("target_key")?,
             source: row.try_get("source_ref")?,
+            policy_revision: row.try_get("policy_revision")?,
             basis: row.try_get("input_basis")?,
             context: row.try_get("context_basis")?,
             detail,
@@ -66,13 +72,13 @@ impl Observation {
 /// Re-read the P11 source gate and match the current body, author and required
 /// direct context to the need. The historical Core is never part of this gate.
 pub(super) async fn observe_in(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut PgConnection,
     need: &Need,
 ) -> sqlx::Result<Option<Observation>> {
     let row = sqlx::query(include_str!("../schedule/comment_source.sql"))
         .bind(need.work)
         .bind(&need.key)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *tx)
         .await?;
     let Some(row) = row else {
         return Ok(None);
@@ -131,4 +137,31 @@ pub(super) async fn observe_in(
         is_reply,
         thread,
     }))
+}
+
+/// Restrictions can take effect before the scheduler applies the source change.
+pub(super) async fn observe_production_in(
+    conn: &mut PgConnection,
+    need: &Need,
+) -> sqlx::Result<Option<Observation>> {
+    let Some(observation) = observe_in(conn, need).await? else {
+        return Ok(None);
+    };
+    let allowed = authorized_in(conn, need, need.source, need.parent_source()).await?;
+    Ok(allowed.then_some(observation))
+}
+
+pub(super) async fn authorized_in(
+    conn: &mut PgConnection,
+    need: &Need,
+    source: Uuid,
+    parent: Option<Uuid>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(include_str!("authorized_source.sql"))
+        .bind(need.domain)
+        .bind(need.work)
+        .bind(source)
+        .bind(parent)
+        .fetch_one(conn)
+        .await
 }

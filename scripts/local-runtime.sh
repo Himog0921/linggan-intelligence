@@ -741,6 +741,7 @@ apply_migrations() {
   apply_migration_once "0307_topic_map_revisions" "$project_root/database/migrations/0307_topic_map_revisions.sql"
   apply_migration_once "0308_insights_transcript_evidence" "$project_root/database/migrations/0308_insights_transcript_evidence.sql"
   apply_migration_once "0309_insights_writing_expression_pins" "$project_root/database/migrations/0309_insights_writing_expression_pins.sql"
+  apply_migration_once "0310_insights_continuous_research" "$project_root/database/migrations/0310_insights_continuous_research.sql"
 }
 
 case "$command_name" in

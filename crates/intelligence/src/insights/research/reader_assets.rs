@@ -2,6 +2,7 @@
 mod compare;
 mod context;
 mod discovery;
+mod dispatch_receipt;
 mod publish;
 #[cfg(test)]
 mod tests;
@@ -12,5 +13,4 @@ pub(super) use discovery::{
 
 pub(super) use publish::{MATERIAL_SCHEMA, TASK_SCHEMA, publish_in};
 
-#[cfg(test)]
 pub(super) use discovery::accept_discovery;

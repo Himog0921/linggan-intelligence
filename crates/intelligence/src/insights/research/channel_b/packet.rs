@@ -15,8 +15,7 @@ const COMMENT: &str =
     include_str!("../../../ai_foundation/content_understanding/frozen_r21/comment.md");
 const DISCOVERY: &str =
     include_str!("../../../ai_foundation/content_understanding/frozen_r21/discovery.md");
-// A planning ceiling for the candidate. A future live admission must also use
-// the chosen model's own limits and the existing budget/egress controls.
+// The admitted model may impose a lower limit.
 const MAX_INPUT_ESTIMATE: u64 = 8_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +29,14 @@ impl Stage {
         match self {
             Self::Comment => "comment",
             Self::Discovery => "discovery",
+        }
+    }
+
+    pub fn dispatch_lane(self) -> super::super::dispatch::Lane {
+        use super::super::dispatch::Lane;
+        match self {
+            Self::Comment => Lane::CommentUnit,
+            Self::Discovery => Lane::CommentDiscovery,
         }
     }
 
@@ -225,6 +232,7 @@ mod tests {
                 work: Uuid::from_u128(work),
                 key: format!("c{id:02}"),
                 source: Uuid::from_u128(id + 200),
+                policy_revision: 1,
                 truncations: 0,
                 basis: "basis".to_owned(),
                 context: "context".to_owned(),

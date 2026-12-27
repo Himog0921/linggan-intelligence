@@ -1,5 +1,5 @@
 import { requestJson } from '../../shared/api';
-import { bool, decode, field, obj, optBool, ShapeError, str, type Json } from '../../shared/decode';
+import { bool, decode, field, obj, optBool, optStr, ShapeError, str, type Json } from '../../shared/decode';
 import { choice, count, optionalReference, reference } from './topicsApi';
 
 export const purposeOptions = [
@@ -20,6 +20,22 @@ function impactCount(row: Json, name: string) {
   return value;
 }
 
+function dispatchApproval(row: Json) {
+  if (field(row, 'dispatch_approval') === null) return null;
+  const approval = obj(row, 'dispatch_approval');
+  const startsAt = str(approval, 'starts_at');
+  const endsAt = str(approval, 'ends_at');
+  const stoppedAt = optStr(approval, 'stopped_at');
+  const stopReason = optStr(approval, 'stop_reason');
+  const state = choice(approval, 'state', ['scheduled', 'active', 'expired', 'stopped', 'invalidated']);
+  if (!Number.isFinite(Date.parse(startsAt)) || !Number.isFinite(Date.parse(endsAt))
+    || Date.parse(startsAt) >= Date.parse(endsAt)
+    || (state === 'stopped'
+      ? stoppedAt === null || !Number.isFinite(Date.parse(stoppedAt)) || !stopReason?.trim()
+      : stoppedAt !== null || stopReason !== null)) throw new ShapeError('dispatch_approval');
+  return { state, startsAt, endsAt, stoppedAt, stopReason };
+}
+
 function policy(value: unknown, domain: string) {
   return decode(value, row => {
     if (reference(row, 'domain_ref') !== domain || bool(row, 'dispatch_enabled')) throw new ShapeError('policy identity');
@@ -34,7 +50,7 @@ function policy(value: unknown, domain: string) {
       || (ref === null ? revision !== null || purpose !== null || read !== null : revision === null || purpose === null || read === null)
       || (purpose === 'disabled' && read === true)) throw new ShapeError('policy version');
     return {
-      domain, ref, revision, purpose, read, preview,
+      domain, ref, revision, purpose, read, preview, approval: dispatchApproval(row),
       impact: {
         profiles: impactCount(impact, 'profiles'), tasks: impactCount(impact, 'tasks'),
         materials: impactCount(impact, 'materials'), enabledScope: bool(impact, 'enabled_scope'),

@@ -25,6 +25,7 @@ mod content_understanding;
 mod content_understanding_deep;
 mod creator_account_research;
 mod creator_research;
+mod insights_research;
 mod operating_direction;
 mod ops_title_label;
 mod research_call;
@@ -357,6 +358,9 @@ async fn fill_slots(
         }
         let (db, secrets, adapter) = (db.clone(), secrets.clone(), adapter.clone());
         tasks.spawn(async move {
+            if matches!(item.input, super::super::batch_store::InputRef::InsightsResearch { .. }) {
+                return insights_research::execute(&db, &item, secrets.as_ref(), &adapter).await;
+            }
             if topic_research::retire_queued_author_v6(&db, &item).await? {
                 return Ok(());
             }
@@ -425,4 +429,15 @@ async fn fill_slots(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn execute_insights_research_for_test(
+    db: &Database,
+    item: &queue::ClaimedItem,
+    secrets: &dyn ModelSecretStore,
+    adapter: &PiAdapter,
+) -> Result<(), ExecutorError> {
+    assert!(secrets.is_synthetic());
+    insights_research::execute(db, item, secrets, adapter).await
 }
