@@ -435,9 +435,9 @@ async fn approve_new_works(db: &Database, member: Uuid, config: Uuid) {
     .unwrap();
     let task = sqlx::query(
         "INSERT INTO insights_research_dispatch_task(approval_ref,lane,method,task_key,task_config_ref,
-            model_config_ref,connection_version_ref,price_ref,max_call_pico_usd)
+            model_config_ref,connection_version_ref,price_ref,max_call_pico_usd,allow_new)
          SELECT $1,'work_l2','insights-work-reader-tasks.v1',c.task_key,c.task_config_ref,m.config_ref,
-            e.connection_version_ref,p.price_ref,100000000000
+            e.connection_version_ref,p.price_ref,100000000000,true
          FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref
          JOIN linggan_model_entry e USING(model_ref)
          JOIN linggan_ai_connection_endpoint endpoint ON endpoint.version_ref=e.connection_version_ref

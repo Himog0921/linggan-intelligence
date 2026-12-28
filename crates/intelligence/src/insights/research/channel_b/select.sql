@@ -75,6 +75,15 @@ WHERE n.lane='B' AND n.question_key='comment_understanding'
           WHERE approval.domain_ref=n.domain_ref AND approval.work_ref=n.work_ref
             AND approval.policy_revision=n.policy_revision
             AND approval.lane=CASE WHEN $2='comment' THEN 'comment_unit' ELSE 'comment_discovery' END
+            -- One attempt per approved target and stage, even when the next
+            -- packet has different siblings. A later approval may retry a known failure.
+            AND NOT EXISTS (
+              SELECT FROM insights_research_dispatch_job j
+              JOIN insights_comment_b_unit_target prior ON prior.unit_ref=j.job_ref
+              WHERE j.approval_ref=approval.approval_ref AND j.lane=approval.lane
+                AND j.work_ref=n.work_ref
+                AND insights_comment_b_same_source(prior.source_ref,(n.detail->>'source_ref')::uuid)
+            )
             AND approval.method=CASE WHEN $2='comment' THEN 'comment-understanding.v1' ELSE 'reader-discovery.r2.1.v1' END
         ))
     )
