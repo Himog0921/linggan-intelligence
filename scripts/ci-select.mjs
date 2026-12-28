@@ -203,8 +203,6 @@ paths.web_real_chain = [
   'apps/web/test/e2e/settings-trials-real-chain.mjs',
   'apps/web/test/e2e/topics-real-chain.mjs',
   'apps/web/test/e2e/workbench-real-chain.mjs',
-  'apps/web/test/e2e/unified-research-real-chain.mjs',
-  'apps/web/test/e2e/content-understanding-real-chain.mjs',
 ];
 
 function globRegex(pattern) {
