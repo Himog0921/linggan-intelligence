@@ -143,7 +143,17 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
          FOR UPDATE OF p",
     ).bind(change.domain).bind(change.work).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
-        return Ok(Outcome::Retry("profile_not_projected"));
+        let unavailable: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM insights_unavailable_content WHERE content_public_ref=$1)",
+        )
+        .bind(change.work)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(if unavailable {
+            Outcome::Blocked("scope_unavailable")
+        } else {
+            Outcome::Retry("profile_not_projected")
+        });
     };
     let profile: Uuid = row.try_get("profile_ref")?;
     let enabled: Option<i32> = row.try_get("policy_revision")?;
