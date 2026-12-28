@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
@@ -15,41 +15,86 @@ import { MaterialSection } from './Materials';
 import { CurrentWriting, PickWork, WritingSelectionBar } from './WritingEntry';
 import s from './Discovery.module.css';
 
-type ZoomImage = { url: string; alt: string; opener: HTMLButtonElement };
+type Images = { urls: string[]; current: number; select: (index: number) => void; title: string };
 
-function Lightbox({ image, close }: { image: ZoomImage; close: () => void }) {
+function imageName(images: Images) {
+  return images.title + ' · 第 ' + (images.current + 1) + ' 张';
+}
+
+function moveWithArrow(event: KeyboardEvent, images: Images) {
+  const offset = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+  if (!offset || images.urls.length < 2) return;
+  event.preventDefault();
+  images.select(Math.min(images.urls.length - 1, Math.max(0, images.current + offset)));
+}
+
+function GalleryControls({ images, children }: { images: Images; children?: ReactNode }) {
+  const { current, urls, select } = images;
+  return <div className={s.pager}>
+    {urls.length > 1 && <ActionButton size="compact" aria-label="上一张" disabled={current === 0} onClick={() => select(current - 1)}>
+      <IntelligenceIcon name="prev" size={16}/>
+    </ActionButton>}
+    <div className={s.galleryTools}>
+      {urls.length > 1 && <span aria-live="polite">{current + 1} / {urls.length}</span>}
+      {children}
+    </div>
+    {urls.length > 1 && <ActionButton size="compact" aria-label="下一张" disabled={current === urls.length - 1} onClick={() => select(current + 1)}>
+      <IntelligenceIcon name="next" size={16}/>
+    </ActionButton>}
+  </div>;
+}
+
+function Lightbox({ images, close }: { images: Images; close: () => void }) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { button.current?.focus(); }, []);
-  return <section className={s.lightbox} aria-label="放大的原图">
-    <button type="button" className={s.close} ref={button} onClick={close} aria-label="关闭大图">
-      <IntelligenceIcon name="close" size={24}/>
-    </button>
-    <Frame url={image.url} alt={image.alt} failure="原图暂不可用"/>
+  const url = images.urls[images.current];
+  return <section className={s.lightbox} aria-label="放大的原图" onKeyDown={event => moveWithArrow(event, images)}>
+    <header className={s.lightboxHead}>
+      <strong>原图</strong>
+      <button type="button" className={s.close} ref={button} onClick={close} aria-label="关闭大图">
+        <IntelligenceIcon name="close" size={24}/>
+      </button>
+    </header>
+    <Frame key={url} url={url ?? null} alt={imageName(images)} failure="原图暂不可用"/>
+    {images.urls.length > 1 && <GalleryControls images={images}/>}
   </section>;
 }
 
-function Gallery({ note, zoom }: { note: api.Detail; zoom: (image: ZoomImage) => void }) {
-  const images = [...new Set(note.images.length ? note.images : note.cover ? [note.cover] : [])];
-  const [index, setIndex] = useState(0);
-  const current = Math.min(index, Math.max(0, images.length - 1));
-  const image = images[current];
-  if (!image) return null;
-  const alt = (note.title?.trim() || '作品图片') + ' · 第 ' + (current + 1) + ' 张';
-  return <div className={s.gallery}>
-    <button type="button" className={s.imageButton} onClick={event => zoom({ url: image, alt, opener: event.currentTarget })}>
-      <Frame key={image} url={image} alt={alt} failure="原图暂不可用"/>
-      <span className={s.imageButtonLabel}>放大原图</span>
-    </button>
-    {images.length > 1 && <div className={s.pager}>
-      <ActionButton size="compact" disabled={!current} onClick={() => setIndex(current - 1)}>
-        <IntelligenceIcon name="prev" size={16}/>上一张
+function Gallery({ images, zoom }: { images: Images; zoom: (opener: HTMLButtonElement) => void }) {
+  const { urls, current, select } = images;
+  const rail = useRef<HTMLDivElement>(null);
+  const active = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const list = rail.current;
+    const thumb = active.current;
+    if (!list || !thumb) return;
+    function reveal(list: HTMLDivElement, thumb: HTMLButtonElement) {
+      if (thumb.offsetLeft < list.scrollLeft || thumb.offsetLeft + thumb.offsetWidth > list.scrollLeft + list.clientWidth) {
+        list.scrollLeft = thumb.offsetLeft - (list.clientWidth - thumb.offsetWidth) / 2;
+      }
+    }
+    const revealCurrent = () => reveal(list, thumb);
+    revealCurrent();
+    window.addEventListener('resize', revealCurrent);
+    return () => window.removeEventListener('resize', revealCurrent);
+  }, [current]);
+  const url = urls[current];
+  if (!url) return null;
+  return <section className={s.gallery} aria-label="原作图片" onKeyDown={event => moveWithArrow(event, images)}>
+    <Frame key={url} url={url} alt={imageName(images)} failure="原图暂不可用"/>
+    <GalleryControls images={images}>
+      <ActionButton size="compact" variant="quiet" aria-label={imageName(images) + '，放大原图'}
+        onClick={event => zoom(event.currentTarget)}>
+        <IntelligenceIcon name="zoom-in" size={16}/>放大原图
       </ActionButton>
-      <span aria-live="polite">{current + 1} / {images.length}</span>
-      <ActionButton size="compact" disabled={current + 1 >= images.length} onClick={() => setIndex(current + 1)}>
-        下一张<IntelligenceIcon name="next" size={16}/>
-      </ActionButton>
+    </GalleryControls>
+    {urls.length > 1 && <div className={s.thumbnails} ref={rail} role="group" aria-label="图片缩略图">
+      {urls.map((src, index) => <button key={src} type="button" ref={index === current ? active : undefined}
+        aria-label={'查看第 ' + (index + 1) + ' 张'} aria-pressed={index === current} onClick={() => select(index)}>
+        <img src={src} alt="" loading="lazy" decoding="async"/>
+      </button>)}
     </div>}
-  </div>;
+  </section>;
 }
 
 const conditions = {
@@ -124,7 +169,9 @@ function Review({ note }: { note: api.Detail }) {
   </div>;
 }
 
-function Reading({ note, focused, zoom }: { note: api.Detail; focused: boolean; zoom: (image: ZoomImage) => void }) {
+function Reading({ note, focused, images, zoom }: {
+  note: api.Detail; focused: boolean; images: Images; zoom: (opener: HTMLButtonElement) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
   const basis = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -135,28 +182,34 @@ function Reading({ note, focused, zoom }: { note: api.Detail; focused: boolean; 
   const current = note.own ? note.performance : note.tier;
   const tiers = note.own ? performance : external;
   return <>
-    <Gallery note={note} zoom={zoom}/>
-    <h2>{note.title?.trim() || '标题待补'}</h2>
-    <div className={s.byline}>
-      {!note.own && <span className={s.author}>{authorOrUnknown(note.author)}</span>}
-      <span>{note.domainName || '领域待核'}</span>
-      <span>发布 <Moment at={note.published || note.publishedDay}/></span>
-      {!note.own && note.url?.startsWith('https://') &&
-        <a href={note.url} target="_blank" rel="noreferrer">打开原始链接与讨论 <IntelligenceIcon name="external" size={16}/></a>}
+    <header className={s.readingHead}>
+      <h2>{note.title?.trim() || '标题待补'}</h2>
+      <div className={s.byline}>
+        {!note.own && <span className={s.author}>{authorOrUnknown(note.author)}</span>}
+        {!note.domainName && <span>领域待核</span>}
+        <span>发布 <Moment at={note.published || note.publishedDay}/></span>
+        {!note.own && note.url?.startsWith('https://') &&
+          <a href={note.url} target="_blank" rel="noreferrer">打开原始链接与讨论 <IntelligenceIcon name="external" size={16}/></a>}
+      </div>
+    </header>
+    <div className={s.facts}>
+      {note.workSummary
+        ? <div className={s.metrics}>{(note.own ? ['views', 'ctr'] as const : ['likes', 'saves', 'comments'] as const)
+          .map(metric => <WorkMetric key={metric} metric={metric} summary={note.workSummary} exact/>)}</div>
+        : <Metrics note={note} exact/>}
+      <div className={s.verdict}>
+        {note.workSummary ? <>
+          <WorkMark summary={note.workSummary}/>
+          {note.own && <WorkMark summary={note.workSummary} dimension="cover"/>}
+        </> : <Judgment note={note}/>}
+        <span>{label(events, note.event)} <Moment at={note.eventTime}/></span>
+      </div>
     </div>
+    <Gallery images={images} zoom={zoom}/>
     {body ? <><p className={s.body}>{expanded || body.length <= 300 ? note.body : body.slice(0, 300).join('') + '…'}</p>
       {body.length > 300 && <ActionButton variant="quiet" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起原文' : '展开原文'}</ActionButton>}</>
       : <p className={s.subtle}>暂无可读正文</p>}
-    <div className={s.facts}>
-      {note.workSummary ? <>
-        <div className={s.metrics}>{(note.own ? ['views', 'ctr'] as const : ['likes', 'saves', 'comments'] as const)
-          .map(metric => <WorkMetric key={metric} metric={metric} summary={note.workSummary} exact/>)}</div>
-        <WorkMark summary={note.workSummary}/>
-        {note.own && <WorkMark summary={note.workSummary} dimension="cover"/>}
-      </> : <><Metrics note={note} exact/><Judgment note={note}/></>}
-      <span>{label(events, note.event)} <Moment at={note.eventTime}/></span>
-    </div>
     {previous && current && previous !== current &&
       <InlineNotice>判定已从“{label(tiers, previous)}”更新为“{label(tiers, current)}”。</InlineNotice>}
     {note.own && note.previousCover && note.coverTier && note.previousCover !== note.coverTier &&
@@ -177,11 +230,13 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
   openTopics?: (profile: string, readingAt: number) => void; restoreReadingAt?: number; target?: OriginalTarget;
 }) {
   const client = useQueryClient();
-  const [image, setImage] = useState<ZoomImage | null>(null);
+  const reading = useRef<HTMLDivElement>(null);
+  const [imageIndex, setImageIndex] = useState(0);
+  const [imageOpener, setImageOpener] = useState<HTMLButtonElement | null>(null);
   function closeImage() {
-    if (!image) return false;
-    setImage(null);
-    requestAnimationFrame(() => image.opener.focus({ preventScroll: true }));
+    if (!imageOpener) return false;
+    setImageOpener(null);
+    requestAnimationFrame(() => imageOpener.focus({ preventScroll: true }));
     return true;
   }
   const materialEscapeRef = useRef<(() => boolean) | null>(null);
@@ -195,6 +250,9 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
     networkMode: 'always', gcTime: 0, refetchInterval: 60000, refetchOnWindowFocus: true,
   });
   const note = api.revoked(query.error) ? undefined : query.data;
+  const urls = [...new Set(note?.images.length ? note.images : note?.cover ? [note.cover] : [])];
+  const images = { urls, current: Math.min(imageIndex, Math.max(0, urls.length - 1)), select: setImageIndex,
+    title: note?.title?.trim() || '作品图片' };
   const action = useMutation({
     mutationFn: api.research, networkMode: 'always',
     onSuccess: async (request, submitted) => {
@@ -217,11 +275,21 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
   });
   const canReadContent = note && (!note.workSummary || note.workSummary.allowedUse === 'content');
   const research = note && !note.own && canReadContent && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '周会复盘' : '原作'} source={note?.domainName} close={close}
-    overlay={note && image ? <Lightbox image={image} close={closeImage}/> : undefined}
+  const pick = note && !query.isError && note.workSummary?.allowedUse !== 'unavailable';
+  const topics = note && canReadContent && !note.own && openTopics;
+  const footer = (pick || topics) && note ? <footer className={s.inspectorFooter} aria-label="原作操作">
+    <div className={s.inspectorActions}>
+      {pick && <div><PickWork note={note}/></div>}
+      {topics && <ActionButton size="compact" onClick={() => topics(note.ref, reading.current?.scrollTop ?? 0)}>
+        查看相关选题 <IntelligenceIcon name="next" size={16}/>
+      </ActionButton>}
+    </div>
+  </footer> : undefined;
+  return <Drawer inspector={{ reading, footer }} restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '周会复盘' : '原作'} source={note?.domainName} close={close}
+    overlay={note && imageOpener && urls.length ? <Lightbox images={images} close={closeImage}/> : undefined}
     onEscape={() => closeImage() || evidenceEscapeRef.current?.() || materialEscapeRef.current?.() || false} actions={note && <>
     <Bookmark note={note} save={save}/>
-    {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
+    {research && <ActionButton variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
       disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
       {note.request ? '撤回登记' : '登记研究'}
     </ActionButton>}
@@ -238,7 +306,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
       subject="原作" error={api.failure(query.error)} retainsOld={!!note}
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
       {note && <>
-        <Reading note={note} focused={target?.section === 'basis'} zoom={setImage}/>
+        <Reading note={note} focused={target?.section === 'basis'} images={images} zoom={setImageOpener}/>
         {note.workSummary?.allowedUse === 'expression_only' && <p className={s.subtle}>本作仅供表达参考，不能作为选题依据。</p>}
         {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
           target={target?.section === 'borrow' ? target : undefined}
@@ -250,12 +318,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
         {!note.own && canReadContent && <MaterialSection domain={note.domain} profile={note.ref} lost={lost} openSource={openSource}
           escapeRef={materialEscapeRef}/>}
         <CurrentWriting/>
-        {!query.isError && note.workSummary?.allowedUse !== 'unavailable' && <PickWork note={note}/>}
         <WritingSelectionBar insideOriginal/>
-        {openTopics && canReadContent && !note.own && <ActionButton onClick={event => {
-          const reading = event.currentTarget.closest('.' + s.content);
-          openTopics(note.ref, reading?.scrollTop ?? 0);
-        }}>查看相关选题 <IntelligenceIcon name="next" size={16}/></ActionButton>}
         {action.isSuccess && action.data && note.request === action.data &&
           <ActionFeedback state="accepted">已登记研究</ActionFeedback>}
         {action.isSuccess && action.variables.request && !note.request &&

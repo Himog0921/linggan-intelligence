@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import * as api from './api';
@@ -7,6 +7,11 @@ import { useWorkSummaries } from './useWorkSummaries';
 import { DiscoveryPage } from './DiscoveryPage';
 import { featured, groupChanges, quantity, queryOf, shiftDay } from './model';
 
+beforeAll(() => {
+  // jsdom does not implement scrolling, which the drawer's focus fallback calls.
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+});
+afterAll(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const note = {
   profile_ref: 'one', evaluation_ref: 'a', domain_ref: 'd', domain_name: '教学', source_kind: 'external_material',
@@ -72,7 +77,7 @@ it('普通运营无需等补采，收藏失败还原后可重试，失权立即�
   mount(request);
   const article = within(await screen.findByRole('article'));
   expect(article.getByText('平台高评')).toBeVisible();
-  expect(article.getByText('样本少 · 已安排')).toBeVisible();
+  expect(article.getByRole('button', { name: /样本少 · 已安排.*查看判定依据/ })).toBeVisible();
   expect(article.getByText('50')).toBeVisible();
   expect(article.getByText('0')).toBeVisible();
   expect(article.getByText('100')).toBeVisible();
@@ -206,11 +211,11 @@ const available = {
 
 it('判定独立定位到精确依据，原图先退出大图，退出详情后回到触发按钮', async () => {
   const sem = { ...note, cover: '/fixture-a.png', work_summary: available };
-  const send = mount(async () => response({ ...sem, images: ['/fixture-a.png', '/fixture-b.png'] }), { ...result, items: [sem] });
+  const send = mount(async () => response({ ...sem, images: ['a', 'b', 'c', 'd', 'e', 'f'].map(i => '/fixture-' + i + '.png') }), { ...result, items: [sem] });
   const card = within(await screen.findByRole('article'));
-  expect(card.getByText('样本不足')).toBeVisible();
-  expect(card.getByText('在封面先写出读者要比较的两件事')).toBeVisible();
-  const basis = card.getByRole('button', { name: /平台高评.*查看判定依据/ });
+  const basis = card.getByRole('button', { name: /平台高评，样本不足.*查看判定依据/ });
+  expect(basis.parentElement).toBe(screen.getByRole('article'));
+  expect(card.getByRole('button', { name: /借图题.*在封面先写出读者要比较的两件事/ })).toBeVisible();
   basis.focus();
   fireEvent.click(basis);
   const decision = await screen.findByRole('region', { name: '为什么入选' });
@@ -222,10 +227,16 @@ it('判定独立定位到精确依据，原图先退出大图，退出详情后�
   const zoom = within(dialogue).getByRole('button', { name: /第 2 张.*放大原图/ });
   zoom.focus();
   fireEvent.click(zoom);
-  expect(within(dialogue).getByRole('region', { name: '放大的原图' })).toBeVisible();
+  const lightbox = within(dialogue).getByRole('region', { name: '放大的原图' });
+  fireEvent.keyDown(within(lightbox).getByRole('button', { name: '关闭大图' }), { key: 'ArrowRight' });
+  expect(within(lightbox).getByRole('img', { name: /第 3 张/ })).toBeVisible();
   fireEvent(dialogue, new Event('cancel', { cancelable: true }));
   await waitFor(() => expect(zoom).toHaveFocus());
   expect(within(dialogue).queryByRole('region', { name: '放大的原图' })).toBeNull();
+  expect(zoom).toHaveAccessibleName(/第 3 张.*放大原图/);
+  fireEvent.click(within(dialogue).getByRole('button', { name: '查看第 6 张' }));
+  expect(within(dialogue).getByRole('button', { name: '下一张' })).toBeDisabled();
+  expect(within(dialogue).getByRole('img', { name: /第 6 张/ })).toBeVisible();
   fireEvent(dialogue, new Event('cancel', { cancelable: true }));
   await waitFor(() => expect(basis).toHaveFocus());
   expect(screen.queryByRole('dialog')).toBeNull();
