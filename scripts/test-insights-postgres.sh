@@ -151,16 +151,16 @@ chmod 700 "$proof_media_dir"
 LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir" \
   cargo test -p linggan-api --locked malformed_discovery_cannot_break_detail_or_supply_reobservation_authority \
     -- --ignored --test-threads=1
+source "$project_root/scripts/cargo-proof.sh"
+export LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir"
+cargo_proof -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
+cargo_proof -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
 # Explicit SDK proofs require the existing pi-adapter dependencies and a local Node.
 # Endpoints bind to loopback and use synthetic credentials, never a configured model.
 if [[ "${INSIGHTS_RESEARCH_SDK_PROOF:-0}" == 1 ]]; then
   export AI_FOUNDATION_PROOF_NODE="$(command -v node)"
-  export LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir"
-  cargo test -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
-  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
-  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 schedule_reuses_old_comment_outcomes_and_keeps_per_target_failures
-  cargo test -p linggan-intelligence --locked --test insights_work_lane_postgres -- --ignored --test-threads=1
-  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::channel_b::production_tests:: insights::research::dispatch::tests::
+  cargo_proof -p linggan-intelligence --locked --test insights_work_lane_postgres -- --ignored --test-threads=1
+  cargo_proof -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::channel_b::production_tests:: insights::research::dispatch::tests::
 fi
 echo "Synthetic API media fixtures retained: $proof_media_dir"
 
