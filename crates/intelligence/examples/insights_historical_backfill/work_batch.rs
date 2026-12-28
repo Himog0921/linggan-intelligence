@@ -178,9 +178,16 @@ pub(super) async fn apply(db: &Database, manifest: &WorkBatch, actor: Uuid) -> R
         .bind(&version)
         .fetch_all(db.pool())
         .await?;
+    let prior_failed_components = rows
+        .iter()
+        .filter_map(|row| row["components"].as_array())
+        .flatten()
+        .filter(|component| verified_prior_failure(component))
+        .count();
     let output = json!({
         "domain_ref":ADHD, "batch_ref":manifest.batch_ref,"actor_ref":actor,
-        "new_changes":staged,"applied_changes":applied,"before":before,"after":after,"works":rows,
+        "new_changes":staged,"applied_changes":applied,"prior_failed_components":prior_failed_components,
+        "before":before,"after":after,"works":rows,
     });
     if before != after {
         eprintln!("{}", serde_json::to_string(&output)?);
@@ -215,8 +222,31 @@ fn resolved(row: &Value) -> bool {
             matches!(
                 component["state"].as_str(),
                 Some("reused" | "available" | "partial" | "waiting" | "joined")
-            )
+            ) || verified_prior_failure(component)
         })
+}
+
+fn verified_prior_failure(component: &Value) -> bool {
+    let producer = match (component["state"].as_str(), component["reason"].as_str()) {
+        (Some("failed"), Some("core_attempt_finished")) => "core",
+        (Some("failed"), Some("deep_attempt_finished")) => "deep",
+        _ => return false,
+    };
+    let Some(bindings) = component["bindings"].as_array() else {
+        return false;
+    };
+    let mut matching = false;
+    for binding in bindings
+        .iter()
+        .filter(|binding| binding["disposition"] == "failed")
+    {
+        let proof = &binding["prior_failure"];
+        if !proof.is_object() {
+            return false;
+        }
+        matching |= proof["producer"] == producer;
+    }
+    matching
 }
 
 async fn stage(
@@ -372,6 +402,23 @@ mod tests {
         row["components"][1]["state"] = json!("reused");
         row["components"][1]["component"] = json!("conclusion");
         assert!(!resolved(&row));
+    }
+
+    #[test]
+    fn verifies_prior_failure_without_accepting_unknown_failures() {
+        let mut component = json!({
+            "state":"failed","reason":"core_attempt_finished","bindings":[{
+                "disposition":"failed","prior_failure":{"producer":"core"}
+            }]
+        });
+        assert!(verified_prior_failure(&component));
+        component["reason"] = json!("deep_attempt_finished");
+        assert!(!verified_prior_failure(&component));
+        component["reason"] = json!("core_attempt_finished");
+        component["bindings"].as_array_mut().unwrap().push(json!({
+            "disposition":"failed","prior_failure":null
+        }));
+        assert!(!verified_prior_failure(&component));
     }
 
     #[test]
