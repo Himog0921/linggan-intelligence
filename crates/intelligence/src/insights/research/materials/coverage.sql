@@ -3,10 +3,14 @@ WITH work AS (
  FROM insights_note_semantic_profile p
  JOIN insights_semantic_evaluation e USING(evaluation_ref)
  JOIN linggan_material_content w ON w.public_ref=p.subject_ref
- LEFT JOIN LATERAL linggan_material_content_author_at(w.public_ref,scope_001_now()) author ON true
+ LEFT JOIN LATERAL (
+   SELECT author_external_id FROM linggan_material_content_author_at(w.public_ref,scope_001_now()) LIMIT 1
+ ) author ON true
  WHERE p.profile_ref=$1
 ), latest AS (
- SELECT DISTINCT ON(c.comment_external_id) c.*,w.domain_ref,w.platform,w.author_id,
+ SELECT DISTINCT ON(c.comment_external_id)
+    c.comment_external_id,c.material_ref,c.content_public_ref,c.author_external_id,c.body_state,c.body_text,
+    c.root_comment_external_id,c.parent_comment_external_id,w.domain_ref,w.platform,w.author_id,
     linggan_material_confirmed_reply_target(c.parent_comment_external_id,
       c.root_comment_external_id,c.parent_identity_source_field) AS parent_key
  FROM work w JOIN linggan_material_comment c ON c.content_public_ref=w.subject_ref
@@ -59,7 +63,8 @@ WITH work AS (
             SELECT FROM insights_research_source_version source
             JOIN insights_research_event ev ON ev.target_ref=source.evidence_ref AND ev.event_kind='source_withdrawn'
             WHERE source.source_domain_ref=c.domain_ref AND source.content_public_ref=c.content_public_ref
-              AND source.kind='comment' AND (insights_comment_b_same_source(source.source_ref,t.source_ref)
+              AND source.kind='comment' AND source.stable_key IN (c.comment_external_id,c.parent_key)
+              AND (insights_comment_b_same_source(source.source_ref,t.source_ref)
                 OR insights_comment_b_same_source(source.source_ref,(n.detail->'context'->>'source_ref')::uuid))
               AND NOT EXISTS(SELECT FROM insights_research_event restored
                   WHERE restored.event_kind='source_restored' AND restored.before_ref=ev.event_ref)

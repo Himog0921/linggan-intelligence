@@ -1,5 +1,5 @@
 use super::*;
-use sqlx::Row;
+use sqlx::{Acquire, Row};
 
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL with PGVector; no provider, adapter or probe"]
@@ -133,10 +133,29 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         crate::insights::research::dispatch::test_fixture::mock_unreturned(&mut tx, &job, approval)
             .await;
     let output = discovery_output(unit.request.payload["materials"].as_array().unwrap());
-    let omitted = super::super::reader_assets::publish_discovery_in(&mut tx, need.id, review, id)
+    let mut no_receipt = tx.begin().await.unwrap();
+    super::super::store::finish_target_in(
+        &mut no_receipt,
+        id,
+        need.id,
+        &super::super::store::TargetResult {
+            state: "accepted",
+            reason: None,
+            result: Some(output.clone()),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    super::super::store::finish_unit_in(&mut no_receipt, id, None)
         .await
         .unwrap();
+    let omitted =
+        super::super::reader_assets::publish_discovery_in(&mut no_receipt, need.id, review, id)
+            .await
+            .unwrap();
     assert_eq!((omitted.materials, omitted.tasks), (0, 0));
+    no_receipt.rollback().await.unwrap();
     let invocation = crate::insights::research::dispatch::test_fixture::mock_returned(
         &mut tx, id, item, &model, output,
     )

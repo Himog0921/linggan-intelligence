@@ -4,7 +4,9 @@ WITH profiles AS (
     SELECT p.profile_ref,p.domain_ref,p.subject_ref,w.platform,btrim(author.author_external_id) AS author_id
     FROM insights_note_semantic_profile p
     JOIN linggan_material_content w ON w.public_ref=p.subject_ref
-    CROSS JOIN LATERAL linggan_material_content_author_at(w.public_ref,scope_001_now()) author
+    CROSS JOIN LATERAL (
+      SELECT author_external_id FROM linggan_material_content_author_at(w.public_ref,scope_001_now()) LIMIT 1
+    ) author
     WHERE p.profile_ref=ANY($1) AND nullif(btrim(author.author_external_id),'') IS NOT NULL
 ), latest AS (
     SELECT DISTINCT ON(p.profile_ref,c.comment_external_id)
@@ -82,7 +84,7 @@ WHERE NOT EXISTS(
     SELECT FROM insights_research_source_version s
     JOIN insights_research_event ev ON ev.target_ref=s.evidence_ref AND ev.event_kind='source_withdrawn'
     WHERE d.origin='codex_session' AND s.source_domain_ref=d.domain_ref
-      AND s.content_public_ref=d.subject_ref AND s.kind='comment'
+      AND s.content_public_ref=d.subject_ref AND s.kind='comment' AND s.stable_key=d.parent_key
       AND d.detail->'context'->>'type'='parent'
       AND (insights_comment_b_same_source(s.source_ref,d.reviewed_parent_ref)
         OR insights_comment_b_same_source(s.source_ref,parent.material_ref))
