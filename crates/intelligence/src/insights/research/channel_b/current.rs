@@ -48,6 +48,7 @@ impl Need {
 }
 
 pub(super) struct Observation {
+    pub source_ref: Uuid,
     pub raw: String,
     pub cleaned: CleanComment,
     pub speaker: Option<String>,
@@ -157,6 +158,7 @@ pub(super) async fn observe_in(
         }
     }
     Ok(Some(Observation {
+        source_ref: source,
         raw,
         cleaned,
         speaker,

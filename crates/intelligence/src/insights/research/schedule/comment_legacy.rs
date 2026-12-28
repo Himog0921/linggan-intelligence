@@ -46,6 +46,9 @@ pub(in crate::insights::research) async fn find_in(
         .bind(work)
         .bind(key)
         .bind(current.source)
+        // Anonymous observations can keep their own result, but cannot establish
+        // the same speaker for a different physical observation.
+        .bind(current.speaker.is_some())
         .fetch_all(&mut **tx)
         .await?;
     if candidates.is_empty() {

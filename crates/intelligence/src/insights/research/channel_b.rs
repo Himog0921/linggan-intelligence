@@ -90,6 +90,9 @@ async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
             continue;
         }
         let Target { need, observation } = target;
+        if observation.speaker.is_none() && observation.source_ref != need.source {
+            continue;
+        }
         let Some(legacy) = comment_legacy::find_in(
             &mut tx,
             need.domain,

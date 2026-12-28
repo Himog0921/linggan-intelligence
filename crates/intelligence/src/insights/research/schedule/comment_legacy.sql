@@ -25,5 +25,5 @@ LEFT JOIN linggan_ai_returned_response returned ON returned.invocation_ref=o.inv
 WHERE c.content_public_ref=$2 AND c.comment_external_id=$3
       AND q.domain_ref=$1 AND q.work_ref=$2 AND q.observation_role='primary'
       AND q.method_version='comment-understanding.v1'
-      AND insights_comment_b_same_source(q.source_ref,$4)
+      AND (q.source_ref=$4 OR ($5::boolean AND insights_comment_b_same_source(q.source_ref,$4)))
 ORDER BY q.created_at DESC,q.request_ref DESC LIMIT 40

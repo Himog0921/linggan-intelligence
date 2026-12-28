@@ -254,6 +254,7 @@ mod tests {
                 detail: Value::Null,
             },
             observation: Observation {
+                source_ref: Uuid::from_u128(2),
                 raw,
                 cleaned,
                 speaker: None,

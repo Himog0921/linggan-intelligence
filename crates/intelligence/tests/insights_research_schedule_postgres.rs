@@ -472,14 +472,14 @@ async fn assert_history_inventory(db: &Database, domain: Uuid, work: Uuid) {
             .reason,
         "creator_voice"
     );
-    assert_eq!(
-        history
-            .iter()
-            .find(|row| row.key.target_key == "historical-unknown")
-            .unwrap()
-            .reason,
-        "comment_speaker_unknown"
-    );
+    let anonymous = history
+        .iter()
+        .find(|row| row.key.target_key == "historical-unknown")
+        .unwrap();
+    assert_eq!(anonymous.state, "handed_off");
+    assert_eq!(anonymous.reason, "awaiting_p12");
+    assert!(anonymous.source["speaker_key"].is_null());
+    assert!(anonymous.legacy.is_none());
     assert!(
         history
             .iter()

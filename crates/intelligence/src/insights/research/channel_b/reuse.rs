@@ -46,6 +46,12 @@ pub(super) async fn find_in(
     for row in rows {
         let origin: String = row.try_get("origin")?;
         let source: Uuid = row.try_get("source_ref")?;
+        if origin == "legacy"
+            && target.observation.speaker.is_none()
+            && source != target.observation.source_ref
+        {
+            continue;
+        }
         let parent: Option<Uuid> = row.try_get("parent_source_ref")?;
         if origin == "codex_session"
             && row.try_get::<&str, _>("input_fingerprint")? != session_fingerprint(need, source)

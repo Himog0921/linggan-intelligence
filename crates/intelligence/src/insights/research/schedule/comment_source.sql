@@ -31,7 +31,6 @@ WITH selected AS (
             WHEN btrim(c.comment_external_id)='' THEN 'stable_comment_key_missing'
             WHEN linggan_material_observed_at(c.observed_at) IS NULL THEN 'comment_observed_at_unknown'
             WHEN c.body_state<>'KNOWN' OR c.body_text IS NULL THEN 'comment_body_unknown'
-            WHEN nullif(btrim(c.author_external_id),'') IS NULL THEN 'comment_speaker_unknown'
         END AS reason
     FROM selected c JOIN linggan_material_content w ON w.public_ref=c.content_public_ref
     LEFT JOIN LATERAL linggan_material_content_author_at(w.public_ref,scope_001_now()) author ON true
