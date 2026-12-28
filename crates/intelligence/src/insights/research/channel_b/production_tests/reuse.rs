@@ -5,9 +5,21 @@ use sqlx::{Acquire, Row};
 #[ignore = "requires isolated PostgreSQL with PGVector; no provider, adapter or probe"]
 async fn reuses_session_results_and_only_publishes_returned_discovery() {
     let sample = Sample::prepare().await;
-    let Sample {
-        db, profile, work, ..
-    } = &sample;
+    let (lead_need, lead_source) = import_session_reviews(&sample).await;
+    let supplemented = supplement_experience(&sample, lead_source).await;
+    assert_equivalent_recapture_is_reused(&sample).await;
+
+    let scope = super::super::Scope {
+        domain: Some(fixture::D),
+        profiles: None,
+    };
+    let invocation = record_discovery_receipt(&sample, scope, lead_need, lead_source).await;
+    assert_discovery_publication(&sample.db, invocation, supplemented).await;
+    assert_reuse_drops_after_source_change(&sample, scope).await;
+}
+
+async fn import_session_reviews(sample: &Sample) -> (Uuid, Uuid) {
+    let Sample { db, profile, .. } = sample;
     comment(db, "parent", PARENT, "reader-4", INITIAL).await;
     sync(db).await;
     let targets = session::export(db, fixture::D, &[*profile]).await.unwrap();
@@ -52,13 +64,16 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         number(db, "SELECT count(*) FROM linggan_model_invocation").await,
         0
     );
+    (lead.need_ref, lead.source_ref)
+}
 
-    let supplemented = supplement_experience(&sample, lead.source_ref).await;
-    assert_eq!(coverage(&sample).await["reviewed"], 6);
+async fn assert_equivalent_recapture_is_reused(sample: &Sample) {
+    let Sample { db, profile, .. } = sample;
+    assert_eq!(coverage(sample).await["reviewed"], 6);
     comment(db, "lead", LEAD, "reader-1", LATER).await;
-    assert_eq!(coverage(&sample).await["reviewed"], 6);
+    assert_eq!(coverage(sample).await["reviewed"], 6);
     sync(db).await;
-    assert_eq!(coverage(&sample).await["reviewed"], 6);
+    assert_eq!(coverage(sample).await["reviewed"], 6);
     assert!(
         session::export(db, fixture::D, &[*profile])
             .await
@@ -67,7 +82,15 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
     );
     assert_eq!(number(db, "SELECT count(*) FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref) WHERE u.origin='pending' AND u.stage='discovery'").await, 1);
     assert_eq!(jobs(db).await, 0, "preflight cannot create a model job");
+}
 
+async fn record_discovery_receipt(
+    sample: &Sample,
+    scope: super::super::Scope<'_>,
+    lead_need: Uuid,
+    lead_source: Uuid,
+) -> Uuid {
+    let Sample { db, work, .. } = sample;
     let model = writing_fixture::declare(db, "http://127.0.0.1:1").await;
     configure_comment_lane(db, &model, Lane::CommentUnit).await;
     configure_comment_lane(db, &model, Lane::CommentDiscovery).await;
@@ -83,10 +106,6 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         ],
     )
     .await;
-    let scope = super::super::Scope {
-        domain: Some(fixture::D),
-        profiles: None,
-    };
     let mut tx = db.pool().begin().await.unwrap();
     assert!(
         super::super::plan_in(&mut tx, scope, Stage::Comment, "production")
@@ -101,9 +120,9 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         .unwrap();
     assert_eq!(unit.targets.len(), 1);
     let need = &unit.targets[0].need;
-    assert_eq!(need.id, lead.need_ref);
+    assert_eq!(need.id, lead_need);
     assert_ne!(
-        need.source, lead.source_ref,
+        need.source, lead_source,
         "reuses an equivalent newer capture"
     );
     let review: Uuid = sqlx::query_scalar(
@@ -133,11 +152,27 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         crate::insights::research::dispatch::test_fixture::mock_unreturned(&mut tx, &job, approval)
             .await;
     let output = discovery_output(unit.request.payload["materials"].as_array().unwrap());
+    assert_discovery_requires_receipt(&mut tx, id, need.id, review, &output).await;
+    let invocation = crate::insights::research::dispatch::test_fixture::mock_returned(
+        &mut tx, id, item, &model, output,
+    )
+    .await;
+    tx.commit().await.unwrap();
+    invocation
+}
+
+async fn assert_discovery_requires_receipt(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    need: Uuid,
+    review: Uuid,
+    output: &Value,
+) {
     let mut no_receipt = tx.begin().await.unwrap();
     super::super::store::finish_target_in(
         &mut no_receipt,
         id,
-        need.id,
+        need,
         &super::super::store::TargetResult {
             state: "accepted",
             reason: None,
@@ -151,17 +186,14 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
         .await
         .unwrap();
     let omitted =
-        super::super::reader_assets::publish_discovery_in(&mut no_receipt, need.id, review, id)
+        super::super::reader_assets::publish_discovery_in(&mut no_receipt, need, review, id)
             .await
             .unwrap();
     assert_eq!((omitted.materials, omitted.tasks), (0, 0));
     no_receipt.rollback().await.unwrap();
-    let invocation = crate::insights::research::dispatch::test_fixture::mock_returned(
-        &mut tx, id, item, &model, output,
-    )
-    .await;
-    tx.commit().await.unwrap();
+}
 
+async fn assert_discovery_publication(db: &Database, invocation: Uuid, supplemented: Uuid) {
     assert_eq!(
         super::super::production::settle(db, Some(fixture::D))
             .await
@@ -197,8 +229,6 @@ async fn reuses_session_results_and_only_publishes_returned_discovery() {
     assert_eq!(number(db, "SELECT count(*) FROM insights_research_revision WHERE schema_version='insights-reader-task.v1'").await, 1);
     assert_eq!(number(db, "SELECT count(*) FROM insights_research_provenance p JOIN insights_research_revision r USING(revision_ref) WHERE r.method_version='comment-understanding.v1'").await, 0);
     assert_eq!(number(db, "SELECT count(*) FROM linggan_model_invocation WHERE dispatch_state='started' OR egress_event_ref IS NOT NULL").await, 0);
-
-    assert_reuse_drops_after_source_change(&sample, scope).await;
 }
 
 async fn coverage(sample: &Sample) -> Value {
