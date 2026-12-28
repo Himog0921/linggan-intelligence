@@ -3,6 +3,8 @@
 //! 旧 d3 回填的首批维护窗口须停止同库消费者，并排空采集和 AI 执行器。
 #[path = "insights_historical_backfill/batch.rs"]
 mod batch;
+#[path = "insights_historical_backfill/comment_batch.rs"]
+mod comment_batch;
 #[path = "insights_historical_backfill/manifest.rs"]
 mod manifest;
 #[path = "insights_historical_backfill/work_batch.rs"]
@@ -45,6 +47,16 @@ async fn main() -> Result<()> {
     }
     let db = Database::connect(&url).await?;
     let output = match args.as_slice() {
+        [mode, work] if mode == "--comment-inventory" => {
+            comment_batch::inventory(&db, Uuid::parse_str(work)?, None).await?
+        }
+        [mode, work, after] if mode == "--comment-inventory" => {
+            comment_batch::inventory(&db, Uuid::parse_str(work)?, Some(after)).await?
+        }
+        [mode, path] if mode == "--comment-preview" => comment_batch::preview(&db, path).await?,
+        [mode, path, window] if mode == "--comment-apply" && window == "--maintenance" => {
+            comment_batch::apply(&db, path, actor()?).await?
+        }
         [mode] if mode == "--work-inventory" => work_batch::inventory(&db).await?,
         [mode] if mode == "--work-plan" => work_batch::plan(&db).await?,
         [mode, path] if mode == "--work-preview" => {
@@ -86,7 +98,7 @@ async fn main() -> Result<()> {
             let stopped = batch::stop(&db, &manifest, actor()?, false).await?;
             json!({"batch_ref":manifest.batch_ref,"scope_disabled":stopped})
         }
-        _ => return Err("用法：--work-inventory | --work-plan | --work-preview 清单 | --work-apply 清单 --maintenance | --inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
+        _ => return Err("用法：--comment-inventory 作品引用 [评论游标] | --comment-preview 清单 | --comment-apply 清单 --maintenance | --work-inventory | --work-plan | --work-preview 清单 | --work-apply 清单 --maintenance | --inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())

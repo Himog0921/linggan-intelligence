@@ -5,7 +5,8 @@ SELECT q.request_ref,q.source_ref,q.input_hash,q.input_fingerprint,q.command_ref
        c.parent_comment_external_id AS legacy_parent,work_context.input_manifest AS core_manifest,
        coalesce(o.state,'unknown') AS item_state,o.failure_code AS item_failure,
        (d.invocation_ref=o.invocation_ref AND d.invocation_ref=result.invocation_ref
-         AND i.task_key='comment_understanding') IS TRUE AS proven_result,
+         AND i.task_key='comment_understanding' AND i.batch_ref=q.batch_ref
+         AND o.state='succeeded' AND result.failure_code IS NULL) IS TRUE AS proven_result,
        (o.failure_code='ai_dispatch_unknown' AND returned.reconciled_at IS NULL) IS TRUE AS dispatch_unknown
 FROM linggan_material_comment c
 JOIN linggan_comment_research_request q ON q.source_ref=c.material_ref
@@ -20,8 +21,9 @@ LEFT JOIN linggan_ai_research_item_outcome o ON o.item_ref=u.item_ref
 LEFT JOIN linggan_comment_research_result result ON result.request_ref=q.request_ref
 LEFT JOIN linggan_comment_research_unit_dispatch d ON d.unit_ref=u.unit_ref
 LEFT JOIN linggan_model_invocation i ON i.invocation_ref=d.invocation_ref
-LEFT JOIN linggan_ai_returned_response returned ON returned.invocation_ref=o.invocation_ref
+LEFT JOIN linggan_ai_returned_response returned ON returned.invocation_ref=o.invocation_ref AND returned.item_ref=u.item_ref
 WHERE c.content_public_ref=$2 AND c.comment_external_id=$3
       AND q.domain_ref=$1 AND q.work_ref=$2 AND q.observation_role='primary'
       AND q.method_version='comment-understanding.v1'
+      AND insights_comment_b_same_source(q.source_ref,$4)
 ORDER BY q.created_at DESC,q.request_ref DESC LIMIT 40

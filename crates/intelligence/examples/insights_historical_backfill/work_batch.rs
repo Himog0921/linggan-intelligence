@@ -355,7 +355,7 @@ async fn stage(
     Ok((staged, refs))
 }
 
-async fn counters(db: &Database) -> Result<Value> {
+pub(super) async fn counters(db: &Database) -> Result<Value> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object(
           'model_invocations',(SELECT count(*) FROM linggan_model_invocation),

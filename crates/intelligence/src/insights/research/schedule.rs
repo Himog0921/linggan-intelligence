@@ -10,12 +10,18 @@ use super::{
 
 mod comment;
 pub(super) mod comment_legacy;
+mod historical_comment;
 mod historical_core;
 mod need;
 mod preview;
 mod reconcile;
 mod work;
 
+pub use historical_comment::{
+    HistoricalCommentApproval, HistoricalCommentIntake, HistoricalCommentKey,
+    HistoricalCommentPreview, intake_historical_comments, inventory_historical_comments,
+    preview_historical_comments,
+};
 pub use historical_core::preview_historical_core;
 pub use preview::{HistoricalDisposition, HistoricalRegistration, preview_historical};
 
@@ -34,6 +40,7 @@ struct Change {
     work: Uuid,
     kind: String,
     target: String,
+    version: String,
     attempts: i32,
 }
 
@@ -45,6 +52,7 @@ impl Change {
             work: row.try_get("work_ref")?,
             kind: row.try_get("source_kind")?,
             target: row.try_get("target_key")?,
+            version: row.try_get("event_version")?,
             attempts: row.try_get("attempts")?,
         })
     }
@@ -98,22 +106,29 @@ async fn run_page(
         };
         recent_domains.retain(|domain| *domain != change.domain);
         recent_domains.push(change.domain);
-        let (state, reason) = match process(db, &change).await {
-            Ok(Outcome::Applied(reason)) => {
-                applied += 1;
-                ("applied", reason)
-            }
-            Ok(Outcome::Blocked(reason)) => ("blocked", reason),
-            Ok(Outcome::Retry(reason)) => ("retry", reason),
-            Err(error) => {
-                // A row-level failure remains visible without disclosing payloads or SQL parameters.
-                let code = error.as_database_error().and_then(|db| db.code());
-                let reason = code.as_deref().unwrap_or("research_consume_error");
-                finish(db, &change, "retry", reason).await?;
-                continue;
-            }
-        };
+        let (state, reason) =
+            match process(db, &change, changes.is_none() && profiles.is_none()).await {
+                Ok(Outcome::Applied(reason)) => {
+                    applied += 1;
+                    ("applied", reason)
+                }
+                Ok(Outcome::Blocked(reason)) => ("blocked", reason),
+                Ok(Outcome::Retry(reason)) => ("retry", reason),
+                Err(error) => {
+                    // A row-level failure remains visible without disclosing payloads or SQL parameters.
+                    let code = error.as_database_error().and_then(|db| db.code());
+                    let reason = code.as_deref().unwrap_or("research_consume_error");
+                    finish(db, &change, "retry", reason).await?;
+                    if change.kind == "history_comment" {
+                        break;
+                    }
+                    continue;
+                }
+            };
         finish(db, &change, state, reason).await?;
+        if change.kind == "history_comment" && state != "applied" {
+            break;
+        }
     }
     if profiles.is_none() && changes.is_none() {
         reconcile::scan(db, domain).await?;
@@ -138,7 +153,7 @@ enum Outcome {
     Retry(&'static str),
 }
 
-async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
+async fn process(db: &Database, change: &Change, discover: bool) -> sqlx::Result<Outcome> {
     let mut tx = db.pool().begin().await?;
     let row = sqlx::query(
         "SELECT p.profile_ref,p.visible,(e.facts->>'channel_a_auto')::boolean AS qualified,
@@ -151,6 +166,9 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
          FOR UPDATE OF p",
     ).bind(change.domain).bind(change.work).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
+        if change.kind == "history_comment" {
+            return Ok(Outcome::Blocked("history_comment_outside_scope"));
+        }
         return missing_profile(&mut tx, change.work).await;
     };
     let profile: Uuid = row.try_get("profile_ref")?;
@@ -158,6 +176,20 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
     let role: Option<&str> = row.try_get("role")?;
     let visible: bool = row.try_get("visible")?;
     let purpose: Option<&str> = row.try_get("purpose")?;
+
+    if change.kind == "history_comment" {
+        let Some(revision) = enabled else {
+            return Ok(Outcome::Blocked("history_comment_outside_scope"));
+        };
+        if !visible || role != Some("primary") || purpose != Some("operating") {
+            return Ok(Outcome::Blocked("history_comment_outside_scope"));
+        }
+        let featured = row.try_get::<Option<bool>, _>("qualified")?;
+        let outcome =
+            historical_comment::process(&mut tx, change, profile, revision, featured).await?;
+        tx.commit().await?;
+        return Ok(outcome);
+    }
 
     if role.is_none() || !visible || enabled.is_none() {
         let recheck = role.is_none() || !visible || change.kind == "policy";
@@ -198,7 +230,16 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
     {
         return Ok(Outcome::Blocked(reason));
     }
-    process_comments(&mut tx, change, profile, revision, operating, comment_only).await?;
+    process_comments(
+        &mut tx,
+        change,
+        profile,
+        revision,
+        operating,
+        comment_only,
+        discover,
+    )
+    .await?;
     let jobs = if comment_only {
         Vec::new()
     } else {
@@ -288,13 +329,16 @@ async fn process_comments(
     revision: i32,
     operating: bool,
     comment_only: bool,
+    discover: bool,
 ) -> sqlx::Result<()> {
     if operating && comment_only && change.kind != "evidence_context" {
         comment::process(tx, change, profile, revision).await?;
-        if matches!(change.kind.as_str(), "comment" | "restriction") {
+        if matches!(change.kind.as_str(), "comment" | "restriction")
+            || (discover && change.kind == "comment_discovered")
+        {
             related_comments(tx, change, profile, Some(&change.target)).await?;
         }
-        if change.kind=="comment_discovered" && !sqlx::query_scalar::<_,bool>(
+        if discover && change.kind=="comment_discovered" && !sqlx::query_scalar::<_,bool>(
             "SELECT EXISTS(SELECT FROM insights_research_change WHERE domain_ref=$1 AND work_ref=$2
                 AND change_ref<>$3 AND source_kind='comment_discovered' AND state IN ('received','retry'))",
         ).bind(change.domain).bind(change.work).bind(change.id).fetch_one(&mut **tx).await?
@@ -307,7 +351,7 @@ async fn process_comments(
             "profile" | "usage" | "material" | "policy" | "reconcile"
         )
     {
-        if matches!(change.kind.as_str(), "profile" | "usage") {
+        if discover && matches!(change.kind.as_str(), "profile" | "usage") {
             discover_comments(tx, change, profile).await?;
         }
         if matches!(change.kind.as_str(), "usage" | "material" | "policy") {
@@ -394,6 +438,7 @@ async fn related_comments(
         .bind(change.work)
         .bind(profile)
         .bind(parent)
+        .bind(change.kind == "restriction")
         .execute(conn)
         .await?;
     Ok(())

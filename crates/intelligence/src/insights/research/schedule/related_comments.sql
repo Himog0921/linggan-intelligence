@@ -3,8 +3,11 @@ SELECT DISTINCT CASE WHEN $5::text IS NULL THEN 'comment_scope' ELSE 'comment_co
        $1::uuid::text,'1',$2,$3,$4,target_key
 FROM insights_research_need
 WHERE profile_ref=$4 AND lane='B' AND state NOT IN ('superseded','cancelled')
-  AND ($5::text IS NULL OR (detail->>'parent_key'=$5 AND
-       (detail->>'context_requirement'='parent' OR detail->'legacy' IS NOT NULL)))
+  AND ($5::text IS NULL OR (target_key<>$5 AND (
+       (detail->>'parent_key'=$5 AND
+        (detail->>'context_requirement'='parent' OR detail->'legacy' IS NOT NULL))
+       OR ($6::boolean AND detail->>'root_key'=$5)
+  )))
 UNION
 SELECT 'evidence_context',$1::uuid::text,'1',$2,$3,$4,e.stable_key
 FROM insights_research_source_version e

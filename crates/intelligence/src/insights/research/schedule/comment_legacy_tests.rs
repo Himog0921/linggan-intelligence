@@ -17,11 +17,13 @@ fn preserves_exact_quote_on_equivalent_recapture_and_rejects_other_source() {
     let current_raw = "  我先口述，但是写不出来。";
     let cleaned = clean(current_raw);
     let current = Current {
+        source: Uuid::from_u128(4),
         raw: current_raw,
         cleaned: &cleaned,
         speaker: Some("reader"),
         confirmed_parent: None,
         parent_text: None,
+        parent_source: None,
         is_reply: false,
     };
     let mut result = json!({
@@ -95,11 +97,13 @@ fn old_context_survives_new_core_identity_and_added_image() {
 fn equal_parent_text_cannot_substitute_another_direct_parent() {
     let cleaned = clean("我家也是");
     let current = Current {
+        source: Uuid::from_u128(4),
         raw: "我家也是",
         cleaned: &cleaned,
         speaker: None,
         confirmed_parent: Some("parent-2"),
         parent_text: Some("有思路却写不下来"),
+        parent_source: Some(Uuid::from_u128(5)),
         is_reply: true,
     };
     let parent = old::ParentContext::Available {
