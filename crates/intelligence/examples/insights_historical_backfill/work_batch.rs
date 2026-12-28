@@ -217,6 +217,18 @@ async fn stage(
 ) -> Result<(u64, Vec<Uuid>)> {
     let mut tx = db.pool().begin().await?;
     batch::check_actor(&mut tx, actor).await?;
+    let prior_actor: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_research_checkpoint
+         WHERE source_kind='d3-history.v1' AND gap='completed'
+           AND position::jsonb->>'actor_ref'=$1::uuid::text)",
+    )
+    .bind(actor)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !prior_actor {
+        return Err("原作历史补齐须沿用已完成历史批次的管理员身份".into());
+    }
+
     let ready: bool = sqlx::query_scalar(
         "SELECT EXISTS(
            SELECT FROM insights_research_active_scope s
