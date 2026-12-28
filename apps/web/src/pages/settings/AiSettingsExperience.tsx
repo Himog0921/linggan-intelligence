@@ -36,7 +36,10 @@ const COPY: Record<string, { group: string; description: string }> = {
   comment_understanding: { group: '洞察研究', description: '按作品和直接对话语境理解评论，生成可回查原话的读者信号。' },
   ops_title_label: { group: '我方内容回溯', description: '按分类体系标注已发布笔记的标题。' },
   comment_problem_consolidation: { group: '历史工作', description: '查看既往评论问题整理与合并回执。' },
-  comment_embedding: { group: '评论研究', description: '为评论语义召回提供本机向量支持。' },
+  comment_embedding: { group: '历史工作', description: '查看既往需求向量的配置与调用回执。' },
+  topic_research_extract_review: { group: '历史工作', description: '查看既往讨论核验的配置与调用回执。' },
+  topic_research_resolve: { group: '历史工作', description: '查看既往主题归属判断的配置与调用回执。' },
+  topic_research_resolve_review: { group: '历史工作', description: '查看既往主题归属核验的配置与调用回执。' },
   legacy_creator_discovery: { group: '历史工作', description: '旧版自动分析已退役；历史数据按现有规则保留。' },
   legacy_topic_map: { group: '历史工作', description: '旧主题研究已退役，仅供查看历史记录。' },
 };

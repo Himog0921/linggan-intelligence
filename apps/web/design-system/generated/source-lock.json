@@ -1,5 +1,5 @@
 {
-  "fingerprint": "3b147818272a6475fab5a2396e781e39cbfbbe84e44c282fe55422df60efb749",
+  "fingerprint": "663c9953ff008a68b524f87463a892a288ab8e132757144ca3ea4b0cffeb6df4",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -447,7 +447,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "b5f2f4b80377c34b16b2a3acf92b7b5bde846f32c226e2124daaef0fae14bf11"
+      "sha256": "3621a840fda52a1522d0e839d5925ff20b58a22da91108420cd771e20ab35ad0"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
