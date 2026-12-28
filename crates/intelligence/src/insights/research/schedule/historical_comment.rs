@@ -296,6 +296,7 @@ pub struct HistoricalCommentIntake {
     pub change_state: Option<String>,
     pub change_reason: Option<String>,
     pub newly_enqueued: bool,
+    pub resumed: bool,
 }
 
 pub async fn intake_historical_comments(
@@ -370,7 +371,8 @@ pub async fn intake_historical_comments(
                 "history_comment_target_not_eligible".into(),
             ));
         }
-        let inserted = if preview.eligible_for_intake || preview.eligible_for_waiting_intake {
+        let intake = preview.eligible_for_intake || preview.eligible_for_waiting_intake;
+        let inserted = if intake {
             sqlx::query_scalar(
                 "INSERT INTO insights_research_change(source_kind,source_key,event_version,
                     domain_ref,work_ref,profile_ref,target_key,occurred_at)
@@ -403,12 +405,26 @@ pub async fn intake_historical_comments(
             .fetch_optional(&mut *tx)
             .await?,
         };
+        let resumed = if intake && inserted.is_none() {
+            sqlx::query(
+                "UPDATE insights_research_change SET state='received',reason=NULL,next_check_at=NULL
+                 WHERE change_ref=$1 AND state='blocked'
+                   AND reason IN ('history_comment_outside_scope','history_comment_source_changed')",
+            )
+            .bind(change_ref)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected() != 0
+        } else {
+            false
+        };
         results.push(HistoricalCommentIntake {
             preview,
             change_ref,
             change_state: None,
             change_reason: None,
             newly_enqueued: inserted.is_some(),
+            resumed,
         });
     }
     tx.commit().await?;

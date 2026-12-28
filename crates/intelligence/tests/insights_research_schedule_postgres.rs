@@ -606,6 +606,23 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
     assert_eq!(old, "superseded");
 
     // The last item in an explicit discovery batch cannot start archive discovery.
+    comment(
+        db,
+        "archive-outside",
+        "不在清单的旧档回复可以留在后续增量",
+        Some("archive-reader"),
+        None,
+        "2026-10-22T14:00:00Z",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE insights_research_change SET state='blocked',reason='fixture_missing_capture_event'
+         WHERE work_ref=$1 AND source_kind='comment' AND target_key='archive-outside'",
+    )
+    .bind(work)
+    .execute(db.pool())
+    .await
+    .unwrap();
     let discovery = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO insights_research_change(change_ref,source_kind,source_key,event_version,
@@ -622,6 +639,10 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         all_b_keys(db).await,
         ["historical-reply", "historical-reply", "historical-root"]
     );
+    assert!(!sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM insights_research_change WHERE source_kind='comment_discovered'
+         AND work_ref=$1 AND target_key='archive-outside')",
+    ).bind(work).fetch_one(db.pool()).await.unwrap());
     let after = research_counts(db).await;
     assert_eq!(
         (after.1, after.2, after.3, before.1, before.2, before.3),
@@ -691,6 +712,77 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &remaining)
             .await
             .is_err()
+    );
+    let held_change: Uuid = sqlx::query_scalar(
+        "INSERT INTO insights_research_change(source_kind,source_key,event_version,
+           domain_ref,work_ref,profile_ref,target_key)
+         VALUES('history_comment','history-comment.v1',$1,$2,$3,$4,'historical-outside')
+         RETURNING change_ref",
+    )
+    .bind(&remaining[0].version)
+    .bind(domain)
+    .bind(work)
+    .bind(profile)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        schedule::tick_changes(db, domain, &[held_change])
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT reason FROM insights_research_change WHERE change_ref=$1"
+        )
+        .bind(held_change)
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        "history_comment_outside_scope"
+    );
+    sqlx::query(
+        "UPDATE insights_research_dispatch_approval SET stopped_at=clock_timestamp(),
+         stopped_by=$2,stop_reason='合成审批关闭' WHERE domain_ref=$1",
+    )
+    .bind(domain)
+    .bind(actor)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let resumed =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &remaining)
+            .await
+            .unwrap();
+    assert_eq!(resumed[0].change_ref, Some(held_change));
+    assert!(!resumed[0].newly_enqueued);
+    assert!(resumed[0].resumed);
+    assert_eq!(resumed[0].change_state.as_deref(), Some("applied"));
+
+    fixture::submit_package_at(db,"content_detail",json!({"contentExternalId":WORK}),json!({
+        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":WORK},
+        "payload":{"title":"口述与写下来的差异","bodyText":"先口述，再写下第一行。","authorId":"creator",
+                   "likes":700,"collects":1,"comments":1}
+    }),"2026-10-23T10:00:00Z").await;
+    advance(db, None).await.unwrap();
+    let featured = schedule::preview_historical_comments(db, domain, &[key("archive-outside")])
+        .await
+        .unwrap();
+    assert_eq!(featured[0].featured, Some(true));
+    let featured = approved(featured);
+    assert!(
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &featured)
+            .await
+            .is_err()
+    );
+    let featured =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, true, &featured)
+            .await
+            .unwrap();
+    assert_eq!(
+        featured[0].change_reason.as_deref(),
+        Some("history_comment_registered")
     );
 }
 

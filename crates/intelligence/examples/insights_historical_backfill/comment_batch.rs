@@ -113,7 +113,8 @@ pub(super) async fn apply(db: &Database, path: &str, actor: Uuid) -> Result<Valu
     let after = work_batch::counters(db).await?;
     let reconciled = targets.iter().all(|target| {
         target.preview.coverage == "equivalent"
-            && matches!(target.change_state.as_deref(), None | Some("applied"))
+            && (!target.newly_enqueued && !target.resumed
+                || target.change_state.as_deref() == Some("applied"))
     });
     let before_counts = before.as_object().ok_or("历史评论批次起始计数无效")?;
     let after_counts = after.as_object().ok_or("历史评论批次结束计数无效")?;
@@ -123,6 +124,7 @@ pub(super) async fn apply(db: &Database, path: &str, actor: Uuid) -> Result<Valu
     let result = json!({
         "domain_ref":ADHD,"batch_ref":manifest.batch_ref,"actor_ref":actor,
         "new_changes":targets.iter().filter(|target| target.newly_enqueued).count(),
+        "resumed_changes":targets.iter().filter(|target| target.resumed).count(),
         "registered_waiting_for_parent":targets.iter().filter(|target| target.newly_enqueued
             && target.change_reason.as_deref()==Some("history_comment_waiting_for_parent")).count(),
         "before":before,"after":after,"targets":targets
