@@ -19,7 +19,7 @@ function EvidenceContents({ evidence, profile, openSource }: {
 }) {
   const { text, image, sourceProfile, context, transcript } = evidence;
   const imageLabel = image?.purpose === 'cover' ? '来源封面'
-    : image?.position != null ? `来源原作第 ${image.position} 张` : '来源原图';
+    : image?.position != null ? `来源原图第 ${image.position} 张` : '来源原图';
   return <>
     <h5>{kinds[evidence.kind]}</h5>
     {text && <blockquote className={s.quote}>
