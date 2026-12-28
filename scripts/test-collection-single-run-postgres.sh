@@ -54,6 +54,10 @@ export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 if [[ "${COLLECTION_RUN_CORE_PROOF:-1}" == "1" ]]; then
   cargo test -p linggan-evidence --test collection_single_run_postgres --locked -- --ignored --test-threads=1
+  if [[ "${COLLECTION_RUN_REGRESSION_PROOF:-0}" != "1" ]]; then
+    cargo test -p linggan-evidence --test collection_dispatch_sequence_postgres --locked \
+      waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued -- --ignored --exact
+  fi
 fi
 if [[ "${LGI_CLI_PROOF:-0}" == "1" ]]; then
   export AI_FOUNDATION_PROOF_NODE="${AI_FOUNDATION_PROOF_NODE:-$(command -v node)}"

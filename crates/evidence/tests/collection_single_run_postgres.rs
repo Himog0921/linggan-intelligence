@@ -88,6 +88,31 @@ async fn actual_search_dispatch_receipt_freezes_37_in_rank_order_and_never_refil
     .await
     .unwrap();
     assert_eq!(searches, 1);
+
+    let outstanding = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM collection_run_order o JOIN collection_work_order w USING(work_order_ref) \
+             WHERE o.run_ref=$1 AND o.stage='comments' AND w.queue_state IN('queued','leased')",
+        )
+        .bind(run)
+        .fetch_one(db.pool())
+    };
+    assert_eq!(
+        outstanding().await.unwrap(),
+        3,
+        "a second tick must not enqueue another batch while the first is waiting"
+    );
+    deliver_work_segment(&db, install, &credential, 0, 30, false, true).await;
+    assert_eq!(outstanding().await.unwrap(), 2);
+
+    linggan_evidence::collection_run_progress::advance_runs(&db)
+        .await
+        .unwrap();
+    assert_eq!(outstanding().await.unwrap(), 3);
+    let after = read_run(&db, run, d).await.unwrap();
+    assert_eq!(after["selected_works"], 37);
+    assert_eq!(after["delivered_comments"], 30);
+    assert_eq!(after["ended"], false);
 }
 
 async fn next_discussion(
