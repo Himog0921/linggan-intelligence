@@ -148,8 +148,9 @@ async fn authorize_batch(
     }
     let prior_profiles: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT profile_ref FROM insights_research_change
-         WHERE domain_ref=$1 AND source_kind='profile' AND event_version LIKE 'd3-history.v1:%'
-           AND event_version<>$2 AND profile_ref=ANY($3)",
+         WHERE domain_ref=$1 AND event_version<>$2 AND profile_ref=ANY($3)
+           AND ((source_kind='profile' AND starts_with(event_version,'d3-history.v1:'))
+             OR (source_kind='history_work' AND starts_with(event_version,'history-work.v1:')))",
     )
     .bind(ADHD)
     .bind(version)
@@ -185,7 +186,7 @@ async fn verify_selection(db: &Database, manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
-async fn check_actor(conn: &mut PgConnection, actor: Uuid) -> Result<()> {
+pub(super) async fn check_actor(conn: &mut PgConnection, actor: Uuid) -> Result<()> {
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM linggan_ops_member WHERE member_ref=$1 AND state='active' AND role='admin')",
     ).bind(actor).fetch_one(conn).await?;

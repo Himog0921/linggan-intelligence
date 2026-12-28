@@ -2,6 +2,7 @@
 mod current;
 mod packet;
 mod production;
+mod reuse;
 mod validate;
 pub(super) use production::dispatch_current_in;
 pub use production::dispatch_tick;
@@ -15,7 +16,11 @@ use linggan_storage_postgres::Database;
 use serde_json::Value;
 use uuid::Uuid;
 
-use self::{current::observe_in, packet::Stage, store::TargetResult};
+use self::{
+    current::observe_production_in,
+    packet::{Stage, Target},
+    store::TargetResult,
+};
 use super::{reader_assets, schedule::comment_legacy};
 
 const PAGE_SIZE: i64 = 40;
@@ -77,9 +82,14 @@ async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
             break;
         };
         cursor = Some(need.id);
-        let Some(observation) = observe_in(&mut tx, &need).await? else {
+        let Some(observation) = observe_production_in(&mut tx, &need).await? else {
             continue;
         };
+        let target = Target { need, observation };
+        if reuse::find_in(&mut tx, &target).await?.is_some() {
+            continue;
+        }
+        let Target { need, observation } = target;
         let Some(legacy) = comment_legacy::find_in(
             &mut tx,
             need.domain,
@@ -181,20 +191,37 @@ async fn plan_in(
         }
         for need in needs {
             cursor = Some(need.id);
-            let Some(observation) = (if origin == "production" {
-                current::observe_production_in(tx, &need).await?
+            let observation = if origin == "synthetic" {
+                current::observe_in(tx, &need).await?
             } else {
-                observe_in(tx, &need).await?
-            }) else {
+                observe_production_in(tx, &need).await?
+            };
+            let Some(observation) = observation else {
                 continue;
             };
-            let target = packet::Target { need, observation };
-            if target.ready(stage) {
+            let target = Target { need, observation };
+            if target.ready(stage) && plan_target_in(tx, &target, stage, origin).await? {
                 targets.push(target);
             }
         }
     }
     Ok(packet::split(stage, targets))
+}
+
+async fn plan_target_in(
+    conn: &mut sqlx::PgConnection,
+    target: &Target,
+    stage: Stage,
+    origin: &str,
+) -> sqlx::Result<bool> {
+    if origin == "synthetic" {
+        return Ok(true);
+    }
+    let review = reuse::find_in(conn, target).await?;
+    Ok(match stage {
+        Stage::Comment => review.is_none(),
+        Stage::Discovery => review.is_some_and(|review| review.outcome == "signals"),
+    })
 }
 
 async fn register_in(

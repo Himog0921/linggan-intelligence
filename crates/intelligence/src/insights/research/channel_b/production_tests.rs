@@ -570,3 +570,6 @@ async fn respond(socket: &mut TcpStream, output: &Value) {
     socket.write_all(body.as_bytes()).await.unwrap();
     socket.shutdown().await.unwrap();
 }
+
+#[path = "production_tests/reuse.rs"]
+mod reuse;

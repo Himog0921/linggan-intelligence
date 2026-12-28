@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use super::{
     CONTRACT, Scope,
-    current::{Need, Observation, observe_in},
+    current::{Need, Observation, observe_production_in},
     packet::{Stage, Target},
-    reader_assets,
+    reader_assets, reuse,
     store::{self, TargetResult},
 };
 
@@ -52,7 +52,12 @@ pub async fn export(
         }
         for need in needs {
             after = Some(need.id);
-            let target = current_target(&mut tx, need).await?;
+            let Some(target) = current_target(&mut tx, need).await? else {
+                continue;
+            };
+            if reuse::find_in(&mut tx, &target).await?.is_some() {
+                continue;
+            }
             let parent_context = target.observation.comment_context().payload();
             output.push(SessionTarget {
                 need_ref: target.need.id,
@@ -141,7 +146,9 @@ pub async fn import(
             .pop()
             .filter(|need| need.source == answer.source_ref)
             .ok_or_else(|| invalid(id, "target is no longer eligible for this observation"))?;
-        let target = current_target(&mut tx, need).await?;
+        let target = current_target(&mut tx, need)
+            .await?
+            .ok_or_else(|| invalid(id, "authorized observation or confirmed context changed"))?;
         let result = answer.accept(&target)?;
         match answer.outcome.as_str() {
             "signals" => report.signals += 1,
@@ -150,8 +157,17 @@ pub async fn import(
             _ => return Err(invalid(id, "outcome is invalid")),
         }
 
-        if let Some((saved, saved_model)) = prior_result(&mut tx, &target.need).await? {
-            if saved.as_ref() != Some(&result) || saved_model != model {
+        if let Some(review) = reuse::find_in(&mut tx, &target).await? {
+            if review.origin != ORIGIN {
+                return Err(invalid(id, "target already has an accepted review"));
+            }
+            let (saved, saved_model) = prior_result(&mut tx, &target.need, review.source).await?;
+            let comparable = if review.source == answer.source_ref {
+                result
+            } else {
+                answer.accept_at(&target, review.source)?
+            };
+            if saved.as_ref() != Some(&comparable) || saved_model != model {
                 return Err(invalid(id, "target already has a different session result"));
             }
             report.duplicates += 1;
@@ -181,20 +197,23 @@ pub async fn import(
     Ok(report)
 }
 
-async fn current_target(tx: &mut Transaction<'_, Postgres>, need: Need) -> sqlx::Result<Target> {
-    let id = need.id;
-    let observation = observe_in(tx, &need)
-        .await?
-        .ok_or_else(|| invalid(id, "authorized observation changed"))?;
+async fn current_target(
+    tx: &mut Transaction<'_, Postgres>,
+    need: Need,
+) -> sqlx::Result<Option<Target>> {
+    let Some(observation) = observe_production_in(tx, &need).await? else {
+        return Ok(None);
+    };
     let target = Target { need, observation };
-    if !target.ready(Stage::Comment) {
-        return Err(invalid(id, "confirmed context is unavailable"));
-    }
-    Ok(target)
+    Ok(target.ready(Stage::Comment).then_some(target))
 }
 
 impl Answer {
     fn accept(&self, target: &Target) -> sqlx::Result<Value> {
+        self.accept_at(target, self.source_ref)
+    }
+
+    fn accept_at(&self, target: &Target, source: Uuid) -> sqlx::Result<Value> {
         let signals: Vec<_> = self
             .signals
             .iter()
@@ -234,7 +253,7 @@ impl Answer {
             .map_err(|error| invalid(self.need_ref, error.failure_code()))?;
         match &accepted.targets[0] {
             TargetOutcome::Accepted(accepted) if accepted.dropped_signals == 0 => {
-                Ok(accepted.result_json(self.source_ref, &|_| None))
+                Ok(accepted.result_json(source, &|_| None))
             }
             TargetOutcome::Accepted(_) => Err(invalid(
                 self.need_ref,
@@ -248,15 +267,21 @@ impl Answer {
 async fn prior_result(
     tx: &mut Transaction<'_, Postgres>,
     need: &Need,
-) -> sqlx::Result<Option<(Option<Value>, String)>> {
+    source: Uuid,
+) -> sqlx::Result<(Option<Value>, String)> {
     sqlx::query_as(
         "SELECT target.result,unit.session_provenance->>'model'
          FROM insights_comment_b_unit_target target JOIN insights_comment_b_unit unit USING(unit_ref)
-         WHERE target.need_ref=$1 AND target.source_ref=$2 AND unit.origin='codex_session'",
+         WHERE target.need_ref=$1 AND target.source_ref=$2 AND unit.origin='codex_session'
+           AND unit.method=$3 AND unit.input_fingerprint=$4 AND unit.state='succeeded'
+           AND target.state IN ('accepted','needs_context')
+         ORDER BY unit.created_at DESC,unit.unit_ref DESC LIMIT 1",
     )
     .bind(need.id)
-    .bind(need.source)
-    .fetch_optional(&mut **tx)
+    .bind(source)
+    .bind(CONTRACT)
+    .bind(reuse::session_fingerprint(need, source))
+    .fetch_one(&mut **tx)
     .await
 }
 
@@ -265,9 +290,7 @@ async fn start(
     need: &Need,
     provenance: &Value,
 ) -> sqlx::Result<Uuid> {
-    let fingerprint = content_hash(
-        &json!([CONTRACT, need.id, need.source, need.basis, need.context]).to_string(),
-    );
+    let fingerprint = reuse::session_fingerprint(need, need.source);
     sqlx::query_scalar(
         "INSERT INTO insights_comment_b_unit
           (domain_ref,work_ref,stage,origin,method,input_fingerprint,state,session_provenance)

@@ -30,6 +30,7 @@ pub(super) async fn read(
 ) -> sqlx::Result<Value> {
     let mut value: Value = sqlx::query_scalar(include_str!("coverage.sql"))
         .bind(profile)
+        .bind(crate::comment_cleaning::CLEANER_VERSION)
         .fetch_one(conn)
         .await?;
     if !visible.keys.is_empty() || value["reviewed"].as_i64().is_some_and(|n| n > 0) {

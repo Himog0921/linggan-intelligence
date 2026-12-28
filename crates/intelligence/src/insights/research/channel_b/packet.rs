@@ -244,6 +244,7 @@ mod tests {
                 speaker: None,
                 parent_key: parent.map(|_| "parent".to_owned()),
                 parent: parent.map(clean),
+                parent_source: parent.map(|_| Uuid::from_u128(99)),
                 is_reply: parent.is_some(),
                 thread: "root".to_owned(),
             },

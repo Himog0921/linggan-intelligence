@@ -143,7 +143,7 @@ pub(super) async fn plan(
             .await?;
             let eligibility_only = matches!(
                 change.kind.as_str(),
-                "profile" | "request" | "plan" | "material"
+                "profile" | "request" | "plan" | "material" | "history_work"
             );
             if state == "pending" || !eligibility_only {
                 selected.push((id, slot.into()));

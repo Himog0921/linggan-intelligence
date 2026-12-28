@@ -16,21 +16,26 @@ LEFT JOIN LATERAL (
  SELECT target.unit_ref,unit.origin,target.result
  FROM insights_comment_b_unit_target target JOIN insights_comment_b_unit unit USING(unit_ref)
  WHERE target.need_ref=n.need_ref AND target.state='accepted'
+   AND ($5::uuid IS NULL OR unit.unit_ref=$5)
    AND unit.stage='discovery' AND unit.method=$2
    AND unit.state IN ('succeeded','partial') AND unit.domain_ref=n.domain_ref AND unit.work_ref=n.work_ref
    AND ((unit.origin='synthetic' AND target.source_ref=t.source_ref
         AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$')
-     OR (unit.origin='production' AND u.origin IN ('legacy','production')
+     OR (unit.origin='production' AND (u.origin IN ('legacy','production') OR u.unit_ref=$4)
         AND insights_comment_b_same_source(target.source_ref,t.source_ref)
         AND EXISTS(SELECT FROM insights_research_dispatch_receipt receipt
-                   WHERE receipt.job_ref=unit.unit_ref AND receipt.state='returned')))
+                   JOIN insights_research_dispatch_job job USING(job_ref)
+                   WHERE receipt.job_ref=unit.unit_ref AND receipt.state='returned'
+                     AND job.lane='comment_discovery' AND job.method=unit.method
+                     AND job.domain_ref=unit.domain_ref AND job.work_ref=unit.work_ref)))
  ORDER BY unit.created_at DESC,unit.unit_ref DESC LIMIT 1
 ) discovery ON true
 WHERE n.need_ref=$1 AND n.lane='B' AND n.question_key='comment_understanding'
  AND n.state NOT IN ('blocked','superseded','cancelled')
  AND n.detail->>'work_author_known'='true' AND n.detail->>'cleaner_version'=$3
  AND s.purpose='operating'
- AND (t.source_ref::text=n.detail->>'source_ref' OR (u.origin IN ('legacy','production')
+ AND ($4::uuid IS NULL OR u.unit_ref=$4)
+ AND (t.source_ref::text=n.detail->>'source_ref' OR ((u.origin IN ('legacy','production') OR u.unit_ref=$4)
       AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)))
  AND u.stage='comment' AND u.method='comment-understanding.v1'
  AND u.domain_ref=n.domain_ref AND u.work_ref=n.work_ref AND u.state IN ('succeeded','partial')
@@ -51,7 +56,7 @@ WHERE n.need_ref=$1 AND n.lane='B' AND n.question_key='comment_understanding'
    WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned'
   )
  ) OR (
-  u.origin='codex_session' AND t.binding_ref IS NULL
+  u.origin='codex_session' AND t.binding_ref IS NULL AND t.result_ref IS NULL AND t.invocation_ref IS NULL
  ) OR (
   u.origin='synthetic' AND t.binding_ref IS NULL
   AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$'

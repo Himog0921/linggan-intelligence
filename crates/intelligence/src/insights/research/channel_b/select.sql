@@ -11,14 +11,15 @@ JOIN insights_external_scope s ON s.domain_ref=n.domain_ref AND s.content_public
 LEFT JOIN LATERAL(
     SELECT count(*) FILTER(WHERE u.reason='output_truncated') AS truncations,
            count(*) FILTER(WHERE t.state='failed') AS failures,
-           bool_or(t.state IN ('running','dispatch_unknown','needs_context','accepted','planned')
+           bool_or(t.state IN ('running','dispatch_unknown','planned')
+                   OR (t.state IN ('accepted','needs_context') AND ($2<>'comment' OR $3='synthetic'))
                    OR (t.state='withheld' AND ($3<>'production' OR t.reason='input_over_limit'))) AS stop
     FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
     WHERE t.need_ref=n.need_ref AND u.stage=$2
-      AND (u.origin=$3 OR ($3='pending' AND $2='comment' AND u.origin='codex_session'
-          AND u.state IN ('succeeded','partial') AND t.state IN ('accepted','needs_context')))
+      AND u.origin=$3
+      AND u.method=CASE WHEN $2='comment' THEN 'comment-understanding.v1' ELSE 'reader-discovery.r2.1.v1' END
       AND CASE
-        WHEN $3='production' THEN insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
+        WHEN $3 IN ('pending','production') THEN insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
         WHEN $3='synthetic' THEN true
         ELSE t.source_ref::text=n.detail->>'source_ref'
       END
@@ -41,7 +42,13 @@ WHERE n.lane='B' AND n.question_key='comment_understanding'
         AND NOT EXISTS(
           SELECT FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
           WHERE t.need_ref=n.need_ref AND u.stage='comment' AND u.origin='production'
-            AND t.state IN ('running','dispatch_unknown','accepted','needs_context')
+            AND u.method='comment-understanding.v1'
+            AND (t.state IN ('running','dispatch_unknown') OR (
+              t.state IN ('accepted','needs_context') AND EXISTS(
+                SELECT FROM insights_research_dispatch_receipt receipt
+                WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned'
+              )
+            ))
             AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
         )
     )
@@ -51,14 +58,10 @@ WHERE n.lane='B' AND n.question_key='comment_understanding'
             SELECT 1 FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
             WHERE t.need_ref=n.need_ref
               AND u.stage='comment' AND t.state='accepted' AND t.result->>'outcome'='signals'
-              AND CASE
-                WHEN $3='production' THEN
-                  insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
-                  AND ((u.origin='legacy' AND t.invocation_ref IS NOT NULL)
-                    OR (u.origin='production' AND EXISTS(
-                       SELECT FROM insights_research_dispatch_receipt receipt
-                       WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned')))
-                ELSE t.source_ref::text=n.detail->>'source_ref' AND ($3='synthetic' OR u.origin='legacy')
+              AND CASE WHEN $3='synthetic' THEN t.source_ref::text=n.detail->>'source_ref'
+                  ELSE u.origin IN ('legacy','production','codex_session')
+                    AND u.method='comment-understanding.v1'
+                    AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
               END
         ))
     ))
