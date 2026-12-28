@@ -100,6 +100,12 @@ impl Input {
         Ok(Self(materials))
     }
 
+    pub fn needs_contact_review(&self) -> bool {
+        self.0
+            .iter()
+            .any(|material| super::dispatch::requires_contact_review(material.visible_text()))
+    }
+
     pub fn has_body(&self) -> bool {
         self.0.iter().any(|text| text.basis.kind == "body")
     }

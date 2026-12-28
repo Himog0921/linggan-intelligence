@@ -104,6 +104,9 @@ async fn process(tx: &mut Transaction<'_, Postgres>, need: &Need) -> sqlx::Resul
     if !input.has_body() {
         return finish(tx, need, None, "waiting", "original_body_unavailable", 0).await;
     }
+    if input.needs_contact_review() {
+        return finish(tx, need, None, "withheld", "contact_review_required", 0).await;
+    }
     let fingerprint = input.fingerprint();
     let job = sqlx::query(
         "SELECT j.job_ref,j.source_basis,j.available_topics,j.research_context
@@ -151,8 +154,10 @@ async fn prepare(
         finish(tx, need, None, "waiting", "awaiting_shared_core", 0).await?;
         return Ok(None);
     }
-    let insights = context::work(tx, need.domain, need.profile).await?;
-    let topics = context::topics(tx, need.domain, None, &input.search_terms()).await?;
+    let mut insights = context::work(tx, need.domain, need.profile).await?;
+    insights.retain(|insight| !dispatch::requires_contact_review(&insight.text));
+    let mut topics = context::topics(tx, need.domain, None, &input.search_terms()).await?;
+    topics.retain(|topic| !dispatch::requires_contact_review(&json!(topic.frame).to_string()));
     let basis = input.basis();
     let schema = contract::schema();
     let request = Job {

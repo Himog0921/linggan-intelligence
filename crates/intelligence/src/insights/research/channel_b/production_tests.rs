@@ -49,6 +49,15 @@ const LATE: &str = "今天我先请孩子说出题目要找的量。";
 #[ignore = "requires isolated PostgreSQL with PGVector and the local Pi adapter"]
 async fn production_comments_publish_current_materials_topics_and_receipts() {
     let sample = Sample::prepare().await;
+    comment(
+        &sample.db,
+        "contact",
+        "我家孩子换成分段核对清单后能独立写完作业了，详情联系 12345678901。",
+        "reader-8",
+        INITIAL,
+    )
+    .await;
+    sync(&sample.db).await;
     let endpoint = ReplyEndpoint::start().await;
     let (mut owner, adapter, approval) = sample.approve(&endpoint.url).await;
     let fence = owner.fence();
@@ -79,6 +88,8 @@ async fn production_comments_publish_current_materials_topics_and_receipts() {
             "only known failure may enter a new approval"
         );
         settle_both_stages(&sample.db, fence, &adapter).await;
+        assert_eq!(number(&sample.db,"SELECT count(*) FROM insights_comment_b_unit_target WHERE reason='contact_review_required' AND state='withheld'").await,1);
+        assert_eq!(number(&sample.db,"SELECT count(*) FROM insights_research_dispatch_job WHERE user_prompt LIKE '%12345678901%'").await,0);
         let topic = sample.check_publication().await;
         sample.check_recapture(topic).await;
         sample.check_context_and_withdrawal(fence, &adapter).await;
@@ -225,6 +236,7 @@ impl Sample {
         assert_eq!(
             states(db, "comment").await,
             vec![
+                ("contact".into(), "withheld".into()),
                 ("lead".into(), "accepted".into()),
                 ("needs_context".into(), "needs_context".into()),
                 ("retry".into(), "failed".into()),

@@ -55,6 +55,58 @@ impl Lane {
     }
 }
 
+/// Keep suspect contact information local. This is a narrow hold for manual
+/// review, never a claim that all other text is anonymous.
+pub(super) fn requires_contact_review(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if [
+        "@",
+        "＠",
+        "http://",
+        "https://",
+        "www.",
+        "微信号：",
+        "手机号：",
+        "联系方式：",
+        "微信号:",
+        "手机号:",
+        "联系方式:",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return true;
+    }
+    let mut digits = 0;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ('０'..='９').contains(&ch) {
+            digits += 1;
+            if digits >= 7 {
+                return true;
+            }
+        } else if !matches!(ch, ' ' | '-' | '－') {
+            digits = 0;
+        }
+    }
+    false
+}
+
+#[test]
+fn outbound_contact_review_does_not_rewrite_quotations() {
+    for text in [
+        "请看 HTTPS://example.invalid",
+        "联系方式：家长群",
+        "＠一位家长",
+        "123 4567",
+        "１３８-００００-００００",
+    ] {
+        assert!(requires_contact_review(text));
+    }
+    assert!(!requires_contact_review(
+        "孩子用了 20 分钟，第 3 天重新读了一遍题。"
+    ));
+}
+
 pub struct Job {
     pub job_ref: Uuid,
     pub lane: Lane,
