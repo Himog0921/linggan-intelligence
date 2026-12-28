@@ -207,6 +207,24 @@ async fn verify_merge_no_new_and_withdrawals(
     maintain(db, Some(DOMAIN)).await.unwrap();
     returned(db, 2).await;
     maintain(db, Some(DOMAIN)).await.unwrap();
+    let (prompt, frozen_topics): (String, Value) = sqlx::query_as(
+        "SELECT d.user_prompt,j.available_topics FROM insights_research_dispatch_job d
+         JOIN insights_research_work_task_job j USING(job_ref)
+         WHERE d.work_ref=(SELECT subject_ref FROM insights_note_semantic_profile WHERE profile_ref=$1)",
+    )
+    .bind(second)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        frozen_topics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|topic| topic["topic_ref"] == json!(topic_id))
+    );
+    assert!(!prompt.contains(&topic_id.to_string()));
+    assert!(!prompt.contains(&held_id.to_string()));
     let merged = topics::detail(viewer, topic_id).await.unwrap();
     assert_eq!(merged["angles"].as_array().unwrap().len(), 2);
     assert!(merged["angles"].as_array().unwrap().iter().any(|angle| {
@@ -531,8 +549,24 @@ async fn serve(listener: TcpListener) -> usize {
                         .iter()
                         .find(|topic| topic["frame"]["decision"] == DECISION)
                         .expect("the existing same-domain task is recalled");
+                    let alias = topic["topic_ref"]
+                        .as_str()
+                        .expect("packet-local topic alias");
+                    assert_eq!(alias, "topic_1");
+                    assert!(Uuid::parse_str(alias).is_err());
+                    assert!(
+                        input["prior_text_research"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|entry| {
+                                entry.get("key").is_none()
+                                    && entry.get("slot").is_some()
+                                    && entry.get("text").is_some()
+                            })
+                    );
                     json!({"outcome":"tasks","reason":"同一决定补另一种核对动作。","tasks":[
-                        task("孩子如何知道老师有没有改作业？", SECOND_TEXT, "add_angle", topic["topic_ref"].clone(), "先自己打开清单，看更正标记。")
+                        task("孩子如何知道老师有没有改作业？", SECOND_TEXT, "add_angle", json!(alias), "先自己打开清单，看更正标记。")
                     ]})
                 }
                 _ => json!({"outcome":"no_new","reason":"正文只有领取资料的口令。","tasks":[]}),

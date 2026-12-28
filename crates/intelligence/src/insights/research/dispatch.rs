@@ -349,7 +349,8 @@ pub(crate) async fn active_binding_in(
 pub(crate) async fn target_current_in(conn: &mut PgConnection, job: &Job) -> sqlx::Result<bool> {
     match job.lane {
         Lane::WorkL2 => {
-            super::work_lane::dispatch_current_in(conn, job.job_ref, &job.fingerprint).await
+            super::work_lane::dispatch_current_in(conn, job.job_ref, &job.fingerprint, &job.prompt)
+                .await
         }
         Lane::CommentUnit | Lane::CommentDiscovery => {
             super::channel_b::dispatch_current_in(conn, job.job_ref, &job.fingerprint).await
