@@ -85,3 +85,119 @@ pub(crate) async fn approve(
     tx.commit().await.unwrap();
     approval
 }
+
+/// Recreate the persisted packet and receipt in an isolated test with no adapter,
+/// probe, claimed item, or provider. The simulated call has no egress or cost.
+pub(crate) async fn mock_unreturned(
+    tx: &mut sqlx::PgConnection,
+    job: &super::Job,
+    approval: Uuid,
+) -> Uuid {
+    let batch = Uuid::new_v4();
+    let item = Uuid::new_v4();
+    let digest = super::packet_digest(job);
+    sqlx::query(
+        "INSERT INTO linggan_ai_command(command_ref,operation,payload,receipt)
+         VALUES($1,'insights_research_test_fixture','{}','{}')",
+    )
+    .bind(job.job_ref)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_ai_batch(batch_ref,task_key,task_config_ref,kind,inputs_sha256,item_count,command_ref)
+         SELECT $1,task_key,task_config_ref,'automatic',$2,1,$3
+         FROM insights_research_dispatch_task WHERE approval_ref=$4 AND lane=$5",
+    )
+    .bind(batch)
+    .bind(&digest)
+    .bind(job.job_ref)
+    .bind(approval)
+    .bind(job.lane.key())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_ai_batch_item(item_ref,batch_ref,position,item_key,input_ref)
+         VALUES($1,$2,0,$3,'{}')",
+    )
+    .bind(item)
+    .bind(batch)
+    .bind(job.job_ref.to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO insights_research_dispatch_job(job_ref,approval_ref,lane,domain_ref,work_ref,
+           policy_revision,method,input_fingerprint,request_digest,system_prompt,user_prompt,
+           response_schema,evidence,batch_ref,item_ref)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+    )
+    .bind(job.job_ref)
+    .bind(approval)
+    .bind(job.lane.key())
+    .bind(job.domain)
+    .bind(job.work)
+    .bind(job.policy_revision as i32)
+    .bind(&job.method)
+    .bind(&job.fingerprint)
+    .bind(&digest)
+    .bind(&job.system)
+    .bind(&job.prompt)
+    .bind(serde_json::json!(job.schema))
+    .bind(&job.evidence)
+    .bind(batch)
+    .bind(item)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    item
+}
+
+pub(crate) async fn mock_returned(
+    tx: &mut sqlx::PgConnection,
+    job: Uuid,
+    item: Uuid,
+    model: &Configured,
+    output: serde_json::Value,
+) -> Uuid {
+    let invocation = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,
+           operation,request_hash,state,reserved_tokens,charged_tokens,dispatch_state,result,finished_at)
+         VALUES($1,$2,$3,'analyze',repeat('0',64),'succeeded',0,0,'not_dispatched',
+                '{\"syntheticResearchReceiptFixture\":true}',scope_001_now())",
+    )
+    .bind(invocation)
+    .bind(model.version)
+    .bind(model.model)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE linggan_ai_batch_item_control SET invocation_ref=$2 WHERE item_ref=$1")
+        .bind(item)
+        .bind(invocation)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO insights_research_dispatch_reservation(invocation_ref,job_ref,egress_event_refs,reserved_pico_usd)
+         VALUES($1,$2,ARRAY[$1],0)",
+    )
+    .bind(invocation)
+    .bind(job)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO insights_research_dispatch_receipt(job_ref,invocation_ref,state,output)
+         VALUES($1,$2,'returned',$3)",
+    )
+    .bind(job)
+    .bind(invocation)
+    .bind(output)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    invocation
+}

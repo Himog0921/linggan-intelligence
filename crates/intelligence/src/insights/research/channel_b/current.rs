@@ -53,6 +53,7 @@ pub(super) struct Observation {
     pub speaker: Option<String>,
     pub parent_key: Option<String>,
     pub parent: Option<CleanComment>,
+    pub parent_source: Option<Uuid>,
     pub is_reply: bool,
     pub thread: String,
 }
@@ -108,6 +109,11 @@ pub(super) async fn observe_in(
     let is_reply: bool = row.try_get("is_reply")?;
     let parent_key: Option<String> = row.try_get("parent_key")?;
     let parent_raw: Option<String> = row.try_get("parent_text")?;
+    let parent_source = if need.detail["context"]["type"] == "parent" {
+        row.try_get("parent_source_ref")?
+    } else {
+        None
+    };
     let parent = parent_raw
         .as_deref()
         .filter(|raw| !raw.contains(['█', '�']))
@@ -134,6 +140,7 @@ pub(super) async fn observe_in(
         speaker,
         parent_key,
         parent,
+        parent_source,
         is_reply,
         thread,
     }))
@@ -147,7 +154,7 @@ pub(super) async fn observe_production_in(
     let Some(observation) = observe_in(conn, need).await? else {
         return Ok(None);
     };
-    let allowed = authorized_in(conn, need, need.source, need.parent_source()).await?;
+    let allowed = authorized_in(conn, need, need.source, observation.parent_source).await?;
     Ok(allowed.then_some(observation))
 }
 

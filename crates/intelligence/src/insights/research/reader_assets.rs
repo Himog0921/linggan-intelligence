@@ -11,6 +11,6 @@ pub(super) use discovery::{
     DISCOVERY_METHOD, DiscoveryTarget, discovery_payload, discovery_schema,
 };
 
-pub(super) use publish::{MATERIAL_SCHEMA, TASK_SCHEMA, publish_in};
+pub(super) use publish::{MATERIAL_SCHEMA, TASK_SCHEMA, publish_discovery_in, publish_in};
 
 pub(super) use discovery::accept_discovery;

@@ -8,6 +8,7 @@ use crate::{
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgConnection, Postgres, Row, Transaction, postgres::PgRow};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use super::{
@@ -15,7 +16,7 @@ use super::{
     PAGE_SIZE, Scope,
     current::{authorized_in, observe_production_in},
     packet::{Stage, Target},
-    plan_in, reader_assets, register_in,
+    plan_in, reader_assets, register_in, reuse,
     store::{self, TargetResult},
     validate,
 };
@@ -100,11 +101,19 @@ pub(in crate::insights::research) async fn dispatch_current_in(
         return Ok(false);
     }
     for target in &targets {
-        if unit.current_target(conn, stage, target).await?.is_none() {
+        let Some(target) = unit.current_target(conn, stage, target).await? else {
+            return Ok(false);
+        };
+        if stage == Stage::Comment && reuse::find_in(conn, &target.target).await?.is_some() {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+struct CurrentTarget {
+    target: Target,
+    discovery_review: Option<Uuid>,
 }
 
 struct RunningUnit {
@@ -135,7 +144,7 @@ impl RunningUnit {
         conn: &mut PgConnection,
         stage: Stage,
         saved: &SavedTarget,
-    ) -> sqlx::Result<Option<Target>> {
+    ) -> sqlx::Result<Option<CurrentTarget>> {
         let scope = Scope {
             domain: Some(self.domain_ref),
             profiles: None,
@@ -165,7 +174,24 @@ impl RunningUnit {
             return Ok(None);
         };
         let target = Target { need, observation };
-        Ok(target.ready(stage).then_some(target))
+        if !target.ready(stage) {
+            return Ok(None);
+        }
+        let discovery_review = if stage == Stage::Discovery {
+            let Some(review) = reuse::find_in(conn, &target)
+                .await?
+                .filter(|review| review.outcome == "signals")
+            else {
+                return Ok(None);
+            };
+            Some(review.unit)
+        } else {
+            None
+        };
+        Ok(Some(CurrentTarget {
+            target,
+            discovery_review,
+        }))
     }
 }
 
@@ -207,7 +233,7 @@ async fn saved_targets(conn: &mut PgConnection, unit: Uuid) -> sqlx::Result<Vec<
     .collect()
 }
 
-async fn settle(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
+pub(super) async fn settle(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
     let mut completed = 0;
     for _ in 0..PAGE_SIZE {
         let mut tx = db.pool().begin().await?;
@@ -245,23 +271,28 @@ async fn settle_unit(
         None => skipped.as_deref(),
     };
     let mut current = Vec::new();
+    let mut discovery_reviews = BTreeMap::new();
     for target in &saved {
         if receipt
             .as_ref()
-            .is_none_or(|r| r.state != ReceiptState::Returned)
-            || unit.current_target(tx, stage, target).await?.is_some()
+            .is_some_and(|r| r.state == ReceiptState::Returned)
         {
-            current.push(target);
-        } else {
-            store::finish_target_in(
-                tx,
-                unit.unit_ref,
-                target.need_ref,
-                &TargetResult::withheld("basis_changed"),
-                None,
-            )
-            .await?;
+            let Some(eligible) = unit.current_target(tx, stage, target).await? else {
+                store::finish_target_in(
+                    tx,
+                    unit.unit_ref,
+                    target.need_ref,
+                    &TargetResult::withheld("basis_changed"),
+                    None,
+                )
+                .await?;
+                continue;
+            };
+            if let Some(review) = eligible.discovery_review {
+                discovery_reviews.insert(target.need_ref, review);
+            }
         }
+        current.push(target);
     }
     let checked = checked_reply(stage, receipt.as_ref(), &saved, &current);
     let mut accepted = Vec::new();
@@ -273,7 +304,11 @@ async fn settle_unit(
     }
     store::finish_unit_in(tx, unit.unit_ref, reason).await?;
     for need in &accepted {
-        reader_assets::publish_in(tx, *need).await?;
+        if let Some(review) = discovery_reviews.get(need) {
+            reader_assets::publish_discovery_in(tx, *need, *review, unit.unit_ref).await?;
+        } else {
+            reader_assets::publish_in(tx, *need).await?;
+        }
     }
     Ok(accepted.len())
 }

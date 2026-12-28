@@ -18,7 +18,8 @@ WITH profiles AS (
     WHERE nullif(btrim(c.comment_external_id),'') IS NOT NULL
     ORDER BY p.profile_ref,c.comment_external_id,linggan_material_observed_at(c.observed_at) DESC NULLS LAST,c.created_at DESC,c.material_ref DESC
 ), decisions AS (
-    SELECT DISTINCT ON(c.profile_ref,c.comment_external_id) c.*, n.detail, t.result, reviewed.material_ref AS reviewed_ref
+    SELECT DISTINCT ON(c.profile_ref,c.comment_external_id) c.*, n.detail, t.result, u.origin,
+        reviewed.material_ref AS reviewed_ref,t.parent_source_ref AS reviewed_parent_ref
     FROM latest c
     JOIN insights_research_need n ON n.profile_ref=c.profile_ref AND n.target_key=c.comment_external_id
         AND n.domain_ref=c.domain_ref AND n.work_ref=c.subject_ref
@@ -34,7 +35,7 @@ WITH profiles AS (
         AND reviewed.parent_comment_external_id IS NOT DISTINCT FROM c.parent_comment_external_id
         AND reviewed.parent_identity_source_field IS NOT DISTINCT FROM c.parent_identity_source_field
         AND nullif(btrim(reviewed.author_external_id),'') IS NOT DISTINCT FROM nullif(btrim(c.author_external_id),'')
-    WHERE (t.source_ref::text=n.detail->>'source_ref' OR (u.origin IN ('legacy','production')
+    WHERE (t.source_ref::text=n.detail->>'source_ref' OR (u.origin IN ('legacy','production','codex_session')
        AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)))
       AND u.domain_ref=c.domain_ref AND u.work_ref=c.subject_ref
       AND u.stage='comment' AND u.method='comment-understanding.v1' AND u.state IN ('succeeded','partial')
@@ -43,7 +44,16 @@ WITH profiles AS (
           OR (u.origin='production' AND EXISTS(
                SELECT FROM insights_research_dispatch_receipt receipt
                WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned'))
-          OR (u.origin='codex_session' AND t.binding_ref IS NULL)
+          OR (u.origin='codex_session' AND t.binding_ref IS NULL
+              AND t.result_ref IS NULL AND t.invocation_ref IS NULL
+              AND EXISTS(SELECT FROM insights_research_policy_revision policy
+                         WHERE policy.domain_ref=n.domain_ref AND policy.revision=n.policy_revision
+                           AND policy.purpose='operating' AND policy.read_enabled
+                           AND NOT EXISTS(SELECT FROM insights_research_policy_revision newer
+                               WHERE newer.domain_ref=policy.domain_ref AND newer.revision>policy.revision))
+              AND u.input_fingerprint=encode(sha256(convert_to(
+                  format('["comment-understanding.v1","%s","%s","%s","%s"]',
+                         n.need_ref,t.source_ref,n.input_basis,n.context_basis),'UTF8')),'hex'))
           OR (u.origin='synthetic' AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$')
       )
       AND c.body_state='KNOWN'
@@ -60,6 +70,8 @@ SELECT d.profile_ref,d.body_text,d.detail,d.result,d.parent_key,
 FROM decisions d
 LEFT JOIN latest parent ON parent.profile_ref=d.profile_ref AND parent.comment_external_id=d.parent_key
     AND parent.body_state='KNOWN' AND parent.root_comment_external_id=d.root_comment_external_id
+    AND (d.origin<>'codex_session' OR d.reviewed_parent_ref IS NULL
+        OR insights_comment_b_same_source(d.reviewed_parent_ref,parent.material_ref))
     AND NOT EXISTS(SELECT FROM linggan_material_comment_restriction restriction
        WHERE restriction.content_public_ref=parent.subject_ref AND restriction.comment_external_id IN(
           parent.comment_external_id,parent.root_comment_external_id,parent.parent_comment_external_id))
@@ -67,6 +79,17 @@ LEFT JOIN latest parent ON parent.profile_ref=d.profile_ref AND parent.comment_e
        AND btrim(own.platform_user_id)=btrim(parent.author_external_id))
     AND nullif(btrim(parent.author_external_id),'') IS DISTINCT FROM d.author_id
 WHERE NOT EXISTS(
+    SELECT FROM insights_research_source_version s
+    JOIN insights_research_event ev ON ev.target_ref=s.evidence_ref AND ev.event_kind='source_withdrawn'
+    WHERE d.origin='codex_session' AND s.source_domain_ref=d.domain_ref
+      AND s.content_public_ref=d.subject_ref AND s.kind='comment'
+      AND d.detail->'context'->>'type'='parent'
+      AND (insights_comment_b_same_source(s.source_ref,d.reviewed_parent_ref)
+        OR insights_comment_b_same_source(s.source_ref,parent.material_ref))
+      AND NOT EXISTS(SELECT FROM insights_research_event restored
+                     WHERE restored.event_kind='source_restored' AND restored.before_ref=ev.event_ref)
+)
+AND NOT EXISTS(
     SELECT FROM insights_research_source_version s
     JOIN insights_research_event ev ON ev.target_ref=s.evidence_ref AND ev.event_kind='source_withdrawn'
     WHERE s.source_ref IN (d.material_ref,d.reviewed_ref) AND s.source_domain_ref=d.domain_ref AND s.kind='comment'

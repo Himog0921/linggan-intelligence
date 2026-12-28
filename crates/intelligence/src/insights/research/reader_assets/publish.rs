@@ -55,15 +55,38 @@ pub(in crate::insights::research) async fn publish_in(
     tx: &mut Transaction<'_, Postgres>,
     need: Uuid,
 ) -> sqlx::Result<Publication> {
+    publish_selected_in(tx, need, None, None).await
+}
+
+pub(in crate::insights::research) async fn publish_discovery_in(
+    tx: &mut Transaction<'_, Postgres>,
+    need: Uuid,
+    review: Uuid,
+    discovery: Uuid,
+) -> sqlx::Result<Publication> {
+    publish_selected_in(tx, need, Some(review), Some(discovery)).await
+}
+
+async fn publish_selected_in(
+    tx: &mut Transaction<'_, Postgres>,
+    need: Uuid,
+    review: Option<Uuid>,
+    discovery: Option<Uuid>,
+) -> sqlx::Result<Publication> {
     let Some(row) = sqlx::query(include_str!("target.sql"))
         .bind(need)
         .bind(DISCOVERY_METHOD)
         .bind(CLEANER_VERSION)
+        .bind(review)
+        .bind(discovery)
         .fetch_optional(&mut **tx)
         .await?
     else {
         return Ok(Publication::default());
     };
+    if discovery.is_some() && row.try_get::<Option<Uuid>, _>("discovery_unit")? != discovery {
+        return Ok(Publication::default());
+    }
     let Some(mut target) = Target::from_row(&row, need)? else {
         return Ok(Publication::default());
     };
@@ -524,8 +547,11 @@ impl Target {
         payload["need_ref"] = json!(self.need);
         payload["research_unit_ref"] = json!(unit);
         let business_key = self.business_key(kind, &identity);
-        let current: Option<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT o.object_ref,r.revision_ref FROM insights_research_object o
+        let current: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
+            "SELECT o.object_ref,r.revision_ref,
+                    (r.state='ready' AND r.payload->'research_unit_ref'=$4
+                     AND r.payload->'need_ref'=$5 AND r.payload->'source_refs'=$6) IS TRUE
+             FROM insights_research_object o
              JOIN insights_research_revision r USING(object_ref)
              WHERE o.domain_ref=$1 AND o.kind=$2 AND o.business_key=$3
              ORDER BY r.revision DESC LIMIT 1",
@@ -533,10 +559,24 @@ impl Target {
         .bind(self.domain)
         .bind(kind)
         .bind(&business_key)
+        .bind(&payload["research_unit_ref"])
+        .bind(&payload["need_ref"])
+        .bind(&payload["source_refs"])
         .fetch_optional(&mut *conn)
         .await?;
-        let object = current.map_or_else(Uuid::new_v4, |(object, _)| object);
-        let previous = current.map(|(_, revision)| revision);
+        // Session import already published every signal. Discovery may cite
+        // that same evidence, but must not overwrite later experience annotations.
+        if kind == "material"
+            && self.unit_origin == "codex_session"
+            && self.discovery_unit.is_some()
+            && unit == self.unit
+        {
+            return Ok(
+                current.and_then(|(object, revision, same)| same.then_some((object, revision)))
+            );
+        }
+        let object = current.map_or_else(Uuid::new_v4, |(object, _, _)| object);
+        let previous = current.map(|(_, revision, _)| revision);
         let event_key = content_hash(
             &json!([
                 self.domain,

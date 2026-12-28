@@ -649,3 +649,6 @@ async fn create_counter_material(
     );
     (counter_material, counter_version)
 }
+
+#[path = "tests/session_reuse.rs"]
+mod session_reuse;
