@@ -326,7 +326,7 @@ async fn counters(db: &Database) -> Result<Value> {
           'dispatch_reservations',(SELECT count(*) FROM insights_research_dispatch_reservation),
           'dispatch_receipts',(SELECT count(*) FROM insights_research_dispatch_receipt),
           'collection_packages',(SELECT count(*) FROM linggan_runtime_capture_package),
-          'comment_collections',(SELECT count(*) FROM linggan_comment_collection),
+          'collection_work_orders',(SELECT count(*) FROM collection_work_order),
           'comment_needs',(SELECT count(*) FROM insights_research_need WHERE lane='B'))",
     )
     .fetch_one(db.pool())
