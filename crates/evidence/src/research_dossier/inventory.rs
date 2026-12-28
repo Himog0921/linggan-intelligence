@@ -97,39 +97,43 @@ ORDER BY o.content_public_ref,o.display_ordinal NULLS LAST,o.producer_ordinal NU
 "#).bind(&works).bind(as_of).bind(sqlx::types::Json(&versions)).fetch_all(&mut *conn).await?;
     for row in rows {
         let work: Uuid = row.get("content_public_ref");
-        let source: Option<Uuid> = row.get("materialization_ref");
-        let sha: Option<String> = row.get("blob_sha256");
-        let restricted: bool = row.get("restricted");
-        let unavailable: bool = row.get("bytes_unavailable");
-        let original = if restricted || unavailable {
-            None
-        } else {
-            source
-                .zip(sha.as_deref())
-                .map(|(reference, hash)| format!("/api/local/media/{reference}/{hash}"))
-        };
-        let readable = original.is_some()
-            && local_readable(
-                row.get::<Option<String>, _>("storage_key").as_deref(),
-                row.get::<Option<i64>, _>("byte_size"),
-            );
-        result.entry(work).or_default().slots.push(json!({
-            "slotKey":row.get::<String,_>("slot_key"),"purpose":row.get::<String,_>("purpose"),
-            "component":row.get::<String,_>("component_kind"),"processing":row.get::<Option<Value>,_>("processing"),
-            "page":row.get::<Option<i32>,_>("display_ordinal"),
-            "producerOrdinal":row.get::<Option<i32>,_>("producer_ordinal"),
-            "discoveryCover":row.get::<bool,_>("discovery_cover"),
-            "displayOrderState":row.get::<String,_>("display_order_state"),
-            "packageRef":row.get::<Uuid,_>("package_ref"),"observationRef":row.get::<Uuid,_>("observation_ref"),
-            "sourceGeneration":row.get::<i32,_>("source_generation"),"sourceRef":source,
-            "sourceVersion":source.map(|r|r.to_string()),"blobSha256":sha,"originalUrl":original,
-            "localReadable":readable,"download":row.get::<Option<Value>,_>("download"),
-            "sourceState":if restricted {"restricted"} else if source.is_some() {"present"} else {"not_acquired"}
-        }));
+        result.entry(work).or_default().slots.push(media_slot(&row));
     }
     read_historical_manifests(conn, currents, as_of, &mut result).await?;
     read_tags(conn, &works, as_of, &mut result).await?;
     Ok(result)
+}
+
+fn media_slot(row: &sqlx::postgres::PgRow) -> Value {
+    let source: Option<Uuid> = row.get("materialization_ref");
+    let sha: Option<String> = row.get("blob_sha256");
+    let restricted: bool = row.get("restricted");
+    let unavailable: bool = row.get("bytes_unavailable");
+    let original = if restricted || unavailable {
+        None
+    } else {
+        source
+            .zip(sha.as_deref())
+            .map(|(reference, hash)| format!("/api/local/media/{reference}/{hash}"))
+    };
+    let readable = original.is_some()
+        && local_readable(
+            row.get::<Option<String>, _>("storage_key").as_deref(),
+            row.get::<Option<i64>, _>("byte_size"),
+        );
+    json!({
+        "slotKey":row.get::<String,_>("slot_key"),"purpose":row.get::<String,_>("purpose"),
+        "component":row.get::<String,_>("component_kind"),"processing":row.get::<Option<Value>,_>("processing"),
+        "page":row.get::<Option<i32>,_>("display_ordinal"),
+        "producerOrdinal":row.get::<Option<i32>,_>("producer_ordinal"),
+        "discoveryCover":row.get::<bool,_>("discovery_cover"),
+        "displayOrderState":row.get::<String,_>("display_order_state"),
+        "packageRef":row.get::<Uuid,_>("package_ref"),"observationRef":row.get::<Uuid,_>("observation_ref"),
+        "sourceGeneration":row.get::<i32,_>("source_generation"),"sourceRef":source,
+        "sourceVersion":source.map(|r|r.to_string()),"blobSha256":sha,"originalUrl":original,
+        "localReadable":readable,"download":row.get::<Option<Value>,_>("download"),
+        "sourceState":if restricted {"restricted"} else if source.is_some() {"present"} else {"not_acquired"}
+    })
 }
 
 pub fn local_readable(storage: Option<&str>, size: Option<i64>) -> bool {
