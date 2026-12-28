@@ -2113,7 +2113,7 @@ async fn claim_next_queued_work_order(
     caller_station_ref: Uuid,
     allowed_orders: Option<&[Uuid]>,
 ) -> Result<Option<ClaimedWork>, sqlx::Error> {
-    type Lane = (String, i32, Option<i32>, f64);
+    type Lane = (String, i32, Option<i32>, f64, bool);
     type Candidate = (
         Uuid,
         String,
@@ -2127,7 +2127,8 @@ async fn claim_next_queued_work_order(
         String,
     );
     let mut lanes: Vec<Lane> = sqlx::query_as(
-        "SELECT dispatch_lane,weight,concurrent_cap,virtual_finish \
+        "SELECT dispatch_lane,weight,concurrent_cap,virtual_finish, \
+                 dispatch_lane='batch' AND updated_at<=scope_001_now()-interval '5 minutes' \
          FROM collection_dispatch_lane_fairness FOR UPDATE",
     )
     .fetch_all(&mut **transaction)
@@ -2144,11 +2145,14 @@ async fn claim_next_queued_work_order(
     let active_by_lane = active
         .into_iter()
         .collect::<std::collections::BTreeMap<_, _>>();
-    // `virtual_finish` already stores estimated work / weight. Dividing by
-    // weight again made high-weight lanes receive a double preference.
+    // Give a batch that hasn't been served in five minutes the first chance at
+    // an eligible claim. A successful claim resets updated_at; other claims keep
+    // their weighted order even when historical virtual finishes are far apart.
     lanes.sort_by(|left, right| {
-        left.3
-            .total_cmp(&right.3)
+        right
+            .4
+            .cmp(&left.4)
+            .then_with(|| left.3.total_cmp(&right.3))
             .then_with(|| left.0.cmp(&right.0))
     });
 
@@ -2157,7 +2161,7 @@ async fn claim_next_queued_work_order(
     // a fallback, but continue looking: another lane/platform may still be
     // runnable by this worker during the same poll.
     let mut deferred_control_block: Option<String> = None;
-    for (dispatch_lane, weight, concurrent_cap, _virtual_finish) in lanes {
+    for (dispatch_lane, weight, concurrent_cap, _, _) in lanes {
         if concurrent_cap.is_some_and(|cap| {
             active_by_lane.get(&dispatch_lane).copied().unwrap_or(0) >= i64::from(cap)
         }) {
