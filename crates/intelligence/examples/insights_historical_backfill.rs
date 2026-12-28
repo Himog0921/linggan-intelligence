@@ -1,10 +1,12 @@
 //! ADHD 历史材料分批回填。预览只读，执行沿用现有研究消费者。
-//! 首批执行前须停止同库消费者，并排空采集和 AI 执行器。
-//! 独立启用持续复用后，续批可以交给常驻消费者。
+//! 原作批次先固定全量清单，再逐批核对需求、复用及调用账。
+//! 旧 d3 回填的首批维护窗口须停止同库消费者，并排空采集和 AI 执行器。
 #[path = "insights_historical_backfill/batch.rs"]
 mod batch;
 #[path = "insights_historical_backfill/manifest.rs"]
 mod manifest;
+#[path = "insights_historical_backfill/work_batch.rs"]
+mod work_batch;
 
 use linggan_intelligence::insights::research::schedule;
 use linggan_storage_postgres::Database;
@@ -37,6 +39,16 @@ async fn main() -> Result<()> {
     }
     let db = Database::connect(&url).await?;
     let output = match args.as_slice() {
+        [mode] if mode == "--work-inventory" => work_batch::inventory(&db).await?,
+        [mode] if mode == "--work-plan" => work_batch::plan(&db).await?,
+        [mode, path] if mode == "--work-preview" => {
+            let manifest = work_batch::WorkBatch::read(path)?;
+            work_batch::preview(&db, &manifest).await?
+        }
+        [mode, path, window] if mode == "--work-apply" && window == "--maintenance" => {
+            let manifest = work_batch::WorkBatch::read(path)?;
+            work_batch::apply(&db, &manifest, actor()?).await?
+        }
         [mode] if mode == "--inventory" => {
             let rows = manifest::inventory(&db, None).await?;
             manifest::summary(&rows)
@@ -68,7 +80,7 @@ async fn main() -> Result<()> {
             let stopped = batch::stop(&db, &manifest, actor()?, false).await?;
             json!({"batch_ref":manifest.batch_ref,"scope_disabled":stopped})
         }
-        _ => return Err("用法：--inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
+        _ => return Err("用法：--work-inventory | --work-plan | --work-preview 清单 | --work-apply 清单 --maintenance | --inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())

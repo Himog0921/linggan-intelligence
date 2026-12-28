@@ -46,7 +46,8 @@ WITH candidates AS MATERIALIZED (
 )
 SELECT p.profile_ref,p.work_ref,old.work_ref IS NOT NULL AS has_old_card,coalesce(t.comment_refs,'{}'::uuid[]) AS comment_refs,
  EXISTS (SELECT FROM insights_research_change c
-     WHERE c.domain_ref=$1 AND c.profile_ref=p.profile_ref AND c.source_kind='profile'
-       AND c.event_version LIKE 'd3-history.v1:%') AS already_selected
+     WHERE c.domain_ref=$1 AND c.work_ref=p.work_ref
+       AND ((c.source_kind='profile' AND starts_with(c.event_version,'d3-history.v1:'))
+         OR (c.source_kind='history_work' AND starts_with(c.event_version,'history-work.v1:')))) AS already_selected
 FROM candidates p LEFT JOIN threads t USING(work_ref) LEFT JOIN old_cards old USING(work_ref)
 ORDER BY p.computed_at DESC,p.work_ref;

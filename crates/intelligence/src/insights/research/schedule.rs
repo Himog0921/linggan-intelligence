@@ -55,11 +55,13 @@ async fn claim(
     domain: Option<Uuid>,
     recent_domains: &[Uuid],
     profiles: Option<&[Uuid]>,
+    changes: Option<&[Uuid]>,
 ) -> sqlx::Result<Option<Change>> {
     sqlx::query(include_str!("schedule/claim.sql"))
         .bind(domain)
         .bind(recent_domains)
         .bind(profiles)
+        .bind(changes)
         .fetch_optional(db.pool())
         .await?
         .map(Change::read)
@@ -68,24 +70,30 @@ async fn claim(
 
 /// One bounded page. Database opt-in is checked on every claim and before each supply use.
 pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
-    run_page(db, domain, None).await
+    run_page(db, domain, None, None).await
 }
 
 /// Consume only the approved historical profiles. Do not scan live domains for
 /// more changes during a bounded, non-paying rehearsal.
 pub async fn tick_profiles(db: &Database, domain: Uuid, profiles: &[Uuid]) -> sqlx::Result<usize> {
-    run_page(db, Some(domain), Some(profiles)).await
+    run_page(db, Some(domain), Some(profiles), None).await
+}
+
+/// Consume a bounded page from an explicit set of recorded change keys.
+pub async fn tick_changes(db: &Database, domain: Uuid, refs: &[Uuid]) -> sqlx::Result<usize> {
+    run_page(db, Some(domain), None, Some(refs)).await
 }
 
 async fn run_page(
     db: &Database,
     domain: Option<Uuid>,
     profiles: Option<&[Uuid]>,
+    changes: Option<&[Uuid]>,
 ) -> sqlx::Result<usize> {
     let mut applied = 0;
     let mut recent_domains = Vec::new();
     for _ in 0..PAGE_SIZE {
-        let Some(change) = claim(db, domain, &recent_domains, profiles).await? else {
+        let Some(change) = claim(db, domain, &recent_domains, profiles, changes).await? else {
             break;
         };
         recent_domains.retain(|domain| *domain != change.domain);
@@ -107,7 +115,7 @@ async fn run_page(
         };
         finish(db, &change, state, reason).await?;
     }
-    if profiles.is_none() {
+    if profiles.is_none() && changes.is_none() {
         reconcile::scan(db, domain).await?;
     }
     Ok(applied)
@@ -191,6 +199,30 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
             | "evidence_context"
     );
     let operating = purpose == "operating" && role == "primary";
+    let qualified = row
+        .try_get::<Option<bool>, _>("qualified")?
+        .unwrap_or(false);
+    if change.kind == "history_work" {
+        if !operating || !qualified {
+            return Ok(Outcome::Blocked("history_work_no_longer_eligible"));
+        }
+        let covered: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM insights_research_need n
+              JOIN insights_research_demand d USING(need_ref)
+              WHERE n.profile_ref=$1 AND n.policy_revision=$2 AND n.last_change IS DISTINCT FROM $3
+                AND n.lane='A' AND n.question_key IN ('conclusion','construction')
+                AND n.state NOT IN ('cancelled','superseded')
+                AND d.source_kind='auto' AND d.state='active')",
+        )
+        .bind(profile)
+        .bind(revision)
+        .bind(change.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if covered {
+            return Ok(Outcome::Blocked("history_work_already_covered"));
+        }
+    }
     process_comments(&mut tx, change, profile, revision, operating, comment_only).await?;
     let jobs = if comment_only {
         Vec::new()
@@ -201,12 +233,7 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
             profile,
             revision,
             work::required(purpose, role),
-            work::auto_allowed(
-                purpose,
-                role,
-                row.try_get::<Option<bool>, _>("qualified")?
-                    .unwrap_or(false),
-            ),
+            work::auto_allowed(purpose, role, qualified),
         )
         .await?
     };
