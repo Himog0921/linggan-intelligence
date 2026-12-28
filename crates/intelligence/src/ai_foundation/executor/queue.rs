@@ -1,17 +1,14 @@
 //! Claims carry both instance and item generations. A claim is not dispatch admission.
 use super::{ExecutorError, ExecutorFence};
-use crate::ai_foundation::{TaskKey, batch_store::InputRef, rounds, selected_collection_scope};
+use crate::ai_foundation::{TaskKey, batch_store::{InputRef, LEGACY_RESEARCH_TASKS}, rounds};
 use linggan_contracts::ai_limits::AI_LIMITS;
 use linggan_evidence::selected_collection_run;
 use linggan_storage_postgres::Database;
 use serde_json::json;
 use sqlx::Row;
-use std::{collections::BTreeSet, time::Duration};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 const LEASE_SECONDS: i32 = 30;
-// A topic packet can restore several frozen windows while this transaction owns the item row.
-pub(super) const TOPIC_PREPARATION_TIMEOUT: Duration = Duration::from_secs(180);
-const TOPIC_PREPARATION_LEASE_SECONDS: f64 = TOPIC_PREPARATION_TIMEOUT.as_secs() as f64 + 15.0;
 const PRIORITY_MAX_BATCH_ITEMS: i32 = 8;
 const PRIORITY_MAX_RUNNING: i32 = 2;
 #[derive(Debug, Clone)]
@@ -44,40 +41,6 @@ impl ClaimedItem {
         tx.commit().await?;
         Ok(())
     }
-    pub(crate) async fn check_selected_collection_in(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        material_class: &str,
-    ) -> Result<(), ExecutorError> {
-        let selected_item = matches!(
-            self.input,
-            InputRef::ContentUnderstanding {
-                collection_run_ref: Some(_),
-                ..
-            } | InputRef::TopicResearch {
-                collection_run_ref: Some(_),
-                ..
-            } | InputRef::TopicWorkResearchPoints {
-                collection_run_ref: Some(_),
-                ..
-            } | InputRef::TopicAssignmentUnit {
-                collection_run_ref: Some(_),
-                ..
-            }
-        );
-        if !selected_item && !selected_collection_run::configured() {
-            return Ok(());
-        }
-        let Some(selected) = selected_collection_scope::lock_filter_in(tx).await? else {
-            return Err(selected_collection_scope::scope_denied().into());
-        };
-        if material_class != "note_material"
-            || !selected_item_allowed_in(tx, self.item_ref, &selected).await?
-        {
-            return Err(selected_collection_scope::scope_denied().into());
-        }
-        Ok(())
-    }
     pub(crate) async fn lock_in(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -91,19 +54,6 @@ impl ClaimedItem {
             .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(self.owner.instance_ref()).bind(self.owner.generation()).fetch_optional(&mut **tx).await?;
         cancelled.ok_or(ExecutorError::FenceLost)
     }
-    /// The extended lease is visible only to the transaction holding the batch/item locks.
-    /// Commit restores the normal lease, and rollback leaves the original claim recoverable.
-    pub(super) async fn lock_for_topic_preparation_in(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    ) -> Result<bool, ExecutorError> {
-        let cancelled = self.lock_in(tx).await?;
-        if !cancelled {
-            self.renew_in(tx, TOPIC_PREPARATION_LEASE_SECONDS).await?;
-        }
-        Ok(cancelled)
-    }
-
     pub(super) async fn refresh_dispatch_lease_in(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -175,23 +125,11 @@ pub async fn claim_next(
     db: &Database,
     owner: ExecutorFence,
 ) -> Result<Option<ClaimedItem>, ExecutorError> {
-    claim_with_lens(db,owner,crate::ops_content_lens::enabled_from_env()).await
-}
-
-pub(super) async fn claim_with_lens(db:&Database,owner:ExecutorFence,lens_enabled:bool)->Result<Option<ClaimedItem>,ExecutorError>{
-    let mut tx = owner.begin(db, true).await?;
-    let Some(selected) = selected_collection_scope::filter_in(&mut tx).await? else {
+    // The retired selected-run producers were the only AI jobs bound to collection runs.
+    if selected_collection_run::configured() {
         return Ok(None);
-    };
-    claim_in(tx, owner, lens_enabled, &selected).await
-}
-
-async fn claim_in(
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
-    owner: ExecutorFence,
-    _lens_enabled: bool,
-    selected: &selected_collection_scope::Filter,
-) -> Result<Option<ClaimedItem>, ExecutorError> {
+    }
+    let mut tx = owner.begin(db, true).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,4540139))")
         .bind(owner.instance_ref().to_string())
         .execute(&mut *tx)
@@ -200,10 +138,10 @@ async fn claim_in(
     if !capacity {
         return Ok(None);
     }
-    const CLAIM_BASE: &str = concat!(
+    const CLAIM: &str = concat!(
         "SELECT item.item_ref,item.batch_ref,item.position,item.input_ref,b.task_key,b.task_config_ref,b.kind,c.lease_generation,priority.small_interactive AS claim_priority,CASE WHEN c.started_at IS NULL THEN (EXTRACT(EPOCH FROM (scope_001_now()-b.created_at))*1000)::bigint END AS first_claim_wait_ms FROM linggan_ai_batch_item_control c JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_control bc USING(batch_ref) JOIN linggan_ai_task t ON t.task_key=b.task_key JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=b.task_config_ref
          CROSS JOIN LATERAL (SELECT b.kind='interactive' AND b.item_count<=$4 AS small_interactive) priority
-         WHERE c.state='pending' AND c.next_attempt_at<=scope_001_now() AND bc.state='open' AND NOT bc.cancel_requested AND t.lifecycle='active' AND t.task_key IN ('content_understanding','content_understanding_deep','model_probe','writing_legacy','creation_title','ocr_recognition','work_comparison','creator_research','comment_understanding','comment_problem_consolidation','direction_list_draft','direction_proposal','ops_title_label','creator_account_research','topic_research','topic_work_research_points') AND (b.task_key NOT IN ('direction_list_draft','direction_proposal') OR item.input_ref->>'kind'='operating_direction') AND b.task_key<>$3 AND cfg.execution_contract=t.handler_contract AND c.attempt_count<$1 AND item.position<(bc.last_round_no+1)*$2 AND NOT EXISTS(SELECT 1 FROM linggan_ai_control switch WHERE switch.scope_key IN ('global','executor','task:'||b.task_key) AND NOT switch.enabled) AND (b.task_key<>'ocr_recognition' OR NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item previous JOIN linggan_ai_batch_item_control previous_control USING(item_ref) WHERE previous.batch_ref=b.batch_ref AND previous.position<item.position AND (previous_control.state NOT IN('succeeded','failed','skipped','cancelled') OR previous_control.failure_code='ai_dispatch_unknown')))",
+         WHERE c.state='pending' AND c.next_attempt_at<=scope_001_now() AND bc.state='open' AND NOT bc.cancel_requested AND t.lifecycle='active' AND t.task_key IN ('content_understanding_deep','model_probe','writing_legacy','creation_title','ocr_recognition','work_comparison','creator_research','comment_understanding','direction_list_draft','direction_proposal','ops_title_label','creator_account_research','topic_research') AND (b.task_key<>ALL($6::text[]) OR item.input_ref->>'kind'='insights_research') AND (b.task_key NOT IN ('direction_list_draft','direction_proposal') OR item.input_ref->>'kind'='operating_direction') AND b.task_key<>$3 AND cfg.execution_contract=t.handler_contract AND c.attempt_count<$1 AND item.position<(bc.last_round_no+1)*$2 AND NOT EXISTS(SELECT 1 FROM linggan_ai_control switch WHERE switch.scope_key IN ('global','executor','task:'||b.task_key) AND NOT switch.enabled) AND (b.task_key<>'ocr_recognition' OR NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item previous JOIN linggan_ai_batch_item_control previous_control USING(item_ref) WHERE previous.batch_ref=b.batch_ref AND previous.position<item.position AND (previous_control.state NOT IN('succeeded','failed','skipped','cancelled') OR previous_control.failure_code='ai_dispatch_unknown')))",
         " AND NOT EXISTS(SELECT 1 FROM linggan_model_config mc
           JOIN linggan_model_entry me ON me.model_ref=mc.model_ref
           JOIN linggan_model_connection_version mv ON mv.version_ref=me.connection_version_ref
@@ -213,32 +151,16 @@ async fn claim_in(
             JOIN linggan_ai_batch_item_control running_control USING(item_ref)
             WHERE running_item.batch_ref=b.batch_ref AND running_control.state='running'
           )<$5)",
-        include_str!("comment_understanding_order.sql"),
+        " AND NOT (item.input_ref ? 'collectionRunRef') ORDER BY claim_priority DESC,b.created_at,b.batch_ref,item.position FOR UPDATE OF c SKIP LOCKED LIMIT 1",
     );
-    const CLAIM_ORDER: &str = " ORDER BY claim_priority DESC,b.created_at,b.batch_ref,item.position FOR UPDATE OF c SKIP LOCKED LIMIT 1";
-    let scoped = selected.collection_run_ref.is_some();
-    let sql = if scoped {
-        format!(
-            "WITH selected_collection AS (SELECT $6::uuid AS run_ref,$7::uuid AS domain_ref,$8::uuid[] AS work_refs) {CLAIM_BASE}{}{}",
-            include_str!("selected_collection_item.sql"), CLAIM_ORDER
-        )
-    } else {
-        format!("{CLAIM_BASE} AND NOT (item.input_ref ? 'collectionRunRef'){CLAIM_ORDER}")
-    };
-    let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let legacy_tasks = LEGACY_RESEARCH_TASKS.map(TaskKey::as_str);
+    let query = sqlx::query(CLAIM)
         .bind(AI_LIMITS.max_attempts as i32)
         .bind(AI_LIMITS.round_size as i32)
         .bind("ops_title_label")
         .bind(PRIORITY_MAX_BATCH_ITEMS)
-        .bind(PRIORITY_MAX_RUNNING);
-    let query = if scoped {
-        query
-            .bind(selected.collection_run_ref)
-            .bind(selected.domain)
-            .bind(selected.works.as_deref())
-    } else {
-        query
-    };
+        .bind(PRIORITY_MAX_RUNNING)
+        .bind(legacy_tasks.as_slice());
     let row = query.fetch_optional(&mut *tx).await?;
     let Some(row) = row else { return Ok(None) };
     let priority: bool = row.get("claim_priority");
@@ -286,27 +208,44 @@ pub(super) fn claimed_row(row: &sqlx::postgres::PgRow, owner: ExecutorFence, gen
         owner,
     })
 }
-async fn selected_item_allowed_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    item_ref: Uuid,
-    selected: &selected_collection_scope::Filter,
-) -> Result<bool, sqlx::Error> {
-    if selected.collection_run_ref.is_none() {
-        return Ok(false);
+/// Close legacy items before they can acquire a dispatch lease. In-flight attempts and
+/// returned evidence keep using the existing recovery and settlement paths.
+pub(super) async fn retire_legacy_research(db: &Database, owner: ExecutorFence) -> Result<(), ExecutorError> {
+    let mut tx = owner.begin_mode(db, false, true).await?;
+    let legacy_tasks = LEGACY_RESEARCH_TASKS.map(TaskKey::as_str);
+    let batches: Vec<Uuid> = sqlx::query_scalar(
+        "WITH legacy_batches AS MATERIALIZED (
+            SELECT b.batch_ref
+            FROM linggan_ai_batch b JOIN linggan_ai_batch_control bc USING (batch_ref)
+            WHERE bc.state='open' AND b.task_key=ANY($1::text[])
+              AND EXISTS (
+                SELECT 1 FROM linggan_ai_batch_item item
+                JOIN linggan_ai_batch_item_control c USING (item_ref)
+                WHERE item.batch_ref=b.batch_ref AND c.state='pending'
+                  AND c.attempt_count=0 AND c.invocation_ref IS NULL
+                  AND item.input_ref->>'kind' IS DISTINCT FROM 'insights_research'
+              )
+            ORDER BY b.batch_ref FOR UPDATE OF bc SKIP LOCKED LIMIT 100
+         ), retired AS (
+            UPDATE linggan_ai_batch_item_control c
+            SET state='skipped', usable=false, failure_code='legacy_research_retired',
+                wait_reason=NULL, finished_at=scope_001_now()
+            FROM linggan_ai_batch_item item JOIN legacy_batches USING (batch_ref)
+            WHERE c.item_ref=item.item_ref AND c.state='pending'
+              AND c.attempt_count=0 AND c.invocation_ref IS NULL
+              AND item.input_ref->>'kind' IS DISTINCT FROM 'insights_research'
+            RETURNING item.batch_ref
+         )
+         SELECT DISTINCT batch_ref FROM retired",
+    )
+    .bind(legacy_tasks.as_slice())
+    .fetch_all(&mut *tx)
+    .await?;
+    for batch in batches {
+        rounds::evaluate_in(&mut tx, batch).await?;
     }
-    sqlx::query_scalar(concat!(
-        "WITH selected_collection AS (SELECT $2::uuid AS run_ref,$3::uuid AS domain_ref,$4::uuid[] AS work_refs)
-         SELECT EXISTS(SELECT 1 FROM linggan_ai_batch_item item JOIN linggan_ai_batch b USING(batch_ref)
-         WHERE item.item_ref=$1",
-        include_str!("selected_collection_item.sql"),
-        ")"
-    ))
-    .bind(item_ref)
-    .bind(selected.collection_run_ref)
-    .bind(selected.domain)
-    .bind(selected.works.as_deref())
-    .fetch_one(&mut **tx)
-    .await
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Attempted leases settle as unknown; recovery never blindly sends another provider request.
@@ -345,5 +284,5 @@ pub async fn recover_expired(db: &Database, owner: ExecutorFence) -> Result<u64,
 }
 
 #[cfg(test)]
-#[path = "selected_collection_tests.rs"]
-mod selected_collection_tests;
+#[path = "research_retirement_tests.rs"]
+mod research_retirement_tests;

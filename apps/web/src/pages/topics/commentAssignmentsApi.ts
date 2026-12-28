@@ -36,10 +36,3 @@ export async function readCommentAssignments(scope: CommentAssignmentScope, sign
   if (scope.request) params.set('requestRef', scope.request);
   return parseCommentAssignments(await requestJson(`/api/local/topic-map/comment-assignments?${params}`, { signal }), scope);
 }
-
-export async function retryCommentAssignment(body: { commandRef: string; domainRef: string; windowRef: string }) {
-  return d.decode(await requestJson('/api/local/topic-map/comment-assignments/retry', { method: 'POST', body }), row => {
-    if (d.num(row, 'windowCount') !== 1 || ![1, 2].includes(d.num(row, 'stageCount'))) throw new d.ShapeError('retryReceipt');
-    return d.str(row, 'runRef');
-  });
-}

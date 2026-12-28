@@ -12,6 +12,16 @@ use sqlx::{Postgres, Transaction};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+/// Historical research queue keys. The three Insights lanes reuse their model settings.
+pub(super) const LEGACY_RESEARCH_TASKS: [TaskKey; 6] = [
+    TaskKey::ContentUnderstanding,
+    TaskKey::ContentUnderstandingDeep,
+    TaskKey::CommentUnderstanding,
+    TaskKey::CommentProblemConsolidation,
+    TaskKey::TopicResearch,
+    TaskKey::TopicWorkResearchPoints,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProbeOperation {
@@ -326,6 +336,13 @@ pub(crate) async fn insert_batch(
     items: &[BatchInput],
     hash: &str,
 ) -> Result<Uuid, FoundationError> {
+    if LEGACY_RESEARCH_TASKS.contains(&task)
+        && items.iter().any(|item| {
+            !matches!(item.input, InputRef::InsightsResearch { lane, .. } if lane.task() == task)
+        })
+    {
+        return Err(FoundationError::AdmissionDenied(vec!["legacy_research_retired".into()]));
+    }
     super::admission::check_queue_configuration(tx, task, config, kind == BatchKind::Trial).await?;
     let mut scopes = BTreeSet::new();
     for item in items {
@@ -350,7 +367,7 @@ pub(crate) async fn insert_batch(
     insert_batch_records(tx, command, task, config, kind, items, hash).await
 }
 
-pub(super) async fn insert_batch_records(
+async fn insert_batch_records(
     tx: &mut Transaction<'_, Postgres>,
     command: Uuid,
     task: TaskKey,
@@ -378,16 +395,13 @@ pub async fn create_batch(
         return Err(FoundationError::Invalid);
     }
     // These tasks freeze their material scope through their owning commands.
-    if matches!(request.task_key, TaskKey::TopicResearch | TaskKey::TopicWorkResearchPoints)
+    if LEGACY_RESEARCH_TASKS.contains(&request.task_key)
         || matches!(
             request.task_key,
-            TaskKey::ContentUnderstandingDeep
-                | TaskKey::WorkComparison
+            TaskKey::WorkComparison
                 | TaskKey::CreatorResearch
                 | TaskKey::CreatorAccountResearch
-                | TaskKey::CommentUnderstanding
                 | TaskKey::OpsTitleLabel
-                | TaskKey::CommentProblemConsolidation
         )
     {
         return Err(FoundationError::Invalid);

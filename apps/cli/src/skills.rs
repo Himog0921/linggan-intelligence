@@ -25,6 +25,17 @@ const PACKAGES: &[Package] = &[
 
 fn original(name: &str, file: &str, body: &[u8]) -> bool {
     let digest = hex::encode(Sha256::digest(body));
+    // Allow the exact installed 0.6.0 assets to advance to the retired workflow.
+    if matches!(
+        (name, file, digest.as_str()),
+        ("lgi-research", "SKILL.md", "a9e01c962d1bb7b298e513e85c318decce4440c9c349b2b874fa6f8f0dfae779")
+            | ("lgi-research", "agents/openai.yaml", "e42d1522a74bb090d283ba88a409de8a63768f02a6ff4ddfc9d610fc280ee184")
+            | ("lgi-batch", "SKILL.md", "df586b370aeabb66115229f6004bcd1192ba41a45a2b87ab50d5782bf9444c43")
+            | ("lgi-batch", "agents/openai.yaml", "a01e32fac866d80c2238ac186f3bb5e902eb8455797953df4d1cefcfd2c93579")
+            | ("lgi-shared", "SKILL.md", "9aae5642a387ee8b82884a168ea05be152c8f9bbf16361f03430267f4130db9e")
+    ) {
+        return true;
+    }
     // Unmodified 0.4.0 and 0.4.1 packages can be updated in place, including Python helpers.
     if matches!(
         (name, file, digest.as_str()),

@@ -366,9 +366,9 @@ CREATE TABLE upgrade_proof.direction_configs AS SELECT task_config_ref FROM ling
  WHERE task_key IN ('direction_list_draft','direction_proposal');
 CREATE TABLE upgrade_proof.original_embedding AS
  SELECT s.current_config_ref,s.revision FROM linggan_ai_task_setting s WHERE task_key='comment_embedding';
-CREATE FUNCTION upgrade_proof.snapshot(strict_main boolean DEFAULT false) RETURNS TABLE(table_name text,row_count bigint,row_hash text)
+CREATE FUNCTION upgrade_proof.snapshot(strict_main boolean DEFAULT false, expect_cutover boolean DEFAULT false) RETURNS TABLE(table_name text,row_count bigint,row_hash text)
  LANGUAGE plpgsql AS $$
-DECLARE entry record; predicate text; snapshot_row text;
+DECLARE entry record; predicate text; snapshot_row text; snapshot_source text;
 BEGIN
  FOR entry IN SELECT tablename FROM upgrade_proof.baseline_table ORDER BY tablename LOOP
   predicate := CASE
@@ -435,9 +435,34 @@ BEGIN
   THEN predicate:=predicate||' AND task_key IS DISTINCT FROM ''topic_work_research_points'''; END IF;
   -- During the actual insights upgrade no exceptions for historical seeds apply.
   IF strict_main THEN predicate:=''; snapshot_row:='to_jsonb(row)'; END IF;
+  -- Compare every task row with the exact expected 0311 transition. Do not
+  -- exempt a column or normalize the installed result after migration.
+  IF entry.tablename='linggan_ai_task' AND expect_cutover THEN
+   snapshot_row:=format($expected$CASE task_key
+    WHEN 'content_understanding' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'comment_problem_consolidation' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'topic_work_research_points' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'content_understanding_deep' THEN to_jsonb(row)||'{"label":"原作成题","requires_skill":false}'::jsonb
+    WHEN 'comment_understanding' THEN to_jsonb(row)||'{"label":"评论理解"}'::jsonb
+    WHEN 'topic_research' THEN to_jsonb(row)||'{"label":"评论独立发现"}'::jsonb
+    ELSE %s END$expected$,snapshot_row);
+  END IF;
+  IF strict_main AND entry.tablename='linggan_ai_task' AND expect_cutover THEN
+   snapshot_row:=format($expected$CASE WHEN task_key='comment_embedding'
+    THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb ELSE %s END$expected$,snapshot_row);
+  END IF;
+  -- 0310 adds exactly these three failure codes. Build the expected rows
+  -- before upgrade so both snapshots still compare all columns and codes.
+  snapshot_source:=format('public.%I',entry.tablename);
+  IF expect_cutover AND entry.tablename='linggan_ai_failure_code' THEN
+   snapshot_source:=$codes$(SELECT * FROM public.linggan_ai_failure_code UNION ALL VALUES
+    ('research_dispatch_scope_closed',false,false,'研究试点授权窗口已关闭，未派发','executor_v1'),
+    ('insights_research_withheld',true,false,'研究授权已变化，回执隔离','executor_v1'),
+    ('insights_research_truncated',true,true,'模型回包截断，保留原始调用回执','executor_v1'))$codes$;
+  END IF;
   RETURN QUERY EXECUTE format(
-   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
-   entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
+   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM %s row %s',
+   entry.tablename,snapshot_row,snapshot_row,snapshot_source,predicate);
  END LOOP;
 END $$;
 DO $$ BEGIN
@@ -514,12 +539,27 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'upgrade_created_work_or_egress'; END IF;
 END $$;
 SQL
+  # 0298 is a required stop. Compare the intermediate database exactly above;
+  # only the second, explicitly reconciled upgrade reaches the dispatcher.
+  psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(false,true)' > "$proof_dir/upgrade-expected.jsonl"
+  psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(true,true)' > "$proof_dir/main-expected.jsonl"
   LINGGAN_INSIGHTS_M4=reconciled migrate > "$proof_dir/upgrade-m4.log" 2>&1
+  psql_in_container > "$proof_dir/dispatch-cutover.log" 2>&1 <<'SQL'
+DO $$ BEGIN
+ IF EXISTS(SELECT FROM pg_trigger WHERE tgname IN
+  ('linggan_topic_g4_assignment_ready','linggan_topic_g4_definition_changed','linggan_topic_g4_binding_changed'))
+  OR to_regprocedure('linggan_topic_g4_enqueue(uuid)') IS NOT NULL
+  OR to_regclass('linggan_topic_g4_work_queue') IS NULL
+  OR EXISTS(SELECT FROM insights_research_dispatch_approval)
+  OR EXISTS(SELECT FROM insights_research_dispatch_job)
+ THEN RAISE EXCEPTION 'single_research_dispatch_cutover_incomplete'; END IF;
+END $$;
+SQL
   migrate > "$proof_dir/upgrade-repeat.log" 2>&1
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot()' > "$proof_dir/upgrade-repeat.jsonl"
-  cmp "$proof_dir/upgrade-after.jsonl" "$proof_dir/upgrade-repeat.jsonl"
+  cmp "$proof_dir/upgrade-expected.jsonl" "$proof_dir/upgrade-repeat.jsonl"
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(true)' > "$proof_dir/main-repeat.jsonl"
-  cmp "$proof_dir/main-before.jsonl" "$proof_dir/main-repeat.jsonl"
+  cmp "$proof_dir/main-expected.jsonl" "$proof_dir/main-repeat.jsonl"
   [[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == "$expected_head" ]] || exit 1
   python3 - "$proof_dir/result.json" <<'PY'
 import json,sys

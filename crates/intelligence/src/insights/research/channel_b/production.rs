@@ -33,48 +33,96 @@ pub async fn dispatch_tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<
             profiles: None,
         };
         for unit in plan_in(&mut tx, scope, stage, ORIGIN).await? {
-            let mut item = tx.begin().await?;
-            let id = register_in(&mut item, &unit, ORIGIN).await?;
-            if !unit.fits {
-                store::finish_unit_in(&mut item, id, Some("input_over_limit")).await?;
-                item.commit().await?;
-                continue;
-            }
-            let need = &unit.targets[0].need;
-            let request = unit.request;
-            let sources: Vec<_> = unit.targets.iter().map(|target| {
-                let need = &target.need;
-                json!({"needRef": need.id, "sourceRef": need.source, "parentSourceRef": need.parent_source()})
-            }).collect();
-            let job = Job {
-                job_ref: id,
-                lane: stage.dispatch_lane(),
-                domain: need.domain,
-                work: need.work,
-                policy_revision: i64::from(need.policy_revision),
-                fingerprint: unit.fingerprint,
-                method: stage.method().into(),
-                system: request.system.into(),
-                prompt: format!("{}\n\n{}", request.instruction, request.payload),
-                schema: ResponseSchema {
-                    name: match stage {
-                        Stage::Comment => "insights_comment_unit",
-                        Stage::Discovery => "insights_comment_discovery",
-                    }
-                    .into(),
-                    schema: request.schema,
-                },
-                evidence: json!({"targets": sources}),
-            };
-            if dispatch::enqueue_in(&mut item, &job).await?.is_some() {
-                item.commit().await?;
-            } else {
-                item.rollback().await?;
+            for unit in filter_contacts(&mut tx, stage, unit).await? {
+                let mut item = tx.begin().await?;
+                let id = register_in(&mut item, &unit, ORIGIN).await?;
+                if !unit.fits {
+                    store::finish_unit_in(&mut item, id, Some("input_over_limit")).await?;
+                    item.commit().await?;
+                    continue;
+                }
+                let need = &unit.targets[0].need;
+                let request = unit.request;
+                let sources: Vec<_> = unit.targets.iter().map(|target| {
+                    let need = &target.need;
+                    json!({"needRef": need.id, "sourceRef": need.source, "parentSourceRef": need.parent_source()})
+                }).collect();
+                let job = Job {
+                    job_ref: id,
+                    lane: stage.dispatch_lane(),
+                    domain: need.domain,
+                    work: need.work,
+                    policy_revision: i64::from(need.policy_revision),
+                    fingerprint: unit.fingerprint,
+                    method: stage.method().into(),
+                    system: request.system.into(),
+                    prompt: format!("{}\n\n{}", request.instruction, request.payload),
+                    schema: ResponseSchema {
+                        name: match stage {
+                            Stage::Comment => "insights_comment_unit",
+                            Stage::Discovery => "insights_comment_discovery",
+                        }
+                        .into(),
+                        schema: request.schema,
+                    },
+                    evidence: json!({"targets": sources}),
+                };
+                if dispatch::enqueue_in(&mut item, &job).await?.is_some() {
+                    item.commit().await?;
+                } else {
+                    item.rollback().await?;
+                }
             }
         }
         tx.commit().await?;
     }
     Ok(completed)
+}
+
+// Keep unrelated targets in the same packet eligible. The original
+// quotation remains local and is never edited to satisfy the check.
+async fn filter_contacts(
+    tx: &mut Transaction<'_, Postgres>,
+    stage: Stage,
+    unit: super::packet::Unit,
+) -> sqlx::Result<Vec<super::packet::Unit>> {
+    if !unit
+        .targets
+        .iter()
+        .any(|target| target.needs_contact_review(stage))
+    {
+        return Ok(vec![unit]);
+    }
+    let (held, allowed): (Vec<_>, Vec<_>) = unit
+        .targets
+        .into_iter()
+        .partition(|target| target.needs_contact_review(stage));
+    for blocked in super::packet::split(stage, held) {
+        let id = register_in(tx, &blocked, ORIGIN).await?;
+        if blocked.fits {
+            for target in &blocked.targets {
+                store::finish_target_in(
+                    tx,
+                    id,
+                    target.need.id,
+                    &TargetResult::withheld("contact_review_required"),
+                    None,
+                )
+                .await?;
+            }
+        }
+        store::finish_unit_in(
+            tx,
+            id,
+            Some(if blocked.fits {
+                "contact_review_required"
+            } else {
+                "input_over_limit"
+            }),
+        )
+        .await?;
+    }
+    Ok(super::packet::split(stage, allowed))
 }
 
 /// Recheck all inputs before the shared executor can send a packet.

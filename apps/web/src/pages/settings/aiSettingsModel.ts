@@ -2,6 +2,11 @@ import { ApiError, isRecord } from '../../shared/api';
 
 export const CREATOR_RESEARCH_GUIDANCE = '可在作品与作者详情发起研究';
 
+export const INSIGHTS_RESEARCH_TASKS: ReadonlySet<string> = new Set([
+  'content_understanding_deep', 'comment_understanding', 'topic_research',
+]);
+
+
 type Decoder<T> = (value: unknown) => T;
 type Fields = Record<string, Decoder<unknown>>;
 type Decoded<S extends Fields> = { [K in keyof S]: ReturnType<S[K]> };

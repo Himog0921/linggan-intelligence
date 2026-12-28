@@ -1,10 +1,7 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
 use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
 use crate::{
-    ai_foundation::{
-        TaskKey, batch_store::InputRef,
-        comment_understanding::consolidation_queue::ConsolidationMode,
-    },
+    ai_foundation::{TaskKey, batch_store::InputRef},
     model_secrets::ModelSecretStore,
     model_worker_drain::ModelWorkerDrain,
     pi_adapter::PiAdapter,
@@ -15,17 +12,10 @@ use linggan_storage_postgres::Database;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
-    sync::watch,
     task::JoinSet,
     time::{Instant, MissedTickBehavior},
 };
 use uuid::Uuid;
-mod comment_problem_consolidation;
-#[cfg(test)]
-pub(crate) use comment_problem_consolidation::execute as execute_comment_problem_consolidation;
-mod comment_understanding;
-mod content_understanding;
-mod content_understanding_deep;
 mod creator_account_research;
 mod creator_research;
 mod insights_research;
@@ -33,10 +23,6 @@ mod operating_direction;
 mod ops_title_label;
 mod research_call;
 mod returned;
-mod topic_assignment_unit;
-mod topic_g4;
-mod topic_research;
-mod topic_work_research_points;
 mod work_comparison;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,38 +57,6 @@ pub async fn run(
             "ai_executor",
         ));
     }
-    let g4_selection = (!selected_collection_run::configured())
-        .then(topic_g4::configured)
-        .flatten();
-    let g4_canary = !selected_collection_run::configured()
-        && std::env::var("LINGGAN_G4_SHARED_CANARY").is_ok_and(|value| value == "1");
-    let g4_idle = if g4_selection.is_some() || g4_canary {
-        let (ready, idle) = watch::channel(false);
-        let (g4_db, g4_adapter, g4_drain) = (
-            db.dedicated(2, Duration::from_secs(2)),
-            adapter.clone(),
-            drain.clone(),
-        );
-        readiness.spawn(async move {
-            if g4_canary {
-                if !topic_g4::canary(g4_adapter.clone(), idle.clone(), g4_drain.clone()).await {
-                    return;
-                }
-                if !topic_g4::wait_for_activation(&g4_drain).await {
-                    return;
-                }
-            }
-            if let Some(selection) = g4_selection
-                && let Err(error) =
-                    topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await
-            {
-                eprintln!("topic G4 shared queue deferred: {error}");
-            }
-        });
-        Some(ready)
-    } else {
-        None
-    };
     let mut work = JoinSet::new();
     work.spawn(async move {
         work_loop(
@@ -112,7 +66,6 @@ pub async fn run(
             secrets,
             adapter,
             work_drain,
-            g4_idle,
         )
         .await
     });
@@ -156,57 +109,25 @@ async fn work_loop(
     secrets: Arc<dyn ModelSecretStore>,
     adapter: PiAdapter,
     drain: ModelWorkerDrain,
-    g4_idle: Option<watch::Sender<bool>>,
 ) -> Result<(), ExecutorError> {
     let mut tasks = JoinSet::new();
-    let mut corpus_jobs = JoinSet::new();
-    corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), false));
-    corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), true));
-    let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
-    let mut vector_jobs = JoinSet::new();
     let mut failure = None;
     let mut poll = tokio::time::interval(Duration::from_millis(200));
     poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut recovery = Instant::now();
     let mut automation_scan = Instant::now();
     let scoped = selected_collection_run::configured();
-    let (consolidation_mode, pilot_batch) = match ConsolidationMode::configured() {
-        ConsolidationMode::Normal => ("normal", None),
-        ConsolidationMode::Pilot(batch) => ("pilot", Some(batch)),
-        ConsolidationMode::Invalid => ("invalid", None),
-    };
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "event":"comment_consolidation_mode", "instanceRef":fence.instance_ref(),
-            "processId":std::process::id(), "mode":consolidation_mode, "researchBatchRef":pilot_batch,
-        })
-    );
     let lens_enabled = !scoped && crate::ops_content_lens::enabled_from_env();
     loop {
         if drain.is_requested() && tasks.is_empty() {
-            corpus_jobs.shutdown().await;
-            selection_jobs.shutdown().await;
             lens_jobs.shutdown().await;
             return failure.map_or(Ok(()), Err);
         }
         tokio::select! {
-            result=corpus_jobs.join_next(),if !corpus_jobs.is_empty()=>{
-                if let Some(Err(error)) = result {
-                    eprintln!("corpus automation scan interrupted: {error}");
-                    failure.get_or_insert(ExecutorError::TaskFailed);
-                    drain.request();
-                }
-            },
             result=lens_jobs.join_next(),if !lens_jobs.is_empty()=>{
                 if let Some(Err(error))=result {
                     eprintln!("content lens refresh interrupted: {error}");
-                }
-            },
-            result=selection_jobs.join_next(),if !selection_jobs.is_empty()=>{
-                if let Some(Err(error))=result {
-                    eprintln!("comment research selection scan interrupted: {error}");
                 }
             },
             result=tasks.join_next(),if !tasks.is_empty()=>{
@@ -227,104 +148,17 @@ async fn work_loop(
                             }
                         });
                     }
-                    if selection_jobs.is_empty() {
-                        let selection_db = db.clone();
-                        selection_jobs.spawn(async move {
-                            if let Err(error) = crate::ai_foundation::comment_understanding::automation::tick(&selection_db).await {
-                                eprintln!("comment research selection scan deferred: {error}");
-                            }
-                        });
-                    }
-                    if let Err(error) = crate::ai_foundation::comment_understanding::consolidation_queue::tick(db).await {
-                        eprintln!("comment consolidation scan deferred: {error}");
-                    }
-                    maintain_vectors(&mut vector_jobs, db, &adapter); automation_scan = Instant::now() + Duration::from_secs(5);
+                    automation_scan = Instant::now() + Duration::from_secs(5);
                 }
-                if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,lens_enabled).await{
+                if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery).await{
                     failure.get_or_insert(error);drain.request();
                 }
-                if let Some(g4_idle) = &g4_idle {
-                    reap_vector_jobs(&mut vector_jobs);
-                    let idle = tasks.is_empty() && vector_jobs.is_empty() && !drain.is_requested();
-                    g4_idle.send_if_modified(|last| {
-                        let changed = *last != idle;
-                        *last = idle;
-                        changed
-                    });
-                }
+
             }
         }
     }
 }
 
-/// One bounded definition-vector maintenance step at a time, off the work loop: a cold local
-/// runtime must not delay claims, and research items never fill vectors themselves. A step
-/// still running when the loop returns is aborted with its `JoinSet`. The runtime process is
-/// held outside the adapter's shared slot during each request, so an aborted request drops it
-/// and the process is killed (`kill_on_drop`); the next request starts a fresh one. A call
-/// charged before the abort simply has no outcome.
-fn reap_vector_jobs(jobs: &mut JoinSet<()>) {
-    while let Some(result) = jobs.try_join_next() {
-        if let Err(error) = result {
-            eprintln!("comment definition vector maintenance interrupted: {error}");
-        }
-    }
-}
-
-fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
-    reap_vector_jobs(jobs);
-    if !jobs.is_empty() {
-        return;
-    }
-    let (db, adapter) = (db.clone(), adapter.clone());
-    jobs.spawn(async move {
-        match crate::ai_foundation::comment_understanding::vector::maintain(&db, &adapter).await {
-            Ok(Some((domain, fill))) if fill.rejected > 0 => eprintln!(
-                "{}",
-                serde_json::json!({
-                    "event": "comment_definition_vector_rejected",
-                    "domainRef": domain,
-                    "rejected": fill.rejected,
-                    "computed": fill.computed,
-                    "modelRevision": adapter.wemm_revision(),
-                })
-            ),
-            Ok(_) => {}
-            Err(error) => eprintln!("comment definition vector maintenance deferred: {error}"),
-        }
-    });
-}
-
-/// Source reads may take longer than the dispatch poll. Keep the reconciliation
-/// cursors independently, so an expensive topic scan cannot delay the next L1 tick.
-async fn scan_corpus_automation(db: Database, drain: ModelWorkerDrain, topics: bool) {
-    let mut stopping = drain.subscribe();
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
-    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut topic_cursor = None;
-    let mut understanding_cursor = None;
-    while !drain.is_requested() {
-        tokio::select! {
-            biased;
-            _ = stopping.changed() => break,
-            _ = tick.tick() => {}
-        }
-        if topics {
-            if let Err(error) =
-                crate::ai_foundation::topic_research_automation::tick(&db, &mut topic_cursor).await
-            {
-                eprintln!("topic automation scan deferred: {error}");
-            }
-        } else if let Err(error) = crate::ai_foundation::content_understanding::automation_tick(
-            &db,
-            &mut understanding_cursor,
-        )
-        .await
-        {
-            eprintln!("content understanding automation scan deferred: {error}");
-        }
-    }
-}
 async fn fill_slots(
     db: &Database,
     fence: super::ExecutorFence,
@@ -334,11 +168,11 @@ async fn fill_slots(
     adapter: &PiAdapter,
     drain: &ModelWorkerDrain,
     recovery: &mut Instant,
-    lens_enabled: bool,
 ) -> Result<(), ExecutorError> {
     let recovering = Instant::now() >= *recovery;
     if recovering {
         queue::recover_expired(db, fence).await?;
+        queue::retire_legacy_research(db, fence).await?;
         *recovery = Instant::now() + Duration::from_secs(5);
     }
     while tasks.len() < concurrency as usize && !drain.is_requested() {
@@ -347,7 +181,7 @@ async fn fill_slots(
             tasks.spawn(async move { returned::publish(&db, &claimed, receipt).await });
             continue;
         }
-        let claimed = match queue::claim_with_lens(db, fence, lens_enabled).await {
+        let claimed = match queue::claim_next(db, fence).await {
             Err(ExecutorError::FenceLost) if drain.is_requested() => {
                 fence.begin(db, false).await?.commit().await?;
                 break;
@@ -364,20 +198,10 @@ async fn fill_slots(
             if matches!(item.input, InputRef::InsightsResearch { .. }) {
                 return insights_research::execute(&db, &item, secrets.as_ref(), &adapter).await;
             }
-            if topic_research::retire_queued_author_v6(&db, &item).await? {
-                return Ok(());
-            }
             if let Err(error) = super::budget::preflight(&db, &item).await {
                 return super::preparation::handle(&db, &item, error).await;
             }
             match item.task_key {
-                TaskKey::ContentUnderstanding => {
-                    content_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::ContentUnderstandingDeep => {
-                    content_understanding_deep::execute(&db, &item, secrets.as_ref(), &adapter)
-                        .await
-                }
                 TaskKey::ModelProbe => {
                     probe::execute_probe(&db, &item, secrets.as_ref(), &adapter).await
                 }
@@ -396,36 +220,8 @@ async fn fill_slots(
                 TaskKey::OpsTitleLabel => {
                     ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                TaskKey::CommentProblemConsolidation => {
-                    let mode = ConsolidationMode::configured();
-                    comment_problem_consolidation::execute(
-                        &db,
-                        &item,
-                        secrets.as_ref(),
-                        &adapter,
-                        mode,
-                    )
-                    .await
-                }
-                TaskKey::CommentUnderstanding => {
-                    comment_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
                 TaskKey::CreatorAccountResearch | TaskKey::CreatorResearch => {
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::TopicWorkResearchPoints => {
-                    topic_work_research_points::execute(&db, &item, secrets.as_ref(), &adapter)
-                        .await
-                }
-                TaskKey::TopicResearch => {
-                    if matches!(
-                        &item.input,
-                        super::super::batch_store::InputRef::TopicAssignmentUnit { .. }
-                    ) {
-                        topic_assignment_unit::execute(&db, &item, secrets.as_ref(), &adapter).await
-                    } else {
-                        topic_research::execute(&db, &item, secrets.as_ref(), &adapter).await
-                    }
                 }
                 _ => Err(ExecutorError::Invalid),
             }

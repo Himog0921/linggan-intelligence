@@ -1,5 +1,5 @@
 //! Read the original research producers and their published results at current material identity.
-use super::{FoundationError, METHOD, Packet, Receipt, deep, deep_manifest, generate_deep, source};
+use super::{FoundationError, METHOD, Packet, deep, deep_manifest, source};
 use serde_json::Value;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +9,7 @@ pub(crate) use super::deep_v2::{answers_question, reusable_expression_text};
 pub(crate) use deep_manifest::{SubQuestion, default_sub_questions};
 
 pub(crate) const CORE_METHOD: &str = METHOD;
-pub(crate) const DEEP_METHOD: &str = generate_deep::METHOD;
+pub(crate) const DEEP_METHOD: &str = "content-understanding.l2.model.v2";
 
 pub(crate) struct Attempt {
     pub request: Uuid,
@@ -40,14 +40,7 @@ impl Attempt {
         matches!(self.state.as_str(), "pending" | "running")
     }
 
-    fn reused(&self) -> Receipt {
-        Receipt {
-            request_ref: self.request,
-            batch_ref: self.batch,
-            item_ref: self.item,
-            reused: true,
-        }
-    }
+
 }
 
 pub(crate) struct CoreSupply {
@@ -486,44 +479,4 @@ pub(crate) async fn historical_deep(
         });
     }
     Ok((supplies, incompatible))
-}
-
-pub(super) async fn automatic_deep_reuse(
-    tx: &mut Transaction<'_, Postgres>,
-    domain: Uuid,
-    core: Uuid,
-    request: &DeepRequest<'_>,
-    basis: &Value,
-    manifest: &Value,
-) -> Result<Option<Receipt>, FoundationError> {
-    let questions = request.questions;
-    let attempts = stored_deep(tx, domain, core, request, basis, manifest).await?;
-    if let Some(found) = attempts.iter().find(|result| {
-        questions
-            .iter()
-            .all(|question| result.status(question) == Some("answered"))
-    }) {
-        return Ok(Some(found.attempt.reused()));
-    }
-    if attempts
-        .iter()
-        .any(|result| result.attempt.reason.as_deref() == Some("ai_dispatch_unknown"))
-    {
-        return Err(FoundationError::AdmissionDenied(vec![
-            "ai_prior_dispatch_unresolved".into(),
-        ]));
-    }
-    if let Some(found) = attempts.iter().find(|result| {
-        result.attempt.in_flight() && questions.iter().all(|question| result.contains(question))
-    }) {
-        return Ok(Some(found.attempt.reused()));
-    }
-    if !attempts.is_empty() {
-        // A partial match has already been supplied, requested or attempted. The
-        // caller must replan the remaining questions instead of resending the group.
-        return Err(FoundationError::AdmissionDenied(vec![
-            "automatic_deep_questions_already_attempted".into(),
-        ]));
-    }
-    Ok(None)
 }

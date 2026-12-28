@@ -144,7 +144,6 @@ test('page-local UI changes avoid OCR and PostgreSQL proofs; shared and API chan
     ['apps/web/src/pages/corpus/evidence/DossierSections.tsx', ['web', 'web_real_chain']],
     ['apps/web/src/pages/corpus/evidence/DossierUnderstanding.tsx', ['web', 'web_real_chain']],
     ['apps/web/src/pages/insights/InsightsDetail.tsx', ['web', 'web_real_chain']],
-    ['apps/web/test/e2e/content-understanding-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/workbench-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/settings-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/ocr-recognition-real-chain.mjs', ['ocr_recognition', 'web']],
@@ -198,7 +197,6 @@ test('every current browser script has an explicit proof or manual-only classifi
     'ops-real-chain.mjs', 'research-dossier-v2.mjs', 'settings-real-chain.mjs',
     'settings-trials-real-chain.mjs', 'topics-real-chain.mjs', 'workbench-real-chain.mjs',
     'login-lifecycle.mjs', 'shell-layout.mjs', 'topic-workspace-real-chain.mjs',
-    'unified-research-real-chain.mjs', 'content-understanding-real-chain.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
   const webVisual = ['insights-discovery.mjs', 'insights-research.mjs', 'insights-materials.mjs'];
@@ -438,12 +436,14 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
 
 });
 
-test('content understanding Delivery runs synthetic persistence and the exact browser target', () => {
+test('Delivery exercises the current dossier browser, single dispatcher and retired write routes', () => {
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const service = runner.split('if [[ "${1:-}" == "--ai-service" ]]; then')[1]?.split('\n  fi')[0];
   assert.match(service, /cargo_proof -p linggan-intelligence --test content_understanding_executor_postgres --locked -- --ignored --nocapture/);
   const browser = runner.split('if [[ "${1:-}" == "--dossier-ui" ]]; then')[1]?.split('\nfi')[0];
-  assert.match(browser, /AI_FOUNDATION_PROOF_NODE=.*cargo_proof -p linggan-api --bin linggan-api local_web::content_understanding_browser_tests::content_understanding_real_browser_chain --locked -- --ignored --exact --nocapture/);
+  assert.match(service, /ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact/);
+  assert.match(browser, /cargo_proof -p linggan-api --bin linggan-api local_web::research_dossier_tests::browser::dossier_v2_browser_proof --locked -- --ignored --exact --nocapture/);
+  assert.match(browser, /cargo_proof -p linggan-api --bin linggan-api local_web::research_browser_tests::legacy_research_writes_are_unroutable --locked -- --exact --nocapture/);
   assert.doesNotMatch(runner, /content_understanding_authorized_single_live_chain/);
   assert.match(readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'), /test-research-dossier-postgres\.sh --ai-service/);
   assert.match(readFileSync(join(root, '.github/workflows/web-real-chain.yml'), 'utf8'), /test-research-dossier-postgres\.sh --dossier-ui/);
@@ -456,14 +456,26 @@ test('current OCR runner selects every declared current execution test without l
  assert.match(readFileSync(join(root,'.github/workflows/ocr-recognition.yml'),'utf8'),/test-ocr-recognition-postgres\.sh --browser/);
 });
 
-test('topic automation and Core consumption run topic and AI checks', () => {
+test('topic retirement and historical Core consumption run topic and AI checks', () => {
   for (const path of [
     'database/migrations/0200_topic_research_automation.sql',
     'crates/intelligence/src/topic_map_research/core_source.rs',
-    'crates/intelligence/src/ai_foundation/topic_research_automation/producer.rs',
-    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
+    'crates/intelligence/src/ai_foundation/topic_research_automation.rs',
+    'crates/intelligence/src/ai_foundation/executor/queue.rs',
+    'crates/intelligence/src/ai_foundation/executor/research_retirement_tests.rs',
   ]) {
     const result = selected([path]);
     for (const suite of ['ai', 'topic']) assert.ok(result.includes(suite), `${path}: ${suite}`);
+  }
+});
+
+test('deleting the former topic ordering SQL or fixture still requires topic and AI proofs', () => {
+  for (const removed of [
+    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
+    'crates/intelligence/tests/support/topic_resolution_order.rs',
+  ]) {
+    const result = selected([removed]);
+    assert.ok(result.includes('topic'), removed);
+    assert.ok(result.includes('ai'), removed);
   }
 });

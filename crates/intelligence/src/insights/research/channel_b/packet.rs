@@ -54,6 +54,21 @@ pub(super) struct Target {
 }
 
 impl Target {
+    pub(super) fn needs_contact_review(&self, stage: Stage) -> bool {
+        use super::super::dispatch::requires_contact_review;
+        let o = &self.observation;
+        match stage {
+            Stage::Discovery => requires_contact_review(&o.raw),
+            Stage::Comment => {
+                requires_contact_review(&o.cleaned.text)
+                    || (o.cleaned.state == "context"
+                        && o.parent
+                            .as_ref()
+                            .is_some_and(|p| requires_contact_review(&p.text)))
+            }
+        }
+    }
+
     pub fn ready(&self, stage: Stage) -> bool {
         stage == Stage::Discovery
             || self.observation.cleaned.state == "direct"
@@ -239,12 +254,14 @@ mod tests {
                 detail: Value::Null,
             },
             observation: Observation {
+                source_ref: Uuid::from_u128(2),
                 raw,
                 cleaned,
                 speaker: None,
                 parent_key: parent.map(|_| "parent".to_owned()),
                 parent: parent.map(clean),
                 parent_source: parent.map(|_| Uuid::from_u128(99)),
+                readable_parent_source: parent.map(|_| Uuid::from_u128(99)),
                 is_reply: parent.is_some(),
                 thread: "root".to_owned(),
             },

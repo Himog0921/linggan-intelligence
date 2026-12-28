@@ -117,7 +117,7 @@ fi
 build_dir="${support_dir}/runtime-build"
 build_log="${build_dir}/sync-build.log"
 build_manifest="${build_dir}/release-build-manifest.json"
-release_binaries=(lgi linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe linggan-topic-g4-shadow)
+release_binaries=(lgi linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe)
 mkdir -p "$build_dir"
 
 verify_release_build_manifest() {
@@ -211,7 +211,7 @@ else
   rm -f -- "$build_manifest"
   print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
   log "构建 revision ${current}（完整输出：${build_log}）"
-  if ! cargo build --release --quiet --bin lgi --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe --bin linggan-topic-g4-shadow \
+  if ! cargo build --release --quiet --bin lgi --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe \
        >>"$build_log" 2>&1; then
     log "构建失败；最近 20 行如下，完整输出见 ${build_log}"
     tail -n 20 "$build_log" | while IFS= read -r line; do log "  ${line}"; done

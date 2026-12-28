@@ -234,11 +234,18 @@ LINGGAN_RUNTIME_TARGET_REVISION="$target_revision" LINGGAN_RUNTIME_SOURCE_DIR="$
 # Only a successfully built release becomes the restart target. The write is atomic.
 python3 "$ai_guard" pin "$support_dir/runtime-target-revision" "$target_revision"
 
+# The prior G4 job was included in runtime_stop_all. Remove its launch definition so a
+# new login cannot restart it, and remove the old build output from the installed runtime.
+rm -f -- "$agents_dir/com.linggan-intelligence.topic-g4-shadow.plist" \
+  "$runtime_dir/target/release/linggan-topic-g4-shadow" \
+  "$runtime_dir/target/release/linggan-comment-definition-vectors" \
+  "$runtime_dir/target/release/content_understanding_recovery"
+
 write_plist local-runtime linggan-api          api           "$runtime_port"
 write_plist patrol-worker linggan-worker       worker
 write_plist media-worker  linggan-media-worker media-worker
 write_plist ai-executor   linggan-ai-worker    ai-worker
-write_plist topic-g4-shadow linggan-topic-g4-shadow topic-g4-shadow
+
 
 log "配置更新完成；已启用服务固定到 $target_revision，禁用状态保持。"
 log "若有未应用的迁移，服务会拒绝启动。按手册排空后，对 Compose 使用 migrate，对外置运行库使用 migrate-external。"

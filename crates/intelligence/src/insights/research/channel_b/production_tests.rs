@@ -49,6 +49,15 @@ const LATE: &str = "今天我先请孩子说出题目要找的量。";
 #[ignore = "requires isolated PostgreSQL with PGVector and the local Pi adapter"]
 async fn production_comments_publish_current_materials_topics_and_receipts() {
     let sample = Sample::prepare().await;
+    comment(
+        &sample.db,
+        "contact",
+        "我家孩子换成分段核对清单后能独立写完作业了，详情联系 12345678901。",
+        "reader-8",
+        INITIAL,
+    )
+    .await;
+    sync(&sample.db).await;
     let endpoint = ReplyEndpoint::start().await;
     let (mut owner, adapter, approval) = sample.approve(&endpoint.url).await;
     let fence = owner.fence();
@@ -57,6 +66,30 @@ async fn production_comments_publish_current_materials_topics_and_receipts() {
             .check_partial_results(fence, &adapter, &endpoint)
             .await;
         settle_both_stages(&sample.db, fence, &adapter).await;
+        assert_eq!(jobs(&sample.db).await, 2, "no retry after subsequent ticks");
+        sqlx::query("UPDATE insights_research_dispatch_approval SET stopped_at=clock_timestamp(),stopped_by=$2,stop_reason='重试前明确重新批准' WHERE approval_ref=$1")
+            .bind(approval).bind(sample.viewer.member).execute(sample.db.pool()).await.unwrap();
+        let approval = approve(
+            &sample.db,
+            fixture::D,
+            &[sample.work],
+            0,
+            100_000_000_000,
+            &[
+                (Lane::CommentUnit, Stage::Comment.method()),
+                (Lane::CommentDiscovery, Stage::Discovery.method()),
+            ],
+        )
+        .await;
+        maintain(&sample.db, Some(fixture::D)).await.unwrap();
+        assert_eq!(
+            jobs(&sample.db).await,
+            3,
+            "only known failure may enter a new approval"
+        );
+        settle_both_stages(&sample.db, fence, &adapter).await;
+        assert_eq!(number(&sample.db,"SELECT count(*) FROM insights_comment_b_unit_target WHERE reason='contact_review_required' AND state='withheld'").await,1);
+        assert_eq!(number(&sample.db,"SELECT count(*) FROM insights_research_dispatch_job WHERE user_prompt LIKE '%12345678901%'").await,0);
         let topic = sample.check_publication().await;
         sample.check_recapture(topic).await;
         sample.check_context_and_withdrawal(fence, &adapter).await;
@@ -203,17 +236,17 @@ impl Sample {
         assert_eq!(
             states(db, "comment").await,
             vec![
+                ("contact".into(), "withheld".into()),
                 ("lead".into(), "accepted".into()),
                 ("needs_context".into(), "needs_context".into()),
                 ("retry".into(), "failed".into()),
-                ("retry".into(), "running".into()),
                 ("revoked".into(), "withheld".into()),
             ]
         );
         assert_eq!(
             jobs(db).await,
-            3,
-            "only failed target and accepted lead's discovery are queued"
+            2,
+            "only accepted lead discovery, no failed target repack"
         );
     }
 

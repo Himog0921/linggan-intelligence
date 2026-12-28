@@ -2,7 +2,7 @@
 use super::{
     TaskKey,
     store::{Command, FoundationError, valid_reason},
-    task_config::{advance_setting, lock_setting},
+    task_config::{advance_setting, check_method_editable, lock_setting},
 };
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,7 @@ pub async fn switch_skill(
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
+    check_method_editable(&mut command.tx, request.task_key).await?;
     let current = lock_setting(
         &mut command.tx,
         request.task_key,
@@ -107,6 +108,7 @@ pub async fn activate_skill(
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
+    check_method_editable(&mut command.tx, request.task_key).await?;
     let current_config = lock_setting(
         &mut command.tx,
         request.task_key,

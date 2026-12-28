@@ -1,7 +1,6 @@
 use crate::ai_foundation::transport::ResponseSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::context::Frame;
 
@@ -25,7 +24,7 @@ pub(super) enum Outcome {
 #[serde(deny_unknown_fields)]
 pub(super) struct Task {
     pub disposition: Disposition,
-    pub match_id: Option<Uuid>,
+    pub match_id: Option<String>,
     pub frame: Frame,
     pub citations: Vec<Citation>,
     pub reason: String,

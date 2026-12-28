@@ -195,6 +195,8 @@ async fn service_refuses_missing_or_different_migration_before_acquiring_an_inst
         "0140_ai_gen1_writing",
         "0146_research_dossier_v2",
         "0148_dossier_consumer_contracts",
+        "0310_insights_continuous_research",
+        "0311_insights_single_dispatch",
     ] {
         let expected: String = sqlx::query_scalar("DELETE FROM linggan_local_schema_migration WHERE migration_id=$1 RETURNING migration_sha256")
             .bind(migration).fetch_one(db.pool()).await.unwrap();
@@ -477,40 +479,4 @@ async fn service_heartbeat_wait_cannot_suspend_the_claim_transaction_that_releas
         .await
         .unwrap();
     assert_eq!(calls, 0);
-}
-
-#[tokio::test]
-#[ignore = "disposable PostgreSQL proof only"]
-async fn l1_and_topic_scans_make_independent_progress() {
-    let db = fixture::db("independent_corpus_scans").await;
-    let mut locks = db.pool().begin().await.unwrap();
-    // Observe both real scans while their respective candidate queries are deliberately held.
-    sqlx::query("LOCK TABLE linggan_topic_research_result, linggan_content_understanding_automation IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *locks).await.unwrap();
-    let drain = ModelWorkerDrain::new();
-    let worker = tokio::spawn(service::run(
-        db.clone(), "independent-corpus-scans", 4, Arc::new(SyntheticModelSecrets),
-        adapter(), drain.clone(),
-    ));
-    let observed = tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            sqlx::query("SELECT pg_stat_clear_snapshot()").execute(&mut *locks).await.unwrap();
-            let independent: bool = sqlx::query_scalar("SELECT count(DISTINCT l.pid)=2 AND count(DISTINCT l.relation)=2
-                FROM pg_locks l JOIN pg_stat_activity a USING(pid)
-                WHERE NOT l.granted AND l.locktype='relation' AND a.datname=current_database()
-                  AND l.relation IN ('linggan_topic_research_result'::regclass,
-                                     'linggan_content_understanding_automation'::regclass)")
-                .fetch_one(&mut *locks).await.unwrap();
-            if independent { break; }
-            tokio::time::sleep(Duration::from_millis(40)).await;
-        }
-    }).await;
-    if observed.is_err() {
-        let blocked: Vec<String> = sqlx::query_scalar("SELECT left(a.query,1000) FROM pg_stat_activity a WHERE a.datname=current_database() AND a.wait_event_type='Lock'")
-            .fetch_all(&mut *locks).await.unwrap();
-        panic!("both candidate scans must reach PostgreSQL independently; waiting {blocked:?}, worker finished {}", worker.is_finished());
-    }
-    locks.rollback().await.unwrap();
-    drain.request();
-    worker.await.unwrap().unwrap();
 }

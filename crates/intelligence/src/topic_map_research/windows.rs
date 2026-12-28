@@ -1,8 +1,12 @@
 //! Complete, stable Unicode windows with explicit roles and frozen source manifests.
 pub(crate) use super::identity::input_identity;
 pub(super) use super::identity::origin_id;
+#[cfg(test)]
 use super::identity::{domain_identity, fragment_reference, role_identity};
-use super::{INPUT_CONTRACT, PARENT_CONTEXT_FIELD, ResearchInput};
+use super::{PARENT_CONTEXT_FIELD, ResearchInput};
+#[cfg(test)]
+use super::INPUT_CONTRACT;
+#[cfg(test)]
 use crate::topic_map_research_analysis::METHOD_VERSION;
 use linggan_evidence::creator_discovery::{self, Fragment};
 use serde_json::{Value, json};
@@ -93,6 +97,7 @@ pub(crate) fn selected_comment_study(
 
 /// A whole note is the minimum author context. Comments are grouped by explicit
 /// voice count, retaining every selected comment and its complete parents.
+#[cfg(test)]
 pub(crate) fn research_windows(input: &ResearchInput) -> Vec<ResearchInput> {
     let author: Vec<_> = input
         .fragments
@@ -139,6 +144,7 @@ pub(crate) fn research_window_count(input: &ResearchInput) -> usize {
         .div_ceil(3)
 }
 
+#[cfg(test)]
 fn chars(fragments: &[Fragment]) -> usize {
     fragments.iter().map(|f| f.text.chars().count()).sum()
 }
@@ -150,6 +156,7 @@ fn is_comment(fragment: &Fragment) -> bool {
     )
 }
 
+#[cfg(test)]
 fn range_origin(input: &ResearchInput, fragment: &Fragment) -> String {
     input.coverage["fragmentOrigins"]
         .get(&fragment.fragment_id)
@@ -164,6 +171,7 @@ fn range_origin(input: &ResearchInput, fragment: &Fragment) -> String {
         .to_owned()
 }
 
+#[cfg(test)]
 fn comment_context(input: &ResearchInput, evidence: &[Fragment]) -> Vec<Fragment> {
     let mut context = Vec::new();
     let mut parent_ids = BTreeSet::new();
@@ -195,6 +203,7 @@ fn comment_context(input: &ResearchInput, evidence: &[Fragment]) -> Vec<Fragment
     context
 }
 
+#[cfg(test)]
 fn source_window(
     input: &ResearchInput,
     evidence: Vec<Fragment>,
@@ -261,6 +270,7 @@ fn source_window(
     window
 }
 
+#[cfg(test)]
 fn identify_window(window: &mut ResearchInput) {
     window.role_metadata["authorTextAvailable"] = json!(!window.work.fragments.is_empty());
     window.role_metadata["commentOnly"] = json!(window.work.fragments.is_empty());
@@ -324,6 +334,7 @@ pub(crate) fn with_comparison_context(
     input
 }
 
+#[cfg(test)]
 pub(crate) fn reference_manifest(input: &ResearchInput) -> Value {
     let scope: Vec<_> = std::iter::once(input.work.work_ref)
         .chain(input.context_work_refs.iter().copied())
@@ -337,17 +348,4 @@ pub(crate) fn reference_manifest(input: &ResearchInput) -> Value {
         "roleIdentity":role_identity(input),"topics":[],"commentStudy":input.comment_study,
         "roleMetadata":input.role_metadata,"coverage":input.coverage,
         "fragments":input.fragments.iter().map(|f|fragment_reference(input,f)).collect::<Vec<_>>()})
-}
-
-/// Preserve the old manifest and hash recipe for v6 while binding new author
-/// windows to the separate v7 assignment method.
-pub(crate) fn author_assignment_manifest(input: &ResearchInput) -> Value {
-    use crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD;
-    let mut manifest = reference_manifest(input);
-    manifest["methodVersion"] = json!(AUTHOR_ASSIGNMENT_METHOD);
-    manifest["inputHash"] = json!(super::identity::input_identity_for(
-        input, super::CORE_INPUT_CONTRACT, AUTHOR_ASSIGNMENT_METHOD,
-    ));
-    manifest["coverage"]["assignmentMethodVersion"] = json!(AUTHOR_ASSIGNMENT_METHOD);
-    manifest
 }

@@ -113,13 +113,13 @@ async fn frame_for(
     task: &Task,
     current: &[context::Topic],
 ) -> sqlx::Result<Option<(Frame, Uuid)>> {
-    if let Some(id) = task.match_id {
-        let Some(approved) = job.topics.iter().find(|topic| topic.topic_ref == id) else {
+    if let Some(alias) = task.match_id.as_deref() {
+        let Some(approved) = context::match_alias(&job.topics, alias) else {
             return Ok(None);
         };
         return Ok(current
             .contains(approved)
-            .then(|| (approved.frame.clone(), id)));
+            .then(|| (approved.frame.clone(), approved.topic_ref)));
     }
     let identity: Option<Uuid> = sqlx::query_scalar("SELECT insights_reading_task_topic($1,$2)")
         .bind(domain)

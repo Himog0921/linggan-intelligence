@@ -41,6 +41,7 @@ function loginError(error: unknown) {
   if (!(error instanceof ApiError)) return '暂时无法完成登录，请重试。';
   if (error.failure.kind === 'network') return '登录结果未确认。请检查网络后使用相同凭据重试。';
   if (error.failure.kind === 'invalid_response') return '登录服务返回了无法验证的响应，请稍后重试。';
+  if (error.failure.status === 403) return '服务拒绝登录请求（HTTP 403）。请确认使用工作台登录入口，并把出现时间告知管理员以便核对请求记录。';
   if (error.failure.status === 401) return '邮箱或密码不正确，或账号已停用。';
   if (error.failure.status === 429) return '连续登录失败次数过多，请约 15 分钟后再试；忘记密码请联系管理员生成重设链接。';
   if (error.failure.status === 503) return '登录服务暂不可用，请稍后重试。';

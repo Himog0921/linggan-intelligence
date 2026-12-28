@@ -131,13 +131,14 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   if [[ "${1:-}" == "--topic-executor" ]]; then
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test topic_research_executor_postgres --locked -- --ignored --nocapture
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test research_transport_postgres --locked -- --ignored --nocapture
-    cargo_proof -p linggan-intelligence --lib --locked selected_collection_claim_skips_backlog_and_survives_worker_restart -- --ignored --nocapture
-    cargo_proof -p linggan-intelligence --lib --locked topic_preparation_keeps_only_the_locked_claim_alive_before_dispatch -- --ignored --nocapture
+    cargo_proof -p linggan-intelligence --lib --locked ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact --nocapture
+    cargo_proof -p linggan-api --bin linggan-api --locked local_web::research_browser_tests::legacy_research_writes_are_unroutable -- --exact --nocapture
     echo "Topic research executor proof passed"
     exit 0
   fi
   if [[ "${1:-}" == "--comment-executor" ]]; then
-    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --lib --locked -- --ignored --nocapture --test-threads=1 comment_understanding::execution_tests
+    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --lib --locked -- --ignored --nocapture --test-threads=1 insights::research::channel_b::production_tests::
+    cargo_proof -p linggan-intelligence --lib --locked ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact --nocapture
     echo "Comment research executor proof passed"
     exit 0
   fi
@@ -148,7 +149,8 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   fi
   if [[ "${1:-}" == "--research-methods" ]]; then
     cargo_proof -p linggan-intelligence --test ai_foundation_postgres research_methods_are_editable_and_switching_never_dispatches --locked -- --ignored --nocapture
-    echo "Pending research method settings proof passed"
+    cargo_proof -p linggan-intelligence --test ai_foundation_postgres fixed_and_retired_research_methods_keep_history_without_binding_writes --locked -- --ignored --nocapture
+    echo "Current creator editing and fixed research method governance proofs passed"
     exit 0
   fi
   if [[ "${1:-}" == "--ai-retirement" ]]; then
@@ -185,7 +187,7 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test ai_foundation_postgres executor_probe:: --locked -- --ignored --nocapture
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test ai_executor_service_postgres --locked -- --ignored --nocapture
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-worker --test ai_worker_contract --locked -- --include-ignored --nocapture
-    cargo_proof -p linggan-intelligence --lib --locked ai_foundation::executor::queue::selected_collection_tests:: -- --ignored --nocapture
+    cargo_proof -p linggan-intelligence --lib --locked ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact --nocapture
     echo "AI-GEN1 dedicated executor service proof passed"
     exit 0
   fi
@@ -240,8 +242,8 @@ if [[ "${1:-}" == "--dossier-ui" ]]; then
   export DOSSIER_UI_PROOF=1
   export LINGGAN_LOCAL_MEDIA_ROOT="$WEB_APP_PROOF_DIR/media"
   export LINGGAN_PI_NODE="$project_root/artifacts/private/research-dossier-v2/no-model-process"
-  cargo_proof -p linggan-api --bin linggan-api dossier_v2_browser_proof --locked -- --ignored --nocapture
-  WEB_APP_PROOF_DIR="$WEB_APP_PROOF_DIR/content-understanding" AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-api --bin linggan-api local_web::content_understanding_browser_tests::content_understanding_real_browser_chain --locked -- --ignored --exact --nocapture
+  cargo_proof -p linggan-api --bin linggan-api local_web::research_dossier_tests::browser::dossier_v2_browser_proof --locked -- --ignored --exact --nocapture
+  cargo_proof -p linggan-api --bin linggan-api local_web::research_browser_tests::legacy_research_writes_are_unroutable --locked -- --exact --nocapture
   exit 0
 fi
 if [[ "${1:-}" == "--dossier-input" ]]; then

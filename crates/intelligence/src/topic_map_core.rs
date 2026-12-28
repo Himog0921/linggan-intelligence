@@ -1,10 +1,14 @@
 //! Evidence units and explicit concept decisions. Recall is never an admission rule.
+#[cfg(test)]
 #[path = "topic_map_core/acceptance.rs"]
 mod acceptance;
+#[cfg(test)]
 pub(crate) use acceptance::{Acceptance, accept_in};
 #[path = "topic_map_core/recall.rs"]
 mod recall;
-pub(crate) use recall::{catalog, catalog_in, qualified_catalog_in};
+pub(crate) use recall::{catalog, qualified_catalog_in};
+#[cfg(test)]
+pub(crate) use recall::catalog_in;
 #[path = "topic_map_core/source_qualification.rs"]
 mod source_qualification;
 #[cfg(test)]

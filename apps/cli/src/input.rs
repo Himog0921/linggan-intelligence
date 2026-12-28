@@ -81,7 +81,6 @@ pub fn collect_input(cmd: &Cmd) -> Result<Option<Value>> {
         link,
         stdin: pipe,
         work,
-        l1,
         add_author,
         refresh,
         ..
@@ -92,6 +91,6 @@ pub fn collect_input(cmd: &Cmd) -> Result<Option<Value>> {
     let raw = if *pipe { Some(stdin()?) } else { link.clone() };
     let url = raw.as_deref().map(extract).transpose()?;
     Ok(Some(
-        json!({"link":url.as_ref().map(|v|v.as_str()),"workRef":work,"l1":l1,"addAuthor":add_author,"refresh":refresh}),
+        json!({"link":url.as_ref().map(|v|v.as_str()),"workRef":work,"addAuthor":add_author,"refresh":refresh}),
     ))
 }

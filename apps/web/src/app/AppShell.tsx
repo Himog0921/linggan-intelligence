@@ -19,6 +19,7 @@ interface AppShellProps {
   /** V3 创作专用空间；其他页面继续使用迁移期标准页头。 */
   workbenchMode?: 'compact' | 'immersive';
   restrictedOps?: boolean;
+  corpusDomain?: string;
 }
 
 function PrimaryEntryLink({ entry, active }: { entry: PrimaryEntry; active: PrimarySurface | null }) {
@@ -42,8 +43,10 @@ function PrimaryEntryLink({ entry, active }: { entry: PrimaryEntry; active: Prim
 /**
  * 全站唯一 React 页头；样式由 apps/web/src/styles/shell.css 提供。
  */
-export function AppShell({ className, active, boundaryLabel, contextBar, children, workbenchMode, restrictedOps = false }: AppShellProps) {
-  const entries = PRIMARY_ENTRIES.filter(entry => !restrictedOps || entry.surface === 'ops' || entry.surface === 'insights');
+export function AppShell({ className, active, boundaryLabel, contextBar, children, workbenchMode, restrictedOps = false, corpusDomain }: AppShellProps) {
+  const entries = PRIMARY_ENTRIES.filter(entry => !restrictedOps || entry.surface === 'ops' || entry.surface === 'insights')
+    .map(entry => entry.surface === 'corpus' && corpusDomain
+      ? { ...entry, href: `/corpus/evidence?${new URLSearchParams({ domain: corpusDomain })}` } : entry);
   const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');

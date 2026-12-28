@@ -90,12 +90,16 @@ async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
             continue;
         }
         let Target { need, observation } = target;
+        if observation.speaker.is_none() && observation.source_ref != need.source {
+            continue;
+        }
         let Some(legacy) = comment_legacy::find_in(
             &mut tx,
             need.domain,
             need.work,
             &need.key,
             comment_legacy::Current {
+                source: need.source,
                 raw: &observation.raw,
                 cleaned: &observation.cleaned,
                 speaker: observation.speaker.as_deref(),
@@ -104,9 +108,9 @@ async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
                     .parent
                     .as_ref()
                     .map(|parent| parent.text.as_str()),
+                parent_source: observation.readable_parent_source,
                 is_reply: observation.is_reply,
             },
-            Some(need.source),
         )
         .await?
         else {

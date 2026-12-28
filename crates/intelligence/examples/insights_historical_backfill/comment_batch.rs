@@ -1,0 +1,137 @@
+use linggan_intelligence::insights::research::schedule::{
+    self, HistoricalCommentApproval, HistoricalCommentKey,
+};
+use linggan_storage_postgres::Database;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{ADHD, Result, work_batch};
+
+const CONTRACT: &str = "history-comment.v1";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    schema: String,
+    batch_ref: Uuid,
+    domain_ref: Uuid,
+    featured: bool,
+    targets: Vec<Target>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    work_ref: Uuid,
+    target_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+}
+
+impl Target {
+    fn key(&self) -> HistoricalCommentKey {
+        HistoricalCommentKey {
+            work_ref: self.work_ref,
+            target_key: self.target_key.clone(),
+        }
+    }
+}
+
+impl Batch {
+    fn read(path: &str) -> Result<Self> {
+        let batch: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        if batch.schema != CONTRACT || batch.domain_ref != ADHD || batch.batch_ref.is_nil() {
+            return Err("历史评论清单版本、领域或批次编号无效".into());
+        }
+        Ok(batch)
+    }
+}
+
+pub(super) async fn inventory(db: &Database, work: Uuid, after: Option<&str>) -> Result<Value> {
+    let rows = schedule::inventory_historical_comments(db, ADHD, work, after).await?;
+    Ok(json!({
+        "work_ref":work,
+        "last_target_key":rows.last().map(|row| row.key.target_key.as_str()),
+        "targets":rows
+    }))
+}
+
+pub(super) async fn preview(db: &Database, path: &str) -> Result<Value> {
+    let manifest = Batch::read(path)?;
+    let keys: Vec<_> = manifest.targets.iter().map(Target::key).collect();
+    let targets = schedule::preview_historical_comments(db, ADHD, &keys).await?;
+    let eligible_targets = targets
+        .iter()
+        .filter(|row| row.eligible_for_intake && row.featured == Some(manifest.featured))
+        .map(|row| Target {
+            work_ref: row.key.work_ref,
+            target_key: row.key.target_key.clone(),
+            version: row.version.clone(),
+        })
+        .collect();
+    let waiting_targets: Vec<_> = targets
+        .iter()
+        .filter(|row| row.eligible_for_waiting_intake && row.featured == Some(manifest.featured))
+        .map(|row| Target {
+            work_ref: row.key.work_ref,
+            target_key: row.key.target_key.clone(),
+            version: row.version.clone(),
+        })
+        .collect();
+    let intake_manifest = Batch {
+        targets: eligible_targets,
+        ..manifest
+    };
+    Ok(
+        json!({"targets":targets,"intake_manifest":intake_manifest,"waiting_targets":waiting_targets}),
+    )
+}
+
+pub(super) async fn apply(db: &Database, path: &str, actor: Uuid) -> Result<Value> {
+    let manifest = Batch::read(path)?;
+    let approvals: Vec<_> = manifest
+        .targets
+        .iter()
+        .map(|target| {
+            Ok(HistoricalCommentApproval {
+                key: target.key(),
+                version: target.version.clone().ok_or("补扫清单缺少预览版本")?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    let before = work_batch::counters(db).await?;
+    let targets = schedule::intake_historical_comments(
+        db,
+        ADHD,
+        manifest.batch_ref,
+        actor,
+        manifest.featured,
+        &approvals,
+    )
+    .await?;
+    let after = work_batch::counters(db).await?;
+    let reconciled = targets.iter().all(|target| {
+        target.preview.coverage == "equivalent"
+            && (!target.newly_enqueued && !target.resumed
+                || target.change_state.as_deref() == Some("applied"))
+    });
+    let before_counts = before.as_object().ok_or("历史评论批次起始计数无效")?;
+    let after_counts = after.as_object().ok_or("历史评论批次结束计数无效")?;
+    let side_activity = before_counts
+        .iter()
+        .any(|(key, count)| key != "comment_needs" && after_counts.get(key) != Some(count));
+    let result = json!({
+        "domain_ref":ADHD,"batch_ref":manifest.batch_ref,"actor_ref":actor,
+        "new_changes":targets.iter().filter(|target| target.newly_enqueued).count(),
+        "resumed_changes":targets.iter().filter(|target| target.resumed).count(),
+        "registered_waiting_for_parent":targets.iter().filter(|target| target.newly_enqueued
+            && target.change_reason.as_deref()==Some("history_comment_waiting_for_parent")).count(),
+        "before":before,"after":after,"targets":targets
+    });
+    if side_activity || !reconciled {
+        eprintln!("{}", serde_json::to_string_pretty(&result)?);
+        return Err("历史评论批次未通过对账，请核对变更状态和维护窗口活动".into());
+    }
+    Ok(result)
+}

@@ -22,10 +22,6 @@ pub enum ExecutorError {
     Busy,
     #[error("ai_executor_fence_lost")]
     FenceLost,
-    #[error("ai_topic_preparation_timed_out")]
-    TopicPreparationTimedOut,
-    #[error("ai_topic_preparation_lease_expired")]
-    TopicPreparationLeaseExpired,
     #[error("ai_executor_invalid")]
     Invalid,
     #[error("ai_executor_schema_not_ready")]
@@ -54,8 +50,6 @@ impl ExecutorError {
         match self {
             Self::Busy => "ai_executor_already_running",
             Self::FenceLost => "ai_executor_fence_lost",
-            Self::TopicPreparationTimedOut => "ai_topic_preparation_timed_out",
-            Self::TopicPreparationLeaseExpired => "ai_topic_preparation_lease_expired",
             Self::Invalid => "ai_executor_invalid",
             Self::SchemaNotReady => "ai_executor_schema_not_ready",
             Self::DrainTimedOut => "ai_executor_drain_timed_out",

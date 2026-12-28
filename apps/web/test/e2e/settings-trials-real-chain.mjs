@@ -115,12 +115,27 @@ try{
    assert.equal(restored.versionRef,before.activeVersionRef);
    assert.equal((await root()).execution.dailyUsage.reduce((n,row)=>n+Number(row.calls),0),3);
   });
-  await step('each research method can edit and roll back prompts and skills without dispatch',async()=>{
+  await step('insights lanes show their fixed methods, and original research tasks show history only',async()=>{
    const settings=await root();
-   for(const key of ['topic_research_extract_review','topic_research_resolve','topic_research_resolve_review']){
-    assert.equal(settings.tasks.find(task=>task.taskKey===key)?.lifecycle,'retired');
+   const historical=['content_understanding','comment_problem_consolidation','topic_work_research_points','comment_embedding',
+    'topic_research_extract_review','topic_research_resolve','topic_research_resolve_review'];
+   for(const key of historical) assert.equal(settings.tasks.find(task=>task.taskKey===key)?.lifecycle,'retired');
+   await goto('automation','comment_problem_consolidation');
+   await page.getByRole('heading',{name:/历史配置/}).waitFor();
+   assert.equal(await page.getByRole('button',{name:/启用需求|启用候选|保存配置/}).count(),0);
+   for(const [taskKey,label] of [
+    ['content_understanding_deep','原作成题'],['comment_understanding','评论理解'],['topic_research','评论独立发现'],
+   ]){
+    const task=settings.tasks.find(item=>item.taskKey===taskKey);
+    assert.equal(task.lifecycle,'active');
+    assert.equal(task.label,label);
+    await goto('skills',taskKey);
+    await page.getByText('洞察研究使用服务端固定的研究方法。',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:/保存提示词新版本|启用此提示词版本|切换做法版本/}).count(),0);
    }
-   for(const taskKey of ['comment_understanding','comment_problem_consolidation','topic_research','creator_research','creator_account_research']){
+  });
+  await step('creator work and account research can still edit and roll back prompt and skill versions',async()=>{
+   for(const taskKey of ['creator_research','creator_account_research']){
     await goto('skills',taskKey);
     const initial=await page.request.get(`${origin}/api/local/ai-settings/prompts/${taskKey}`);assert.equal(initial.status(),200);
     const before=await initial.json();
@@ -139,7 +154,7 @@ try{
     assert.equal((await post(page.getByRole('button',{name:'切换做法版本',exact:true}),'/skills/switch')).versionRef,fixture.firstVersionRef);
     const task=(await root()).tasks.find(item=>item.taskKey===taskKey);
     assert.equal(task.lifecycle,'active');
-    assert.equal(task.handlerContract,taskKey==='creator_research'?'creator-work-research.v1':taskKey==='creator_account_research'?'creator-account-research.v1':taskKey==='comment_understanding'?'comment-understanding.v1':taskKey==='comment_problem_consolidation'?'comment-problem-consolidation.v1':'topic-research-stage.v1');
+    assert.equal(task.handlerContract,taskKey==='creator_research'?'creator-work-research.v1':'creator-account-research.v1');
    }
    assert.equal((await root()).execution.dailyUsage.reduce((n,row)=>n+Number(row.calls),0),3);
   });

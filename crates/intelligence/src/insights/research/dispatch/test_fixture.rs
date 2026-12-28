@@ -66,8 +66,8 @@ pub(crate) async fn approve(
     for &(lane, method) in lanes {
         let result = sqlx::query(
             "INSERT INTO insights_research_dispatch_task(approval_ref,lane,method,task_key,task_config_ref,
-               model_config_ref,connection_version_ref,price_ref,max_call_pico_usd)
-             SELECT $1,$2,$3,s.task_key,s.current_config_ref,cfg.model_config_ref,v.version_ref,price.price_ref,$5::bigint
+               model_config_ref,connection_version_ref,price_ref,max_call_pico_usd,history_refs,allow_new)
+             SELECT $1,$2,$3,s.task_key,s.current_config_ref,cfg.model_config_ref,v.version_ref,price.price_ref,$5::bigint,$6,$7
              FROM linggan_ai_task_setting s JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=s.current_config_ref
              JOIN linggan_model_config model ON model.config_ref=cfg.model_config_ref
              JOIN linggan_model_capability cap ON cap.capability_ref=model.capability_ref
@@ -78,7 +78,7 @@ pub(crate) async fn approve(
                  WHERE identity_ref=identity.identity_ref AND endpoint_ref=cap.endpoint_ref
                  ORDER BY revision_sequence DESC LIMIT 1) price ON true
              WHERE s.task_key=$4",
-        ).bind(approval).bind(lane.key()).bind(method).bind(lane.task().as_str()).bind(cap_pico_usd)
+        ).bind(approval).bind(lane.key()).bind(method).bind(lane.task().as_str()).bind(cap_pico_usd).bind(works).bind(max_new_works>0)
             .execute(&mut *tx).await.unwrap();
         assert_eq!(result.rows_affected(), 1);
     }

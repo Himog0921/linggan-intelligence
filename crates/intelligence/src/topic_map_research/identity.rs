@@ -76,6 +76,7 @@ pub(crate) fn semantic_source_identity(input: &ResearchInput, fragment: &Fragmen
     }
 }
 
+#[cfg(test)]
 pub(super) fn fragment_reference(input: &ResearchInput, fragment: &Fragment) -> Value {
     let origin = origin_id(input, fragment);
     json!({"fragmentId":fragment.fragment_id,"sourceFragmentId":origin,

@@ -48,13 +48,8 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
   const running = Boolean(latest && ACTIVE.has(latest.state)), failed = latest?.state === 'failed';
   const workTitle = work?.displayTitle || comment?.workTitle || '';
   const cleaningAddsInformation = Boolean(readable && comment && ((comment.researchText && comment.researchText !== comment.commentText) || comment.cleanReasons.length || (comment.cleanState != null && !['clean', 'direct'].includes(comment.cleanState))));
-  const selection = comment && sourceRef ? { sourceRef, commentKey, observationRole: comment.observationRole, text: comment.commentText, workTitle } : null;
-  const action = !researchable || !selection ? null
-    : result && !running ? <ActionButton onClick={() => nav.preview([selection], { rerun: true })}>重新研究</ActionButton>
-    : <ActionButton variant="ink" disabled={running || latestQuery.isPending} onClick={() => nav.preview([selection])}>{running ? '研究中' : failed ? '重试研究' : '研究此条'}</ActionButton>;
-
   return <Drawer id="comment-detail" title="评论详情" closeLabel="关闭评论详情" close={close} back={back} note={commentKey.commentExternalId}
-    actions={<>{latest ? <ActionButton onClick={() => nav.records(latest.batchRef)}>查看研究记录</ActionButton> : null}{action}</>}>
+    actions={<>{latest ? <ActionButton onClick={() => nav.records(latest.batchRef)}>查看研究记录</ActionButton> : null}</>}>
     {detail.isPending ? <p className={c('view-status')}>正在读取评论详情…</p> : !data ? <p className={c('view-status')} role="alert">评论详情读取失败：{errorText(detail.error)} <button type="button" className={c('text-action')} onClick={() => void detail.refetch()}>重试读取</button></p> : <>
       <Section title="原始评论">
         {readable && comment?.commentText ? <Quote text={comment.commentText} quotes={result?.signals.map(signal => signal.quote) ?? []} />
@@ -68,10 +63,10 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
       </Section>
       <Section title="所属作品 · 作品语境">
         <div className={c('work-context')}><strong>{workTitle || '未命名作品'}</strong>
-          <p>{result?.summary || `${workTitleSourceLabel[work?.displayTitleSource || ''] || '标题来源未记录'}；作品语境会随研究结果一并显示。`}</p></div>
+          <p>{result?.summary || `${workTitleSourceLabel[work?.displayTitleSource || ''] || '标题来源未记录'} · 当前记录暂无作品语境。`}</p></div>
         <button type="button" className={c('text-action')} data-detail-work={commentKey.workRef} onClick={() => filterWork(commentKey.workRef, workTitle)}>查看该作品的评论 <IntelligenceIcon name="forward" size={16} /></button>
       </Section>
-      {researchable ? <Section title="评论研究" label="研究这条评论">
+      {researchable ? <Section title="既有研究结果">
         {latestQuery.isPending ? <p className={c('view-status')}>正在读取研究结果…</p>
           : latestQuery.isError ? <p className={c('view-status')} role="alert">研究结果读取失败。 <button type="button" className={c('text-action')} onClick={() => void latestQuery.refetch()}>重试读取</button></p> : <>
           {running ? <div className={c('notice info')}>正在研究这条评论。{result ? '已有有效结果继续保留。' : '完成后会更新结果。'}</div> : null}
@@ -89,7 +84,6 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
             </div>
             {result.signals.length ? <CommentAssignments domain={domain} work={commentKey.workRef} request={result.requestRef} compact /> : null}
           </> : !running && !failed ? <p className={c('view-status')}>尚未产生有效研究结果。</p> : null}
-          {result && !running ? <p className={c('threshold-note')}>重新研究会生成新结果；现有结果保留到新结果完成为止。</p> : null}
         </>}
       </Section> : null}
       {readable && parent?.commentText ? <Section title="父评论语境"><blockquote className={c('parent-quote')}>{parent.commentText}</blockquote>

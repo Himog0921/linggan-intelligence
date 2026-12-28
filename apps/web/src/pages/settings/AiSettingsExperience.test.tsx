@@ -172,11 +172,11 @@ describe('AI 设置正式四视图', () => {
     mount('/settings/models?view=runs');
     expect(await screen.findByRole('heading', { name: '运行与用量', level: 2 })).toBeInTheDocument();
     expect(await screen.findByText('synthetic-model')).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*3 个来源/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*3 个来源/ })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /作品研究要点.*1 个来源/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*0 个来源/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*来源数未知/ })).toBeInTheDocument();
-    await user.click(within(screen.getByRole('row', { name: /主题归属.*3 个来源/ })).getByRole('button', { name: '查看' }));
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*0 个来源/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*来源数未知/ })).toBeInTheDocument();
+    await user.click(within(screen.getByRole('row', { name: /主题归属与评论发现.*3 个来源/ })).getByRole('button', { name: '查看' }));
     expect(screen.getByRole('dialog', { name: '调用与版本详情' })).toBeInTheDocument();
     expect(screen.getByText('model_call_failed')).toBeInTheDocument();
     expect(screen.getByText('未知（未定价）')).toBeInTheDocument();
@@ -356,17 +356,19 @@ it('当前图片识别可单独配置原图许可，选择或保存原因不会�
 it('uses the stored lifecycle for retired topic tasks', async () => {
   const seed = businessSettingsFixture();
   const keys = ['topic_research', 'topic_research_extract_review', 'topic_research_resolve', 'topic_research_resolve_review'];
-  const labels = ['主题归并', '旧讨论审核', '旧归属判断', '旧归属审核'];
+  const labels = ['评论独立发现', '旧讨论审核', '旧归属判断', '旧归属审核'];
   const data = { ...seed, tasks: keys.map((taskKey, index) => ({ ...seed.tasks[0]!, taskKey, label: labels[index]!, lifecycle: index === 0 ? 'active' : 'retired', configuration: { ...seed.tasks[0]!.configuration, taskKey } })) };
   respond = () => ok(data);
   mount();
   await screen.findByRole('heading', { name: '工作能力' });
   await userEvent.click(screen.getByRole('button', { name: '已接入' }));
-  expect(screen.getByRole('button', { name: /主题归并/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /评论独立发现/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: /旧讨论审核/ })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '历史' }));
-  for (const label of labels.slice(1)) expect(screen.getByRole('button', { name: new RegExp(label) })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /主题归并/ })).not.toBeInTheDocument();
+  for (const label of labels.slice(1)) {
+    expect(screen.getByRole('button', { name: new RegExp(label) })).toHaveTextContent(/既往.*配置与调用回执/);
+  }
+  expect(screen.queryByRole('button', { name: /评论独立发现/ })).not.toBeInTheDocument();
   expect(data.tasks.filter(task => task.lifecycle === 'active').map(task => task.taskKey)).toEqual(['topic_research']);
   expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
 });

@@ -7,11 +7,12 @@ use uuid::Uuid;
 mod core_source;
 pub(crate) use core_source::{CORE_INPUT_CONTRACT, card_fragments, from_core};
 mod saved_units;
-pub(crate) use saved_units::{SAVED_UNIT_PROJECTION, saved_projection, validate_saved_projection};
+pub(crate) use saved_units::{SAVED_UNIT_PROJECTION, validate_saved_projection};
 
 #[path = "topic_map_research/identity.rs"]
 mod identity;
 pub(crate) use identity::semantic_source_identity;
+#[cfg(test)]
 #[path = "topic_map_research/queue.rs"]
 mod queue;
 #[path = "topic_map_research/restoration.rs"]
@@ -20,19 +21,20 @@ mod restoration;
 mod source;
 #[path = "topic_map_research/windows.rs"]
 mod windows;
-pub(crate) use queue::overlaps_unknown_dispatch;
 pub(crate) use restoration::{research_result_sources_current, restore_scoped_window};
 #[cfg(test)]
 use restoration::{restore_window, sources_current};
 pub(crate) use source::{
-    PageSources, load_core_inputs_for_works_at_in, load_inputs_for_works, load_inputs_for_works_at,
+    PageSources, load_inputs_for_works_at,
     load_inputs_for_works_at_in, load_inputs_for_works_in, load_page_inputs_for_works_at_in,
     manifest_as_of, manifest_source_work_refs,
 };
 #[cfg(test)]
-pub(crate) use windows::{input_identity, with_comparison_context};
+pub(crate) use windows::{input_identity, with_comparison_context, reference_manifest, research_windows};
+#[cfg(test)]
+pub(crate) use source::load_inputs_for_works;
 pub(crate) use windows::{
-    is_research_evidence, author_assignment_manifest, reference_manifest, research_window_count, research_windows,
+    is_research_evidence, research_window_count,
 };
 #[cfg(test)]
 #[path = "topic_map_research/tests.rs"]

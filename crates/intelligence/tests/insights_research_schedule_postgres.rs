@@ -8,7 +8,7 @@ mod fixture;
 use linggan_intelligence::insights::{
     advance,
     research::{
-        schedule::{self, HistoricalDisposition},
+        schedule::{self, HistoricalCommentApproval, HistoricalCommentKey, HistoricalDisposition},
         write::{PolicyCommand, record_policy},
     },
 };
@@ -199,7 +199,7 @@ async fn assert_comment_handoff(proof: &Proof) {
         db,
         "standalone",
         "孩子能口述但落笔时常常停住",
-        None,
+        Some("standalone-reader"),
         Some("parent"),
         TIME,
     )
@@ -229,7 +229,7 @@ async fn assert_comment_handoff(proof: &Proof) {
         ("handed_off", "awaiting_p12")
     );
     assert_eq!(detail["relation_speaker"], "unknown");
-    assert_eq!(detail["speaker_key"], Value::Null);
+    assert!(detail["speaker_key"].is_string());
     assert_eq!(detail["context"]["type"], "none");
     assert_eq!(detail["legacy"], Value::Null);
     assert_eq!(current(db, "creator").await.2, "creator_voice");
@@ -264,12 +264,24 @@ async fn assert_parent_change(proof: &Proof, independent: Uuid, first_dependent:
     let (dependent, _, _, detail) = current(db, "dependent").await;
     assert_ne!(dependent, first_dependent);
     assert_eq!(detail["context"]["type"], "parent");
+    assert_eq!(detail["relation_speaker"], "different");
+    comment(
+        db,
+        "parent",
+        "我想比较的是独立写下第一行",
+        Some("changed-parent-speaker"),
+        Some("root"),
+        "2026-10-22T11:30:00Z",
+    )
+    .await;
+    schedule::tick(db, Some(domain)).await.unwrap();
+    assert_ne!(current(db, "dependent").await.0, dependent);
     assert_eq!(current(db, "standalone").await.0, independent);
     comment(
         db,
         "standalone",
         "孩子能口述但落笔时常常停住",
-        None,
+        Some("standalone-reader"),
         Some("parent"),
         "2026-10-22T12:00:00Z",
     )
@@ -377,4 +389,470 @@ async fn unavailable_work_stops_retrying_without_affecting_pending_projections_o
     cases::assert_unavailable_without_profile(&proof).await;
     cases::assert_retry_and_unknown_author(&proof).await;
     cases::assert_unavailable_with_profile(&proof).await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated local PostgreSQL with PGVector"]
+async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
+    let proof = setup("insights_d5_history").await;
+    seed_historical_comments(&proof.db).await;
+    assert_historical(&proof).await;
+    assert_history_inventory(&proof.db, proof.domain, proof.work).await;
+    let before = research_counts(&proof.db).await;
+    let second = assert_history_replay(&proof).await;
+    assert_history_version_difference(&proof, &second).await;
+    assert_history_batch_tail(&proof).await;
+    let after = research_counts(&proof.db).await;
+    assert_eq!(
+        (after.1, after.2, after.3, before.1, before.2, before.3),
+        (0, 0, 0, 0, 0, 0)
+    );
+    assert_history_waiting_parent(&proof).await;
+    assert_history_approval_window(&proof).await;
+    assert_featured_history(&proof).await;
+}
+
+async fn seed_historical_comments(db: &Database) {
+    for (key, body, speaker, parent) in [
+        (
+            "historical-root",
+            "孩子能先口述一道题的做法",
+            Some("reader-a"),
+            None,
+        ),
+        (
+            "historical-reply",
+            "孩子能讲思路却常卡在写第一行",
+            Some("reader-b"),
+            Some("missing-parent"),
+        ),
+        (
+            "historical-context",
+            "我家也是",
+            Some("reader-c"),
+            Some("missing-parent"),
+        ),
+        (
+            "historical-outside",
+            "我把口述录音再转成文字",
+            Some("reader-d"),
+            None,
+        ),
+        (
+            "historical-author",
+            "作者补充一下是几点写的",
+            Some("creator"),
+            None,
+        ),
+        ("historical-unknown", "孩子会卡在题目第二部分", None, None),
+    ] {
+        comment(db, key, body, speaker, parent, TIME).await;
+    }
+}
+
+async fn assert_history_inventory(db: &Database, domain: Uuid, work: Uuid) {
+    let before = research_counts(db).await;
+    let history = schedule::inventory_historical_comments(db, domain, work, None)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 6);
+    assert_eq!(
+        history
+            .iter()
+            .find(|row| row.key.target_key == "historical-context")
+            .unwrap()
+            .reason,
+        "comment_context_missing"
+    );
+    assert_eq!(
+        history
+            .iter()
+            .find(|row| row.key.target_key == "historical-author")
+            .unwrap()
+            .reason,
+        "creator_voice"
+    );
+    let anonymous = history
+        .iter()
+        .find(|row| row.key.target_key == "historical-unknown")
+        .unwrap();
+    assert_eq!(anonymous.state, "handed_off");
+    assert_eq!(anonymous.reason, "awaiting_p12");
+    assert!(anonymous.source["speaker_key"].is_null());
+    assert!(anonymous.legacy.is_none());
+    assert!(
+        history
+            .iter()
+            .all(|row| row.featured == Some(false) && row.work_has_comment_need == Some(false))
+    );
+    assert_eq!(research_counts(db).await, before);
+}
+
+fn history_key(work: Uuid, target: &str) -> HistoricalCommentKey {
+    HistoricalCommentKey {
+        work_ref: work,
+        target_key: target.into(),
+    }
+}
+
+fn approved_history(
+    rows: Vec<schedule::HistoricalCommentPreview>,
+) -> Vec<HistoricalCommentApproval> {
+    rows.into_iter()
+        .map(|row| {
+            assert!(row.eligible_for_intake, "{row:?}");
+            HistoricalCommentApproval {
+                key: row.key,
+                version: row.version.unwrap(),
+            }
+        })
+        .collect()
+}
+
+async fn assert_history_replay(proof: &Proof) -> Vec<HistoricalCommentApproval> {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let keys = vec![
+        history_key(work, "historical-root"),
+        history_key(work, "historical-reply"),
+    ];
+    let first = approved_history(
+        schedule::preview_historical_comments(db, domain, &keys[..1])
+            .await
+            .unwrap(),
+    );
+    let batch = Uuid::new_v4();
+    assert!(
+        schedule::intake_historical_comments(db, domain, batch, actor, true, &first)
+            .await
+            .is_err()
+    );
+    let first_run = schedule::intake_historical_comments(db, domain, batch, actor, false, &first)
+        .await
+        .unwrap();
+    assert_eq!(first_run.len(), 1);
+    assert!(first_run[0].newly_enqueued);
+    assert_eq!(
+        first_run[0].change_reason.as_deref(),
+        Some("history_comment_registered")
+    );
+    assert_eq!(first_run[0].preview.coverage, "equivalent");
+
+    let existing = schedule::preview_historical_comments(db, domain, &keys)
+        .await
+        .unwrap();
+    assert!(
+        existing
+            .iter()
+            .all(|row| row.work_has_comment_need == Some(true))
+    );
+    assert_eq!(existing[0].coverage, "equivalent");
+    assert_eq!(existing[1].coverage, "missing");
+    let second = approved_history(existing.into_iter().skip(1).collect());
+    assert!(
+        schedule::intake_historical_comments(db, domain, batch, actor, false, &second)
+            .await
+            .is_err()
+    );
+    let second_run =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &second)
+            .await
+            .unwrap();
+    assert!(second_run[0].newly_enqueued);
+    assert_eq!(second_run[0].preview.coverage, "equivalent");
+    let replay = schedule::intake_historical_comments(db, domain, batch, actor, false, &first)
+        .await
+        .unwrap();
+    let new_batch_replay =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &first)
+            .await
+            .unwrap();
+    assert!(!replay[0].newly_enqueued);
+    assert_eq!(replay[0].change_ref, first_run[0].change_ref);
+    assert_eq!(new_batch_replay[0].change_ref, first_run[0].change_ref);
+    assert!(!new_batch_replay[0].newly_enqueued);
+    assert_eq!(
+        all_b_keys(db).await,
+        ["historical-reply", "historical-root"]
+    );
+
+    second
+}
+
+async fn assert_history_version_difference(proof: &Proof, second: &[HistoricalCommentApproval]) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let reply = [history_key(work, "historical-reply")];
+    let original_need = current(db, "historical-reply").await.0;
+    comment(
+        db,
+        "historical-reply",
+        "孩子能讲思路却常卡在写第一行",
+        Some("reader-b"),
+        Some("missing-parent"),
+        "2026-10-22T12:00:00Z",
+    )
+    .await;
+    let recapture = schedule::preview_historical_comments(db, domain, &reply)
+        .await
+        .unwrap();
+    assert_eq!(recapture[0].coverage, "equivalent");
+    assert_eq!(recapture[0].current_need_ref, Some(original_need));
+    comment(
+        db,
+        "historical-reply",
+        "孩子能讲思路却常卡在写第一行",
+        Some("reader-b"),
+        Some("different-parent"),
+        "2026-10-22T13:00:00Z",
+    )
+    .await;
+    let version_delta = schedule::preview_historical_comments(db, domain, &reply)
+        .await
+        .unwrap();
+    assert_eq!(version_delta[0].coverage, "different");
+    assert!(
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, second)
+            .await
+            .is_err()
+    );
+    schedule::intake_historical_comments(
+        db,
+        domain,
+        Uuid::new_v4(),
+        actor,
+        false,
+        &approved_history(version_delta),
+    )
+    .await
+    .unwrap();
+    assert_ne!(current(db, "historical-reply").await.0, original_need);
+    let old: String =
+        sqlx::query_scalar("SELECT state FROM insights_research_need WHERE need_ref=$1")
+            .bind(original_need)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(old, "superseded");
+}
+
+async fn assert_history_batch_tail(proof: &Proof) {
+    let (db, domain, work, profile) = (&proof.db, proof.domain, proof.work, proof.profile);
+    // The last item in an explicit discovery batch cannot start archive discovery.
+    comment(
+        db,
+        "archive-outside",
+        "不在清单的旧档回复可以留在后续增量",
+        Some("archive-reader"),
+        None,
+        "2026-10-22T14:00:00Z",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE insights_research_change SET state='blocked',reason='fixture_missing_capture_event'
+         WHERE work_ref=$1 AND source_kind='comment' AND target_key='archive-outside'",
+    )
+    .bind(work)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let discovery = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO insights_research_change(change_ref,source_kind,source_key,event_version,
+             domain_ref,work_ref,profile_ref,target_key)
+         VALUES($1,'comment_discovered',$3::uuid::text,'fixture-explicit',$2,$3,$4,'historical-root')",
+    ).bind(discovery).bind(domain).bind(work).bind(profile).execute(db.pool()).await.unwrap();
+    assert_eq!(
+        schedule::tick_changes(db, domain, &[discovery])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        all_b_keys(db).await,
+        ["historical-reply", "historical-reply", "historical-root"]
+    );
+    assert!(!sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM insights_research_change WHERE source_kind='comment_discovered'
+         AND work_ref=$1 AND target_key='archive-outside')",
+    ).bind(work).fetch_one(db.pool()).await.unwrap());
+}
+
+async fn assert_history_waiting_parent(proof: &Proof) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let waiting_key = history_key(work, "historical-context");
+    let waiting =
+        schedule::preview_historical_comments(db, domain, std::slice::from_ref(&waiting_key))
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+    assert!(waiting.eligible_for_waiting_intake);
+    let waiting_result = schedule::intake_historical_comments(
+        db,
+        domain,
+        Uuid::new_v4(),
+        actor,
+        false,
+        &[HistoricalCommentApproval {
+            key: waiting_key,
+            version: waiting.version.unwrap(),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        waiting_result[0].change_reason.as_deref(),
+        Some("history_comment_waiting_for_parent")
+    );
+    assert_eq!(current(db, "historical-context").await.1, "waiting");
+    comment(
+        db,
+        "missing-parent",
+        "孩子讲完后还是要提醒写第一行",
+        Some("parent-reader"),
+        Some("different-anchor"),
+        "2026-10-22T14:00:00Z",
+    )
+    .await;
+    schedule::tick(db, Some(domain)).await.unwrap();
+    assert_eq!(current(db, "historical-context").await.1, "handed_off");
+    assert!(
+        all_b_keys(db)
+            .await
+            .iter()
+            .all(|key| key != "historical-outside")
+    );
+}
+
+async fn assert_history_approval_window(proof: &Proof) {
+    let (db, domain, work, profile, actor) = (
+        &proof.db,
+        proof.domain,
+        proof.work,
+        proof.profile,
+        proof.actor,
+    );
+    let remaining = schedule::preview_historical_comments(
+        db,
+        domain,
+        &[history_key(work, "historical-outside")],
+    )
+    .await
+    .unwrap();
+    let remaining = approved_history(remaining);
+    sqlx::query(
+        "INSERT INTO insights_research_dispatch_approval(domain_ref,policy_revision,work_refs,approved_by,
+             starts_at,ends_at,max_pico_usd,reason)
+         VALUES($1,1,ARRAY[$2],$3,clock_timestamp()-interval '1 day',
+              clock_timestamp()+interval '1 day',1,'合成审批窗口')",
+    ).bind(domain).bind(work).bind(actor).execute(db.pool()).await.unwrap();
+    let held = schedule::preview_historical_comments(
+        db,
+        domain,
+        &[history_key(work, "historical-outside")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(held[0].dispatch_window_open, Some(true));
+    assert!(!held[0].eligible_for_intake);
+    assert!(
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &remaining)
+            .await
+            .is_err()
+    );
+    let held_change: Uuid = sqlx::query_scalar(
+        "INSERT INTO insights_research_change(source_kind,source_key,event_version,
+           domain_ref,work_ref,profile_ref,target_key)
+         VALUES('history_comment','history-comment.v1',$1,$2,$3,$4,'historical-outside')
+         RETURNING change_ref",
+    )
+    .bind(&remaining[0].version)
+    .bind(domain)
+    .bind(work)
+    .bind(profile)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        schedule::tick_changes(db, domain, &[held_change])
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT reason FROM insights_research_change WHERE change_ref=$1"
+        )
+        .bind(held_change)
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        "history_comment_outside_scope"
+    );
+    sqlx::query(
+        "UPDATE insights_research_dispatch_approval SET stopped_at=clock_timestamp(),
+         stopped_by=$2,stop_reason='合成审批关闭' WHERE domain_ref=$1",
+    )
+    .bind(domain)
+    .bind(actor)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let resumed =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &remaining)
+            .await
+            .unwrap();
+    assert_eq!(resumed[0].change_ref, Some(held_change));
+    assert!(!resumed[0].newly_enqueued);
+    assert!(resumed[0].resumed);
+    assert_eq!(resumed[0].change_state.as_deref(), Some("applied"));
+}
+
+async fn assert_featured_history(proof: &Proof) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    fixture::submit_package_at(db,"content_detail",json!({"contentExternalId":WORK}),json!({
+        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":WORK},
+        "payload":{"title":"口述与写下来的差异","bodyText":"先口述，再写下第一行。","authorId":"creator",
+                   "likes":700,"collects":1,"comments":1}
+    }),"2026-10-23T10:00:00Z").await;
+    advance(db, None).await.unwrap();
+    let featured =
+        schedule::preview_historical_comments(db, domain, &[history_key(work, "archive-outside")])
+            .await
+            .unwrap();
+    assert_eq!(featured[0].featured, Some(true));
+    let featured = approved_history(featured);
+    assert!(
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &featured)
+            .await
+            .is_err()
+    );
+    let featured =
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, true, &featured)
+            .await
+            .unwrap();
+    assert_eq!(
+        featured[0].change_reason.as_deref(),
+        Some("history_comment_registered")
+    );
+}
+
+async fn research_counts(db: &Database) -> (i64, i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM insights_research_need),
+                (SELECT count(*) FROM insights_research_dispatch_job),
+                (SELECT count(*) FROM linggan_model_invocation),
+                (SELECT count(*) FROM collection_work_order)",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+}
+
+async fn all_b_keys(db: &Database) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT target_key FROM insights_research_need WHERE lane='B' ORDER BY target_key",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
 }

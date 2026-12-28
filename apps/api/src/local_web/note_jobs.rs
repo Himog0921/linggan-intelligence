@@ -73,7 +73,7 @@ async fn diagnostics(
         Some(d) => Some(is_active(db, d).await?),
         None => None,
     };
-    let gaps = l1::configuration_gaps(db).await.ok();
+    let gaps = ["legacy_research_retired"];
     let signals = scope::signals(db).await;
     Ok(Json(
         json!({"signals":signals,"contract":"note-jobs.v1","schema":schema,"domainActive":domain_active,"l1Gaps":gaps}),
@@ -148,10 +148,11 @@ async fn prepare(
     i: &Input,
     apply: bool,
 ) -> Result<(Value, Option<String>), Response> {
+    if i.l1 || i.research_only {
+        return Err(error("legacy_research_retired"));
+    }
     active(db, i.domain_ref).await?;
-    if i.link.is_some() == i.work_ref.is_some()
-        || i.research_only && (!i.l1 || i.work_ref.is_none() || i.refresh || i.add_author)
-    {
+    if i.link.is_some() == i.work_ref.is_some() {
         return Err(error("invalid_note_input"));
     }
     let mut note = None;
@@ -178,7 +179,7 @@ async fn prepare(
         return Err(error("works_outside_domain"));
     }
     let work = found.as_ref().map(|f| f.0);
-    let mut reuse = i.research_only || (!i.refresh && found.as_ref().is_some_and(|f| f.2));
+    let mut reuse = !i.refresh && found.as_ref().is_some_and(|f| f.2);
     let mut gaps = vec![];
     if let Some(w) = work
         && let Some(doc) = linggan_evidence::research_dossier::read(db, w)
@@ -197,21 +198,14 @@ async fn prepare(
         if readiness.state == linggan_evidence::research_dossier::MaterialState::Blocked {
             gaps.push("material_blocked")
         }
-        if !i.research_only && !gaps.is_empty() {
+        if !gaps.is_empty() {
             reuse = false
         }
     }
     if let Some((_, external, _)) = found {
         note = Some(external)
     }
-    let automation: Option<bool> = sqlx::query_scalar(
-        "SELECT enabled FROM linggan_content_understanding_automation WHERE domain_ref=$1",
-    )
-    .bind(i.domain_ref)
-    .fetch_optional(db.pool())
-    .await
-    .map_err(db_error)?;
-    let intent = json!({"materialGaps":gaps,"workRef":work,"noteId":note,"reuse":reuse,"l1":i.l1,"researchOnly":i.research_only,"refresh":i.refresh,"addAuthor":i.add_author,"domainRef":i.domain_ref,"automation":automation,"workLimit":1,"commentMode":"none","resolved":note.is_some(),"hasLocator":locator.is_some()});
+    let intent = json!({"materialGaps":gaps,"workRef":work,"noteId":note,"reuse":reuse,"l1":false,"researchOnly":false,"refresh":i.refresh,"addAuthor":i.add_author,"domainRef":i.domain_ref,"automation":false,"workLimit":1,"commentMode":"none","resolved":note.is_some(),"hasLocator":locator.is_some()});
     Ok((intent, locator))
 }
 // A signed URL must not turn a known unavailable work into a fresh research candidate.
@@ -227,8 +221,8 @@ async fn unavailable_note(db: &Database, id: &str) -> Result<bool, sqlx::Error> 
 async fn preview(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Input>) -> Reply {
     let (db, _) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     let mut v = prepare(db, &i, false).await?.0;
-    v["mayIncurCost"] = json!(i.l1 || v["automation"] == true);
-    v["actions"] = json!({"collect":!v["reuse"].as_bool().unwrap_or(false),"addAuthor":i.add_author,"requestL1":i.l1});
+    v["mayIncurCost"] = json!(false);
+    v["actions"] = json!({"collect":!v["reuse"].as_bool().unwrap_or(false),"addAuthor":i.add_author,"requestL1":false});
     if let Some(w) = v["workRef"].as_str().and_then(|w| w.parse().ok())
         && let Ok(view) = l1::latest(db, i.domain_ref, w, None).await
     {
@@ -269,7 +263,7 @@ async fn create(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Inpu
     let job = Uuid::new_v4();
     let mut saved = intent.clone();
     saved["locator"] = json!(locator);
-    let data = json!({"stage":"prepare","workRef":work,"scope":intent,"collection":{"state":if i.research_only{"not_requested"}else{"pending"}},"target":{"state":if i.add_author{"pending"}else{"not_requested"}},"l1":{"state":if i.l1{"pending"}else{"not_requested"}}});
+    let data = json!({"stage":"prepare","workRef":work,"scope":intent,"collection":{"state":"pending"},"target":{"state":if i.add_author{"pending"}else{"not_requested"}},"l1":{"state":"not_requested"}});
     sqlx::query("INSERT INTO linggan_note_job(job_ref,actor_ref,domain_ref,request_id,fingerprint,intent,work_ref,command_ref,status,progress) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'accepted',$9)")
  .bind(job).bind(actor).bind(i.domain_ref).bind(key).bind(hash).bind(saved).bind(work).bind(Uuid::new_v4()).bind(data).execute(db.pool()).await.map_err(db_error)?;
     one(db, actor, job).await
@@ -374,6 +368,9 @@ async fn resume(
     if !matches!(old["status"].as_str(), Some("blocked" | "partial")) {
         return Err(error("job_not_resumable"));
     }
+    if matches!(data["stage"].as_str(), Some("l1" | "transcription")) || data["scope"]["researchOnly"] == true {
+        return Err(error("legacy_research_retired"));
+    }
     let mut locator = None;
     if let Some(link) = i.link {
         let url = resolve(&link, true)
@@ -388,8 +385,7 @@ async fn resume(
         locator = Some(url.to_string());
     }
     let recapture = data["stage"] == "collection";
-    let retry_l1 = data["stage"] == "l1";
-    sqlx::query("UPDATE linggan_note_job SET status='accepted',updated_at=scope_001_now(),progress=(progress-'gaps')||jsonb_build_object('resumeId',$3::uuid,'resumeHash',$7::text)||CASE WHEN $6 THEN jsonb_build_object('l1',jsonb_build_object('state','pending')) ELSE '{}'::jsonb END,intent=intent||jsonb_build_object('attempt',$3::uuid)||CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('locator',$4::text) END,run_ref=CASE WHEN $5 THEN NULL ELSE run_ref END,command_ref=CASE WHEN $6 THEN gen_random_uuid() ELSE command_ref END,l1_input=CASE WHEN $6 THEN NULL ELSE l1_input END,l1_request=CASE WHEN $6 THEN NULL ELSE l1_request END WHERE job_ref=$1 AND actor_ref=$2 AND status IN ('blocked','partial')").bind(job).bind(actor).bind(i.request_id).bind(locator).bind(recapture).bind(retry_l1).bind(fingerprint).execute(db.pool()).await.map_err(db_error)?;
+    sqlx::query("UPDATE linggan_note_job SET status='accepted',updated_at=scope_001_now(),progress=(progress-'gaps')||jsonb_build_object('resumeId',$3::uuid,'resumeHash',$6::text),intent=intent||jsonb_build_object('attempt',$3::uuid)||CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('locator',$4::text) END,run_ref=CASE WHEN $5 THEN NULL ELSE run_ref END WHERE job_ref=$1 AND actor_ref=$2 AND status IN ('blocked','partial')").bind(job).bind(actor).bind(i.request_id).bind(locator).bind(recapture).bind(fingerprint).execute(db.pool()).await.map_err(db_error)?;
     one(db, actor, job).await
 }
 

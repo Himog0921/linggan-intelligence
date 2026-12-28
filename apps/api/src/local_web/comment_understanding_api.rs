@@ -1,11 +1,11 @@
 //! Comment understanding V2. The comment-research router applies the local origin and cache guard.
 use crate::local_web::{LocalWebState, ai_settings};
 use axum::{
-    Json, Router,
+    Router,
     extract::{Path, Query, State},
     http::{HeaderName, HeaderValue},
     response::Response,
-    routing::{get, post},
+    routing::get,
 };
 use linggan_intelligence::ai_foundation::comment_understanding as owner;
 use serde::Deserialize;
@@ -14,8 +14,7 @@ use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
-        .route("/preview", post(preview))
-        .route("/automation", get(automation).post(change_automation))
+        .route("/automation", get(automation))
         .route(
             "/automation/selections/{selection}",
             get(automation_selection),
@@ -24,24 +23,11 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/overview",
             get(overview).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
         )
-        .route("/runs", get(runs).post(start))
+        .route("/runs", get(runs))
         .route("/runs/{batch}", get(run))
-        .route("/cancel", post(cancel))
         .route("/latest", get(latest))
         .route("/problems", get(problems))
         .route("/problems/{problem}", get(problem))
-        .route("/consolidation", post(consolidate))
-        .route("/redirects/approve", post(approve))
-        .route("/redirects/revoke", post(revoke))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Preview {
-    domain_ref: Uuid,
-    selections: Vec<owner::Selection>,
-    #[serde(default)]
-    rerun: bool,
 }
 
 #[derive(Deserialize)]
@@ -67,16 +53,6 @@ async fn automation(
     ai_settings::respond(owner::automation::read(db, q.domain_ref, q.before).await)
 }
 
-async fn change_automation(
-    State(state): State<LocalWebState>,
-    Json(body): Json<owner::automation::Change>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::automation::change(db, &body).await)
-}
-
 async fn automation_selection(
     State(state): State<LocalWebState>,
     Query(q): Query<Domain>,
@@ -96,20 +72,6 @@ struct Comment {
     source_ref: Uuid,
 }
 
-async fn preview(State(state): State<LocalWebState>, Json(body): Json<Preview>) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::preview(db, body.domain_ref, &body.selections, body.rerun).await)
-}
-
-async fn start(State(state): State<LocalWebState>, Json(body): Json<owner::Start>) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::start(db, &body).await)
-}
-
 async fn runs(State(state): State<LocalWebState>, Query(q): Query<Domain>) -> Response {
     let Some(db) = state.database.database() else {
         return ai_settings::unavailable();
@@ -126,13 +88,6 @@ async fn run(
         return ai_settings::unavailable();
     };
     ai_settings::respond(owner::read_run(db, q.domain_ref, batch).await)
-}
-
-async fn cancel(State(state): State<LocalWebState>, Json(body): Json<owner::Cancel>) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::cancel(db, &body).await)
 }
 
 async fn latest(State(state): State<LocalWebState>, Query(q): Query<Comment>) -> Response {
@@ -158,36 +113,6 @@ async fn problem(
         return ai_settings::unavailable();
     };
     ai_settings::respond(owner::read_problem(db, q.domain_ref, problem).await)
-}
-
-async fn consolidate(
-    State(state): State<LocalWebState>,
-    Json(body): Json<owner::StartConsolidation>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::start_consolidation(db, &body).await)
-}
-
-async fn approve(
-    State(state): State<LocalWebState>,
-    Json(body): Json<owner::ApproveConsolidation>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::approve_consolidation(db, &body).await)
-}
-
-async fn revoke(
-    State(state): State<LocalWebState>,
-    Json(body): Json<owner::RevokeRedirect>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return ai_settings::unavailable();
-    };
-    ai_settings::respond(owner::revoke_redirect(db, &body).await)
 }
 
 async fn overview(State(state): State<LocalWebState>, Query(q): Query<Domain>) -> Response {

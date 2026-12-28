@@ -52,7 +52,17 @@ const READ_ERROR_TEXT: Readonly<Record<string, string>> = {
 /** 读取失败的中文说明；码不认识时返回 null，由调用方给通用说明。 */
 export function readErrorText(error: unknown): string | null {
   const code = errorCode(error);
-  return code ? (READ_ERROR_TEXT[code] ?? null) : null;
+  if (code && READ_ERROR_TEXT[code]) return READ_ERROR_TEXT[code];
+  if (isReadDenied(error) && error instanceof ApiError && error.failure.kind === 'http') {
+    return error.failure.status === 401
+      ? '会话未通过校验，请从工作台登录入口登录后再试。'
+      : '服务拒绝访问（HTTP 403）。请从工作台正常入口进入，仍有问题时请联系管理员核对权限和请求记录。';
+  }
+  return null;
+}
+
+export function isReadDenied(error: unknown): boolean {
+  return error instanceof ApiError && error.failure.kind === 'http' && [401, 403].includes(error.failure.status);
 }
 
 export function errorCode(error: unknown): string | null {

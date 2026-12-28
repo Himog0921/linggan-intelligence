@@ -116,11 +116,11 @@ fn is_local_host(host: &str) -> bool {
     matches!(name, "localhost" | "127.0.0.1") && port.parse::<u16>().is_ok_and(|port| port > 0)
 }
 
-/// A copied credential link can be opened from a team chat or another website. Only the
-/// anonymous HTML document is allowed here; credential submission remains a same-origin POST.
+/// Links to credential entry pages can open from a team chat or another website.
+/// This exception covers anonymous HTML navigation. Credentials still use a same-origin POST.
 fn linked_credential_page(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     method == Method::GET
-        && matches!(path, "/cli" | "/invite/accept" | "/password-reset")
+        && matches!(path, "/cli" | "/login" | "/invite/accept" | "/password-reset")
         && !headers.contains_key(header::ORIGIN)
         && headers
             .get("sec-fetch-site")
@@ -507,7 +507,7 @@ mod tests {
                 .header("sec-fetch-mode", mode)
                 .header("sec-fetch-dest", dest)
         };
-        for path in ["/invite/accept", "/password-reset"] {
+        for path in ["/login", "/invite/accept", "/password-reset"] {
             for site in ["same-site", "cross-site"] {
                 let request = navigate("GET", path, site, "navigate", "document")
                     .body(Body::empty())
@@ -522,6 +522,7 @@ mod tests {
                     "{path}: {}",
                     response.status()
                 );
+                assert!(!response.headers().contains_key(header::SET_COOKIE));
             }
         }
         let foreign_origin = navigate(
@@ -533,6 +534,21 @@ mod tests {
         )
         .header(header::ORIGIN, "https://other.example.com");
         for request in [
+            navigate("GET", "/login", "cross-site", "navigate", "iframe"),
+            navigate("GET", "/login", "cross-site", "cors", "empty"),
+            navigate("HEAD", "/login", "cross-site", "navigate", "document"),
+            navigate("POST", "/login", "cross-site", "navigate", "document"),
+            navigate("POST", "/api/local/auth/login", "cross-site", "navigate", "document"),
+            navigate("GET", "/api/local/auth/session", "cross-site", "navigate", "document"),
+            navigate("GET", "/login", "cross-site", "navigate", "document")
+                .header(header::ORIGIN, "https://other.example.com"),
+            {
+                let mut request = navigate("GET", "/login", "cross-site", "navigate", "document");
+                request.headers_mut().unwrap().insert(
+                    header::HOST, axum::http::HeaderValue::from_static("other.example.com"),
+                );
+                request
+            },
             navigate("GET", "/password-reset", "cross-site", "navigate", "iframe"),
             navigate("GET", "/invite/accept", "cross-site", "cors", "empty"),
             navigate(

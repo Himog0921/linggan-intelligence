@@ -226,9 +226,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 continue;
             }
             let effect = match name.as_str() {
-                "research" | "collect" | "works collect" | "keywords collect"
+                "collect" | "works collect" | "keywords collect"
                 | "keywords archive" => "external_capture",
-                "l1 run" | "batch submit" => "model",
                 "batch plan" | "batch status" | "batch report" | "insights prepare"
                 | "insights build" => "local_file",
                 "jobs resume" => "resume",
@@ -247,7 +246,7 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 "works" if name == "works find" => "admin",
                 "keywords" if name != "keywords archive" => "researcher",
                 "targets" if name == "targets show" => "admin",
-                "targets" | "research" | "watch" | "collect" | "result" | "jobs" | "works"
+                "targets" | "watch" | "collect" | "result" | "jobs" | "works"
                 | "batch" | "l1" | "search" | "comments" => "researcher",
                 _ => "admin",
             };
@@ -339,11 +338,7 @@ fn execute(args: &Args) -> Result<Value> {
         v["scope"] = json!("离线识别，未核验领域、定位或材料。指定 --server 可联机预检。");
         v["workLimit"] = json!(1);
         v["commentMode"] = json!("none");
-        v["mayIncurCost"] = if v["l1"] == true {
-            json!(true)
-        } else {
-            Value::Null
-        };
+        v["mayIncurCost"] = Value::Null;
         return Ok(result("preview", v));
     }
     let api = Api::new(args)?;
@@ -423,18 +418,6 @@ fn scoped(api: &Api, d: Uuid, cmd: &Cmd, input: Option<Value>) -> Result<Value> 
                 result("preview", api.post(&format!("{JOBS}/preview"), b)?)
             } else {
                 submit(api, JOBS.into(), b, sub)?
-            }
-        }
-        Cmd::L1(L1::Run { work, submit: sub }) => {
-            if !sub.mode.apply {
-                result("preview", read::preview(api, d, *work)?)
-            } else {
-                submit(
-                    api,
-                    JOBS.into(),
-                    json!({"domainRef":d,"workRef":work,"l1":true,"researchOnly":true}),
-                    sub,
-                )?
             }
         }
         Cmd::Targets(Targets::Add {

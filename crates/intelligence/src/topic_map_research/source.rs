@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
+#[cfg(test)]
 pub(crate) async fn load_inputs_for_works(
     db: &Database,
     domain: Uuid,
@@ -317,28 +318,6 @@ async fn attach_cores_in(
             json!(cards.remove(&input.work.work_ref).unwrap_or_default());
     }
     Ok(())
-}
-
-pub(crate) async fn load_core_inputs_for_works_at_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    domain: Uuid,
-    config: Uuid,
-    works: &[Uuid],
-    cutoff: &str,
-    expected_core: Option<Uuid>,
-) -> Result<Vec<ResearchInput>, ResearchError> {
-    let mut inputs =
-        load_scoped_inputs_in(tx, domain, config, Some(works), Some(cutoff), true, None).await?;
-    let missing: Vec<_> = inputs
-        .iter()
-        .filter(|i| i.coverage.get("availableCores").is_none())
-        .map(|i| i.work.work_ref)
-        .collect();
-    attach_cores_in(tx, domain, &mut inputs, &missing, cutoff, None, None).await?;
-    Ok(inputs
-        .into_iter()
-        .filter_map(|input| super::from_core(&input, expected_core))
-        .collect())
 }
 
 async fn load_material_scope_in(

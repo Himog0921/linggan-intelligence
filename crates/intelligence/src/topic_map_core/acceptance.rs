@@ -26,7 +26,7 @@ pub(crate) async fn accept_in(
     {
         return Err(ModelError::InvalidOutput);
     }
-    if crate::ai_foundation::topic_comment_source::is_comment(batch.input) {
+    if batch.input.coverage["inputContract"] == crate::ai_foundation::topic_comment_source::CONTRACT {
         crate::ai_foundation::topic_comment_source::validate_matched_only(batch.resolution)
             .map_err(|_| ModelError::InvalidOutput)?;
     }
@@ -59,8 +59,8 @@ pub(crate) async fn accept_in(
     };
     let frozen = versions(batch.candidates)?;
     let current = versions(&current)?;
-    if batch.recall["assignmentContract"] == crate::ai_foundation::ASSIGNMENT_CONTRACT
-        || batch.recall["assignmentContract"] == crate::ai_foundation::ASSIGNMENT_UNIT_CONTRACT
+    if batch.recall["assignmentContract"] == "topic-map.assignment.v2"
+        || batch.recall["assignmentContract"] == "topic-map.assignment-unit.v1"
     {
         if frozen != current {
             return Err(ModelError::Conflict);

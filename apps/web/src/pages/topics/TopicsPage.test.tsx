@@ -657,7 +657,7 @@ describe("Topic React interaction and lifetime", () => {
     await screen.findByText(/已保存 · 回执/);
   });
   it.each(["pending", "failed"])(
-    "keeps historical research reads and centralized settings independent of a %s first map",
+    "keeps historical research reads independent of a %s first map",
     async (mode) => {
       const summary = pendingResponse();
       const progress = topicProgress();
@@ -698,7 +698,7 @@ describe("Topic React interaction and lifetime", () => {
       const readsBefore = researchReads();
       await userEvent.click(screen.getByRole("button", { name: "刷新进度" }));
       await waitFor(() => expect(researchReads()).toBeGreaterThan(readsBefore));
-      expect(screen.getByRole("link", { name: "去 AI 设置" })).toHaveAttribute("href", "/settings/models?view=advanced&area=work&task=topic_research");
+      expect(screen.queryByRole("button", { name: /开始归属|取消归属|自动化设置/ })).toBeNull();
       expect(screen.queryByLabelText("已有模型配置")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "保存明确设置" })).not.toBeInTheDocument();
       expect(writes).toEqual([]);

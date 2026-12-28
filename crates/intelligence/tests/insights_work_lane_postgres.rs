@@ -2,10 +2,6 @@
 #[allow(dead_code)]
 #[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
 mod dossier;
-#[path = "support/content_understanding_fixture.rs"]
-mod l1_setup;
-#[path = "support/research_method_fixture.rs"]
-mod method;
 #[path = "support/ai_writing_fixture.rs"]
 mod setup;
 #[allow(dead_code)]
@@ -16,11 +12,13 @@ use dossier::{DOMAIN, fixture};
 use linggan_intelligence::{
     ai_foundation::{
         TaskKey,
-        capability::ModelLimits,
+        capability::{Capability, ModelLimits},
         control::BudgetPolicy,
         control_store::ControlScope,
         executor::{ExecutorSession, service},
-        provider_store::MaterialClass,
+        provider_store::{
+            CapabilitySource, MaterialClass, OutputMode, SaveCapability, save_capability,
+        },
         task_config::{ModelSelection, SaveTaskConfig, save_task_config},
     },
     insights::{
@@ -69,7 +67,7 @@ async fn new_originals_become_proven_topics_with_no_new_and_hold() {
         .await
         .unwrap();
     let model = setup::prepare_with_actual_probe(&db, &url, &session, &adapter).await;
-    let config = configure_work_task(&db, &model, &adapter).await;
+    let config = configure_work_task(&db, &model).await;
     session.request_drain().await.unwrap();
     session.complete_drain().await.unwrap();
     drop(session);
@@ -207,6 +205,24 @@ async fn verify_merge_no_new_and_withdrawals(
     maintain(db, Some(DOMAIN)).await.unwrap();
     returned(db, 2).await;
     maintain(db, Some(DOMAIN)).await.unwrap();
+    let (prompt, frozen_topics): (String, Value) = sqlx::query_as(
+        "SELECT d.user_prompt,j.available_topics FROM insights_research_dispatch_job d
+         JOIN insights_research_work_task_job j USING(job_ref)
+         WHERE d.work_ref=(SELECT subject_ref FROM insights_note_semantic_profile WHERE profile_ref=$1)",
+    )
+    .bind(second)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        frozen_topics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|topic| topic["topic_ref"] == json!(topic_id))
+    );
+    assert!(!prompt.contains(&topic_id.to_string()));
+    assert!(!prompt.contains(&held_id.to_string()));
     let merged = topics::detail(viewer, topic_id).await.unwrap();
     assert_eq!(merged["angles"].as_array().unwrap().len(), 2);
     assert!(merged["angles"].as_array().unwrap().iter().any(|angle| {
@@ -369,22 +385,40 @@ async fn reject_forged_task(db: &Database, member: Uuid, profile: Uuid, topic: &
     );
 }
 
-async fn configure_work_task(
-    db: &Database,
-    model: &setup::Configured,
-    adapter: &PiAdapter,
-) -> Uuid {
-    let l1_config = l1_setup::configure_high(db, model).await;
-    let capability = sqlx::query_scalar(
-        "SELECT m.capability_ref FROM linggan_ai_task_config c
-         JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1",
+async fn configure_work_task(db: &Database, model: &setup::Configured) -> Uuid {
+    let identity: Uuid = sqlx::query_scalar(
+        "SELECT identity_ref FROM linggan_model_capability WHERE capability_ref=$1",
     )
-    .bind(l1_config)
+    .bind(model.capability)
     .fetch_one(db.pool())
     .await
     .unwrap();
+    // This declares our loopback endpoint, not a real provider's thinking capability.
+    let capability = save_capability(
+        db,
+        &SaveCapability {
+            command_ref: Uuid::new_v4(),
+            identity_ref: identity,
+            endpoint_ref: model.endpoint,
+            expected_capability_ref: Some(model.capability),
+            source: CapabilitySource::Manual,
+            source_version: "synthetic-insights-work-high-only-not-provider-qualification".into(),
+            probe_invocation_ref: None,
+            limits: Capability {
+                context_tokens: 32768,
+                max_output_tokens: 8192,
+                max_timeout_seconds: 60,
+                thinking_levels: ["off".into(), "high".into()].into(),
+            },
+            compat: json!({"maxTokensField":"max_tokens","supportsReasoningEffort":true}),
+            thinking_level_map: json!({}),
+            output_mode: OutputMode::JsonObject,
+            strict_schema: false,
+        },
+    )
+    .await
+    .unwrap();
     let task = TaskKey::ContentUnderstandingDeep;
-    let skill = method::assign(db, adapter, task, "synthetic-work-reader-proof", None).await;
     let revision =
         sqlx::query_scalar("SELECT revision FROM linggan_ai_task_setting WHERE task_key=$1")
             .bind(task.as_str())
@@ -399,7 +433,7 @@ async fn configure_work_task(
             expected_revision: revision,
             model: Some(ModelSelection {
                 model_ref: model.model,
-                capability_ref: capability,
+                capability_ref: capability.revision_ref,
                 limits: ModelLimits {
                     input_tokens: 12_000,
                     output_tokens: 2_048,
@@ -408,7 +442,7 @@ async fn configure_work_task(
                     thinking_level: "high".into(),
                 },
             }),
-            skill_version_ref: Some(skill),
+            skill_version_ref: None,
             material_columns: Default::default(),
             budget: BudgetPolicy::Unlimited,
         },
@@ -435,9 +469,9 @@ async fn approve_new_works(db: &Database, member: Uuid, config: Uuid) {
     .unwrap();
     let task = sqlx::query(
         "INSERT INTO insights_research_dispatch_task(approval_ref,lane,method,task_key,task_config_ref,
-            model_config_ref,connection_version_ref,price_ref,max_call_pico_usd)
+            model_config_ref,connection_version_ref,price_ref,max_call_pico_usd,allow_new)
          SELECT $1,'work_l2','insights-work-reader-tasks.v1',c.task_key,c.task_config_ref,m.config_ref,
-            e.connection_version_ref,p.price_ref,100000000000
+            e.connection_version_ref,p.price_ref,100000000000,true
          FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref
          JOIN linggan_model_entry e USING(model_ref)
          JOIN linggan_ai_connection_endpoint endpoint ON endpoint.version_ref=e.connection_version_ref
@@ -507,6 +541,9 @@ async fn serve(listener: TcpListener) -> usize {
             json!({"lingganProbe":"ok"})
         } else {
             count += 1;
+            let system = wire::text(&request, "system");
+            assert!(system.contains("只用这次实际收到的许可文字与编号"));
+            assert!(!system.contains("按 Skill 中"));
             let input: Value = serde_json::from_str(prompt.as_str()).expect("original packet");
             let body = input["original_materials"]
                 .as_array()
@@ -531,8 +568,24 @@ async fn serve(listener: TcpListener) -> usize {
                         .iter()
                         .find(|topic| topic["frame"]["decision"] == DECISION)
                         .expect("the existing same-domain task is recalled");
+                    let alias = topic["topic_ref"]
+                        .as_str()
+                        .expect("packet-local topic alias");
+                    assert_eq!(alias, "topic_1");
+                    assert!(Uuid::parse_str(alias).is_err());
+                    assert!(
+                        input["prior_text_research"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|entry| {
+                                entry.get("key").is_none()
+                                    && entry.get("slot").is_some()
+                                    && entry.get("text").is_some()
+                            })
+                    );
                     json!({"outcome":"tasks","reason":"同一决定补另一种核对动作。","tasks":[
-                        task("孩子如何知道老师有没有改作业？", SECOND_TEXT, "add_angle", topic["topic_ref"].clone(), "先自己打开清单，看更正标记。")
+                        task("孩子如何知道老师有没有改作业？", SECOND_TEXT, "add_angle", json!(alias), "先自己打开清单，看更正标记。")
                     ]})
                 }
                 _ => json!({"outcome":"no_new","reason":"正文只有领取资料的口令。","tasks":[]}),

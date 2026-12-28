@@ -274,8 +274,6 @@ pub struct PiAdapter {
     wemm_script: PathBuf,
     wemm_model: PathBuf,
     wemm_revision: String,
-    bounded_g4_wemm: bool,
-    shared_g4_idle: Option<tokio::sync::watch::Receiver<bool>>,
     wemm_process: Arc<Mutex<Option<WeMMProcess>>>,
 }
 
@@ -415,30 +413,8 @@ impl PiAdapter {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| wemm_runtime.join("model")),
             wemm_revision: WEMM_REVISION.into(),
-            bounded_g4_wemm: false,
-            shared_g4_idle: None,
             wemm_process: Arc::new(Mutex::new(None)),
         }
-    }
-
-    pub fn configured_for_g4() -> Self {
-        Self {
-            bounded_g4_wemm: cfg!(target_os = "macos"),
-            ..Self::configured()
-        }
-    }
-
-    /// Optional G4 work can borrow an idle, warm encoder from this executor.
-    /// It never starts an encoder or waits in front of formal embedding requests.
-    pub(crate) fn shared_g4(&self, idle: tokio::sync::watch::Receiver<bool>) -> Self {
-        Self {
-            shared_g4_idle: Some(idle),
-            ..self.clone()
-        }
-    }
-
-    pub(crate) fn uses_shared_g4(&self) -> bool {
-        self.shared_g4_idle.is_some()
     }
 
     /// Isolated PostgreSQL proofs use a checked-in local process instead of a provider. This
@@ -456,14 +432,8 @@ impl PiAdapter {
     /// encoding because a qualification record has to state what it ran on, and that is only
     /// reported once per process.
     pub async fn wemm_runtime_handshake(&self) -> Result<WeMMResponse, ModelError> {
-        let mut guard = if self.uses_shared_g4() {
-            self.wemm_process
-                .try_lock()
-                .map_err(|_| ModelError::AdapterUnavailable)?
-        } else {
-            self.wemm_process.lock().await
-        };
-        if guard.is_none() && !self.uses_shared_g4() {
+        let mut guard = self.wemm_process.lock().await;
+        if guard.is_none() {
             *guard = Some(self.start_wemm().await?);
         }
         Ok(guard
@@ -471,18 +441,6 @@ impl PiAdapter {
             .ok_or(ModelError::AdapterUnavailable)?
             .ready
             .clone())
-    }
-
-    pub(crate) async fn probe_shared_g4(&self) -> Result<WeMMResponse, ModelError> {
-        if !self.uses_shared_g4() {
-            return Err(ModelError::AdapterUnavailable);
-        }
-        let input = ["合成验证：把复杂的课堂任务拆成几个清楚的小步骤。".to_owned()];
-        let (response, id) = self.wemm_request(&input).await?;
-        if response.document_vectors(&id, input.len()).is_none() {
-            return Err(ModelError::InvalidOutput);
-        }
-        Ok(response)
     }
 
     /// Calls the one local WeMM document runtime.  Its process remains owned by this adapter
@@ -529,9 +487,7 @@ impl PiAdapter {
                 if response.failure_code.as_deref() == Some("invalid_request") {
                     ModelError::InputLimit
                 } else {
-                    if !self.uses_shared_g4() {
-                        self.discard_wemm().await;
-                    }
+                    self.discard_wemm().await;
                     ModelError::InvalidOutput
                 },
             );
@@ -539,9 +495,7 @@ impl PiAdapter {
         match response.document_vectors(&request_id, texts.len()) {
             Some(vectors) => Ok(vectors),
             None => {
-                if !self.uses_shared_g4() {
-                    self.discard_wemm().await;
-                }
+                self.discard_wemm().await;
                 Err(ModelError::InvalidOutput)
             }
         }
@@ -553,19 +507,9 @@ impl PiAdapter {
     /// so no later request can ever read an earlier request's answer. An answer with another
     /// id is a runtime failure ([`ModelError::AdapterUnavailable`]) and its process is killed.
     async fn wemm_request(&self, texts: &[String]) -> Result<(WeMMResponse, String), ModelError> {
-        let mut guard = if let Some(idle) = &self.shared_g4_idle {
-            if !*idle.borrow() {
-                return Err(ModelError::AdapterUnavailable);
-            }
-            self.wemm_process
-                .try_lock()
-                .map_err(|_| ModelError::AdapterUnavailable)?
-        } else {
-            self.wemm_process.lock().await
-        };
+        let mut guard = self.wemm_process.lock().await;
         let mut process = match guard.take() {
             Some(process) => process,
-            None if self.uses_shared_g4() => return Err(ModelError::AdapterUnavailable),
             None => self.start_wemm().await?,
         };
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -627,9 +571,6 @@ impl PiAdapter {
             .arg(&self.wemm_model)
             .arg("--model-revision")
             .arg(&self.wemm_revision);
-        if self.bounded_g4_wemm {
-            command.arg("--g4-bounded-mps");
-        }
         let mut child = command
             .env_clear()
             .env("PYTHONNOUSERSITE", "1")

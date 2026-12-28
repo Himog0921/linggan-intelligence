@@ -1,21 +1,21 @@
 use crate::{
     ai_foundation::{comment_understanding as old, content_understanding::shared_supply},
     comment_cleaning::CleanComment,
-    comment_study_source::StudySourceRole,
+    comment_study_source::{StudySourceRole, context::read_parents},
     content_understanding::Snapshot,
 };
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
-use super::Change;
-
 pub(in crate::insights::research) struct Current<'a> {
+    pub source: Uuid,
     pub raw: &'a str,
     pub cleaned: &'a CleanComment,
     pub speaker: Option<&'a str>,
     pub confirmed_parent: Option<&'a str>,
     pub parent_text: Option<&'a str>,
+    pub parent_source: Option<Uuid>,
     pub is_reply: bool,
 }
 
@@ -32,22 +32,6 @@ pub(in crate::insights::research) struct Legacy {
     pub result: Option<Value>,
 }
 
-pub(super) async fn find(
-    tx: &mut Transaction<'_, Postgres>,
-    change: &Change,
-    current: Current<'_>,
-) -> sqlx::Result<Option<Legacy>> {
-    find_in(
-        tx,
-        change.domain,
-        change.work,
-        &change.target,
-        current,
-        None,
-    )
-    .await
-}
-
 /// Use the same qualification as P11 and relocate the accepted spans against
 /// the current observation before handing a result to the asset consumer.
 pub(in crate::insights::research) async fn find_in(
@@ -56,12 +40,15 @@ pub(in crate::insights::research) async fn find_in(
     work: Uuid,
     key: &str,
     current: Current<'_>,
-    current_source: Option<Uuid>,
 ) -> sqlx::Result<Option<Legacy>> {
     let candidates = sqlx::query(include_str!("comment_legacy.sql"))
         .bind(domain)
         .bind(work)
         .bind(key)
+        .bind(current.source)
+        // Anonymous observations can keep their own result, but cannot establish
+        // the same speaker for a different physical observation.
+        .bind(current.speaker.is_some())
         .fetch_all(&mut **tx)
         .await?;
     if candidates.is_empty() {
@@ -100,21 +87,16 @@ pub(in crate::insights::research) async fn find_in(
             remember(&mut fallback, evidence);
             continue;
         }
-        let target = old::read_target_in(
-            tx,
-            domain,
-            work,
-            source,
-            StudySourceRole::Primary,
-            row.try_get::<&str, _>("cutoff")?,
-        )
-        .await?;
+        let cutoff: &str = row.try_get("cutoff")?;
+        let target =
+            old::read_target_in(tx, domain, work, source, StudySourceRole::Primary, cutoff).await?;
         let Ok(target) = target else {
             remember(&mut fallback, evidence);
             continue;
         };
         if target.input_hash() != row.try_get::<String, _>("input_hash")?
             || target.fingerprint(l1) != evidence.input_fingerprint
+            || target.raw_text != current.raw
             || target.cleaned.text != current.cleaned.text
             || target.author_external_id.as_deref() != current.speaker
             || !compatible_parent(&target.parent, legacy_parent, &current)
@@ -123,7 +105,12 @@ pub(in crate::insights::research) async fn find_in(
             continue;
         }
 
-        let evidence = classify_result(&row, evidence, &target, &current, current_source)?;
+        if !same_parent_source(tx, work, cutoff, &current).await? {
+            remember(&mut fallback, evidence);
+            continue;
+        }
+
+        let evidence = classify_result(&row, evidence, &target, &current)?;
         if evidence.state == "reused" {
             return Ok(Some(evidence));
         }
@@ -153,17 +140,11 @@ fn classify_result(
     mut evidence: Legacy,
     target: &old::Target,
     current: &Current<'_>,
-    current_source: Option<Uuid>,
 ) -> sqlx::Result<Legacy> {
     let result: Option<Value> = row.try_get("result")?;
     if let Some(result) = result {
         if row.try_get("proven_result")?
-            && let Some(result) = relocate(
-                result,
-                target,
-                current,
-                current_source.unwrap_or(target.source_ref),
-            )
+            && let Some(result) = relocate(result, target, current, current.source)
         {
             let waiting = result["outcome"] == "needs_context";
             evidence.state = if waiting { "waiting" } else { "reused" };
@@ -198,6 +179,29 @@ fn classify_result(
     Ok(evidence)
 }
 
+async fn same_parent_source(
+    tx: &mut Transaction<'_, Postgres>,
+    work: Uuid,
+    cutoff: &str,
+    current: &Current<'_>,
+) -> sqlx::Result<bool> {
+    let Some((parent, source)) = current.confirmed_parent.zip(current.parent_source) else {
+        return Ok(current.parent_text.is_none());
+    };
+    let key = (work, parent.to_owned());
+    let old_parents = read_parents(tx, std::slice::from_ref(&key), cutoff).await?;
+    let historical = old_parents
+        .get(&key)
+        .and_then(|parent| parent["sourceRef"].as_str())
+        .and_then(|value| value.parse::<Uuid>().ok());
+    sqlx::query_scalar::<_, Option<bool>>("SELECT insights_comment_b_same_source($1,$2)")
+        .bind(historical)
+        .bind(source)
+        .fetch_one(&mut **tx)
+        .await
+        .map(|same| same == Some(true))
+}
+
 fn compatible_parent(
     old: &old::ParentContext,
     legacy_parent: Option<&str>,
@@ -207,7 +211,11 @@ fn compatible_parent(
         return false;
     }
     match old {
-        old::ParentContext::None => !current.is_reply,
+        old::ParentContext::None => {
+            current.confirmed_parent.is_none()
+                && current.parent_text.is_none()
+                && (!current.is_reply || current.cleaned.state == "direct")
+        }
         old::ParentContext::Unavailable => {
             current.confirmed_parent.is_some() && current.parent_text.is_none()
         }

@@ -55,20 +55,11 @@ pub(super) fn routes(
             "/api/local/topic-map/alternatives/handoff",
             post(handoff_angle),
         )
-        .route("/api/local/topic-research", post(current_research_start))
-        .route(
-            "/api/local/topic-research/eligibility",
-            get(current_research_eligibility),
-        )
         .route(
             "/api/local/topic-research/automation",
-            get(research_automation_read).post(research_automation_change),
+            get(research_automation_read),
         )
         .route("/api/local/topic-research/runs", get(current_research_runs))
-        .route(
-            "/api/local/topic-research/cancel",
-            post(current_research_cancel),
-        )
         .route(
             "/api/local/topic-map/collection",
             get(current_collection_progress),
@@ -76,10 +67,6 @@ pub(super) fn routes(
         .route(
             "/api/local/topic-map/comment-assignments",
             get(comment_assignments),
-        )
-        .route(
-            "/api/local/topic-map/comment-assignments/retry",
-            post(retry_comment_assignment),
         )
         .route("/api/local/topic-map", get(snapshot))
         .route("/api/local/topic-map/context", get(page_context))
@@ -995,57 +982,12 @@ async fn search_command(
     }
 }
 
-async fn current_research_start(
-    State(state): State<LocalWebState>,
-    Json(body): Json<linggan_intelligence::ai_foundation::topic_research::Start>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return crate::local_web::ai_settings::unavailable();
-    };
-    crate::local_web::ai_settings::respond(
-        linggan_intelligence::ai_foundation::topic_research::start(db, &body).await,
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ResearchEligibilityQuery {
-    domain_ref: Uuid,
-    work_refs: String,
-}
-
-async fn current_research_eligibility(
-    State(state): State<LocalWebState>,
-    Query(query): Query<ResearchEligibilityQuery>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return crate::local_web::ai_settings::unavailable();
-    };
-    let Ok(works) = query
-        .work_refs
-        .split(',')
-        .take(21)
-        .map(str::parse::<Uuid>)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return error(StatusCode::BAD_REQUEST, "invalid_topic_map_query");
-    };
-    match linggan_intelligence::ai_foundation::topic_research::read_eligibility(
-        db,
-        query.domain_ref,
-        &works,
-    )
-    .await
-    {
-        Ok(eligibility) => Json(json!({"works":eligibility})).into_response(),
-        Err(err) => crate::local_web::ai_settings::respond::<serde_json::Value>(Err(err)),
-    }
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CurrentResearchRuns {
     domain_ref: Uuid,
 }
+
 async fn current_research_runs(
     State(state): State<LocalWebState>,
     Query(query): Query<CurrentResearchRuns>,
@@ -1076,18 +1018,6 @@ async fn current_collection_progress(
     }
 }
 
-async fn current_research_cancel(
-    State(state): State<LocalWebState>,
-    Json(body): Json<linggan_intelligence::ai_foundation::topic_research::Cancel>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return crate::local_web::ai_settings::unavailable();
-    };
-    crate::local_web::ai_settings::respond(
-        linggan_intelligence::ai_foundation::topic_research::cancel(db, &body).await,
-    )
-}
-
 async fn research_automation_read(
     State(state): State<LocalWebState>,
     Query(query): Query<CurrentResearchRuns>,
@@ -1100,18 +1030,6 @@ async fn research_automation_read(
             .await,
     )
 }
-async fn research_automation_change(
-    State(state): State<LocalWebState>,
-    Json(body): Json<linggan_intelligence::ai_foundation::topic_research_automation::Change>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return crate::local_web::ai_settings::unavailable();
-    };
-    crate::local_web::ai_settings::respond(
-        linggan_intelligence::ai_foundation::topic_research_automation::change(db, &body).await,
-    )
-}
-
 async fn handoff_angle(
     State(state): State<LocalWebState>,
     headers: axum::http::HeaderMap,
@@ -1150,23 +1068,6 @@ async fn comment_assignments(
     };
     crate::local_web::ai_settings::respond(
         linggan_intelligence::ai_foundation::topic_comment_source::read(db, &query).await,
-    )
-}
-
-async fn retry_comment_assignment(
-    State(state): State<LocalWebState>,
-    Json(body): Json<
-        linggan_intelligence::ai_foundation::topic_research_automation::RetryCommentAssignment,
-    >,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return crate::local_web::ai_settings::unavailable();
-    };
-    crate::local_web::ai_settings::respond(
-        linggan_intelligence::ai_foundation::topic_research_automation::retry_comment_assignment(
-            db, &body,
-        )
-        .await,
     )
 }
 

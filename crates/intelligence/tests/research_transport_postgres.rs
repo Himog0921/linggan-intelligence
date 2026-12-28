@@ -1,41 +1,26 @@
 //! Actual SDK request succeeds, then the child reply is lost. No shared data/provider.
-#[path = "support/topic_core_fixture.rs"]
-mod core_fixture;
 #[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
 mod dossier;
-#[path = "support/content_understanding_fixture.rs"]
-mod l1_setup;
 #[path = "support/ai_writing_fixture.rs"]
 mod setup;
 #[path = "support/ai_writing_endpoint.rs"]
 mod wire;
 use linggan_intelligence::{
     ai_foundation::{
-        self as ai, TaskKey, comment_understanding as comments,
+        self as ai, TaskKey,
         control::BudgetPolicy,
         control_store::{Actor, ChangeControl, ControlScope, change_control},
         provider_store::MaterialClass,
         task_config::{ModelSelection, SaveTaskConfig, save_task_config},
     },
-    comment_study_source::StudySourceRole,
 };
-use serde_json::json;
 use uuid::Uuid;
 #[tokio::test]
 #[ignore = "owned PostgreSQL, local synthetic SDK endpoint and deliberately corrupted child reply"]
 async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_control_withholding() {
     let db = dossier::fixture::proof_database("research_lost_receipts").await;
     let work = dossier::work(&db).await;
-    dossier::current_image_reading_with_bytes(&db, Some(core_fixture::bytes())).await;
-    dossier::fixture::submit_package(&db, "comments", json!({"contentExternalId":"dossier-note"}),
-        json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
-            "payload":{"commentId":"reader","noteId":"dossier-note","text":"我的孩子需要每天有人提醒。","authorId":"independent-reader"}})).await;
-    let source = sqlx::query_scalar(
-        "SELECT material_ref FROM linggan_material_comment WHERE comment_external_id='reader'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    dossier::current_image_reading(&db).await;
     let endpoint = wire::Endpoint::start(false).await;
     let node = std::path::PathBuf::from(std::env::var_os("AI_FOUNDATION_PROOF_NODE").unwrap());
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -47,22 +32,17 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
     let mut owner = ai::executor::ExecutorSession::acquire(&db, "unknown-proof-bootstrap", 4)
         .await
         .unwrap();
-    let mut configured =
+    let configured =
         setup::prepare_with_actual_probe(&db, &endpoint.url, &owner, &adapter).await;
-    let l1_config = l1_setup::configure_high(&db, &configured).await;
-    configured.capability = sqlx::query_scalar("SELECT m.capability_ref FROM linggan_ai_task_config t JOIN linggan_model_config m ON m.config_ref=t.model_config_ref WHERE t.task_config_ref=$1").bind(l1_config).fetch_one(db.pool()).await.unwrap();
     for scope in [ControlScope::Global, ControlScope::Executor] {
         setup::enable(&db, scope).await;
     }
-    core_fixture::prepare(&db, work, &owner, core_fixture::CoreStorage::Direct).await;
     owner.request_drain().await.unwrap();
     owner.complete_drain().await.unwrap();
     drop(owner);
     for task in [
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
-        TaskKey::CommentUnderstanding,
-        TaskKey::TopicResearch,
     ] {
         let revision: i64 =
             sqlx::query_scalar("SELECT revision FROM linggan_ai_task_setting WHERE task_key=$1")
@@ -93,15 +73,6 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
         .unwrap();
         setup::enable(&db, ControlScope::Task(task)).await;
         setup::allow(&db, configured.endpoint, task, MaterialClass::NoteMaterial).await;
-        if task.as_str().starts_with("comment_") || task.as_str().starts_with("topic_research") {
-            setup::allow(
-                &db,
-                configured.endpoint,
-                task,
-                MaterialClass::CommentMaterial,
-            )
-            .await;
-        }
         if task == TaskKey::CreatorAccountResearch {
             setup::allow(
                 &db,
@@ -142,33 +113,8 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
     ai::creator_account_research::start(&db, &account)
         .await
         .unwrap();
-    let selections = vec![comments::Selection {
-        work_ref: work,
-        source_ref: source,
-        observation_role: StudySourceRole::Primary,
-    }];
-    let preview = comments::preview(&db, dossier::DOMAIN, &selections, false)
-        .await
-        .unwrap();
-    let mut comment = comments::Start {
-        command_ref: Uuid::new_v4(),
-        domain_ref: dossier::DOMAIN,
-        selections,
-        knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
-        expected_plan_hash: preview["planHash"].as_str().unwrap().into(),
-        task_config_ref: serde_json::from_value(preview["taskConfigRef"].clone()).unwrap(),
-        expected_task_revision: preview["taskRevision"].as_i64().unwrap(),
-        rerun: false,
-    };
-    let research = comments::start(&db, &comment).await.unwrap();
-    let mut topic = ai::topic_research::Start {
-        command_ref: Uuid::new_v4(),
-        domain_ref: dossier::DOMAIN,
-        work_refs: vec![work],
-    };
-    ai::topic_research::start(&db, &topic).await.unwrap();
     // The wrapper performs the fixed SDK request, discards its valid reply, and emits
-    // malformed IPC. Delay lets the test revoke controls after all four calls reach HTTP.
+    // malformed IPC. Delay lets the test revoke controls after both calls reach HTTP.
     let directory = std::env::temp_dir().join(format!("linggan-lost-reply-{}", Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let wrapper = directory.join("lost-reply.mjs");
@@ -185,7 +131,7 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
         drain.clone(),
     ));
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        while endpoint.requests.lock().unwrap().len() < 5 {
+        while endpoint.requests.lock().unwrap().len() < 3 {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     })
@@ -210,9 +156,9 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
     )
     .await
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(20),async{loop{let n:i64=sqlx::query_scalar("SELECT count(*) FROM linggan_ai_batch_item_control WHERE failure_code='ai_dispatch_unknown'").fetch_one(db.pool()).await.unwrap();if n==4{break;}assert!(!running.is_finished());tokio::time::sleep(std::time::Duration::from_millis(25)).await;}}).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20),async{loop{let n:i64=sqlx::query_scalar("SELECT count(*) FROM linggan_ai_batch_item_control WHERE failure_code='ai_dispatch_unknown'").fetch_one(db.pool()).await.unwrap();if n==2{break;}assert!(!running.is_finished());tokio::time::sleep(std::time::Duration::from_millis(25)).await;}}).await.unwrap();
     let held:i64=sqlx::query_scalar("SELECT count(*) FROM linggan_model_invocation WHERE failure_code='ai_dispatch_unknown' AND charged_tokens=reserved_tokens AND reserved_tokens>0").fetch_one(db.pool()).await.unwrap();
-    assert_eq!(held, 4);
+    assert_eq!(held, 2);
     setup::enable(&db, ControlScope::Global).await;
     assert_eq!(
         ai::creator_research::start(&db, &single)
@@ -222,29 +168,13 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
         first.request_ref,
         "same command only replays receipt"
     );
-    assert_eq!(comments::start(&db, &comment).await.unwrap(), research);
-    let retry = comments::preview(&db, dossier::DOMAIN, &comment.selections, false)
-        .await
-        .unwrap();
-    assert_eq!(retry["dispatchUnresolvedCount"], 1);
-    assert_eq!(retry["units"], json!([]));
-    comment.command_ref = Uuid::new_v4();
-    comment.knowledge_cutoff = retry["knowledgeCutoff"].as_str().unwrap().into();
-    comment.expected_plan_hash = retry["planHash"].as_str().unwrap().into();
-    assert!(matches!(
-        comments::start(&db, &comment).await,
-        Err(ai::store::FoundationError::AdmissionDenied(ref reasons))
-            if reasons == &["no_researchable_comment"]
-    ));
     single.command_ref = Uuid::new_v4();
     account.command_ref = Uuid::new_v4();
-    topic.command_ref = Uuid::new_v4();
     for error in [
         ai::creator_research::start(&db, &single).await.unwrap_err(),
         ai::creator_account_research::start(&db, &account)
             .await
             .unwrap_err(),
-        ai::topic_research::start(&db, &topic).await.unwrap_err(),
     ] {
         assert!(
             matches!(error,ai::store::FoundationError::AdmissionDenied(ref reasons) if reasons.iter().any(|r|r=="ai_prior_dispatch_unresolved")),
@@ -253,7 +183,7 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
     }
     assert_eq!(
         endpoint.requests.lock().unwrap().len(),
-        5,
+        3,
         "unknown inputs cannot dispatch another HTTP request"
     );
     drain.request();

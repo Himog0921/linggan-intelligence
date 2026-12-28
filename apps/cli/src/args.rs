@@ -35,8 +35,6 @@ pub enum Cmd {
     Whoami,
     /// 为当前账号设置默认领域
     Use { domain_name: String },
-    /// 预览或提交一篇笔记并等待 L1 研究
-    Research(Quick),
     /// 预览或采集单篇笔记
     Collect(Quick),
     /// 登记作者或关键词，不启动巡检
@@ -51,10 +49,10 @@ pub enum Cmd {
     /// 查看本领域最近一次单篇任务
     Result,
 
-    /// 只读检查身份、服务版本、工位、媒体和 L1 配置，不采集或调用模型
+    /// 只读检查身份、服务版本、工位和媒体
     Doctor {
         /// 指定需要检查的操作，默认检查全部
-        #[arg(long="for", default_value="research", value_parser=["targets","collect","l1","research"])]
+        #[arg(long="for", default_value="collect", value_parser=["targets","collect"])]
         intent: String,
     },
     /// 查看本机命令与影响范围
@@ -80,7 +78,7 @@ pub enum Cmd {
     /// 按领域采集关键词并核对本人批次，长期建档仅管理员可用
     #[command(subcommand)]
     Keywords(Keywords),
-    /// 批量 L1 选篇、费用预检、接续与研究报告
+    /// 读取历史内容理解回执和研究报告
     #[command(subcommand)]
     Batch(Batch),
     /// 从已有 L1 提取跨篇证据，核对需求聚类、内容机会和选题
@@ -283,9 +281,6 @@ pub enum Works {
         /// 已入库的作品编号
         work: Option<Uuid>,
         #[arg(long)]
-        /// 接续作品内容理解，可能产生模型费用
-        l1: bool,
-        #[arg(long)]
         /// 核对后登记作者，不自动开启巡检
         add_author: bool,
         #[arg(long)]
@@ -311,16 +306,6 @@ pub enum Works {
 }
 #[derive(Subcommand)]
 pub enum L1 {
-    Preview {
-        /// 已入库的作品编号
-        work: Uuid,
-    },
-    Run {
-        /// 已入库的作品编号
-        work: Uuid,
-        #[command(flatten)]
-        submit: Submit,
-    },
     Show {
         /// 已入库的作品编号
         work: Uuid,
@@ -386,17 +371,6 @@ pub enum Ops {
 pub enum Batch {
     /// 从作品编号、采集任务或关键词计划生成本地预览，不调用模型
     Plan(BatchPlan),
-    /// 按原计划提交或接续，未加 --apply 时只显示计划
-    Submit {
-        plan: std::path::PathBuf,
-        /// 整份计划允许新做的最大篇数，复用不占名额
-        #[arg(long, required_if_eq("apply", "true"))]
-        max_new: Option<usize>,
-        #[arg(long)]
-        apply: bool,
-        #[arg(long, conflicts_with = "apply")]
-        dry_run: bool,
-    },
     /// 查询原回执并更新本地进度，不会提交新任务
     Status {
         plan: std::path::PathBuf,

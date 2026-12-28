@@ -23,35 +23,40 @@ pub(super) async fn process(
     profile: Uuid,
     revision: i32,
 ) -> sqlx::Result<()> {
+    let target = load(tx, change).await?;
+    finish(tx, change, profile, revision, target).await
+}
+
+pub(super) async fn load(
+    tx: &mut Transaction<'_, Postgres>,
+    change: &Change,
+) -> sqlx::Result<Target> {
     let row = sqlx::query(include_str!("comment_source.sql"))
         .bind(change.work)
         .bind(&change.target)
+        .bind(change.domain)
         .fetch_optional(&mut **tx)
         .await?;
     let Some(row) = row else {
-        return finish(
-            tx,
-            change,
-            profile,
-            revision,
-            Target {
-                input: "missing_observation".into(),
-                state: "blocked",
-                reason: "comment_source_missing",
-                detail: json!({"contract":TARGET_CONTRACT}),
-                ..Default::default()
-            },
-        )
-        .await;
+        return Ok(Target {
+            input: "missing_observation".into(),
+            state: "blocked",
+            reason: "comment_source_missing".into(),
+            detail: json!({"contract":TARGET_CONTRACT}),
+            ..Default::default()
+        });
     };
     let (mut target, observation) = prepare(&row, change)?;
     if let Some(observation) =
         observation.filter(|_| matches!(target.state, "handed_off" | "waiting"))
     {
-        target.legacy = comment_legacy::find(
+        target.legacy = comment_legacy::find_in(
             tx,
-            change,
+            change.domain,
+            change.work,
+            &change.target,
             Current {
+                source: row.try_get("material_ref")?,
                 raw: observation.raw,
                 cleaned: &observation.cleaned,
                 speaker: observation.speaker,
@@ -60,21 +65,22 @@ pub(super) async fn process(
                     .readable_parent
                     .as_ref()
                     .map(|value| value.text.as_str()),
+                parent_source: observation.parent_source,
                 is_reply: observation.is_reply,
             },
         )
         .await?;
     }
-    // A legacy result with an unverified match cannot close a context gap.
-    if let Some(legacy) = target
-        .legacy
-        .as_ref()
-        .filter(|old| target.state != "waiting" || old.state != "handed_off")
-    {
-        target.state = legacy.state;
-        target.reason = legacy.reason;
+    if !target.material_ready {
+        target.legacy = target
+            .legacy
+            .filter(|old| old.reason == "legacy_needs_context");
     }
-    finish(tx, change, profile, revision, target).await
+    if let Some(legacy) = target.legacy.as_ref() {
+        target.state = legacy.state;
+        target.reason = legacy.reason.into();
+    }
+    Ok(target)
 }
 
 struct Observation<'a> {
@@ -83,13 +89,11 @@ struct Observation<'a> {
     speaker: Option<&'a str>,
     parent: Option<&'a str>,
     readable_parent: Option<CleanComment>,
+    parent_source: Option<Uuid>,
     is_reply: bool,
 }
 
-fn prepare<'a>(
-    row: &'a PgRow,
-    change: &Change,
-) -> sqlx::Result<(Target<'a>, Option<Observation<'a>>)> {
+fn prepare<'a>(row: &'a PgRow, change: &Change) -> sqlx::Result<(Target, Option<Observation<'a>>)> {
     let source: Uuid = row.try_get("material_ref")?;
     let raw: Option<&str> = row.try_get("raw_text")?;
     let speaker: Option<&str> = row.try_get("speaker")?;
@@ -120,7 +124,7 @@ fn prepare<'a>(
             Target {
                 input: reason.into(),
                 state: "blocked",
-                reason,
+                reason: reason.into(),
                 detail,
                 ..Default::default()
             },
@@ -128,29 +132,7 @@ fn prepare<'a>(
         ));
     };
     let cleaned = clean(raw);
-    let raw_digest = content_hash(raw);
-    let research_digest = content_hash(&cleaned.text);
-    let speaker_key = speaker.map(|value| content_hash(&json!([change.work, value]).to_string()));
-    detail["source_version"] = json!(observation_version("comment", source, &raw_digest));
-    detail["raw_digest"] = json!(raw_digest);
-    detail["speaker_key"] = json!(speaker_key);
-    detail["work_author_known"] = json!(true);
-    detail["cleaner_version"] = json!(CLEANER_VERSION);
-    detail["clean_state"] = json!(cleaned.state);
-    detail["clean_reasons"] = json!(cleaned.reasons);
-    detail["research_text_digest"] = json!(research_digest);
-    detail["offsets"] = json!(cleaned.offsets);
-    let input = content_hash(
-        &json!([
-            TARGET_CONTRACT,
-            CLEANER_VERSION,
-            research_digest,
-            speaker_key,
-            cleaned.state
-        ])
-        .to_string(),
-    );
-
+    add_cleaning_detail(&mut detail, change.work, source, speaker, raw, &cleaned);
     let (context, readable_parent) = context_requirement(
         row,
         &mut detail,
@@ -162,6 +144,12 @@ fn prepare<'a>(
         is_reply,
         &cleaned.state,
     )?;
+    let parent_source = if readable_parent.is_some() {
+        row.try_get("parent_source_ref")?
+    } else {
+        None
+    };
+    let input = input_basis(row, &detail, is_reply)?;
     let (state, reason) = match cleaned.state.as_str() {
         "direct" => ("handed_off", "awaiting_p12"),
         "context" if readable_parent.is_some() => ("handed_off", "awaiting_p12"),
@@ -174,9 +162,10 @@ fn prepare<'a>(
             input,
             context,
             state,
-            reason,
+            reason: reason.into(),
             detail,
             legacy: None,
+            material_ready: state == "handed_off",
         },
         Some(Observation {
             raw,
@@ -184,8 +173,55 @@ fn prepare<'a>(
             speaker,
             parent,
             readable_parent,
+            parent_source,
             is_reply,
         }),
+    ))
+}
+
+fn add_cleaning_detail(
+    detail: &mut Value,
+    work: Uuid,
+    source: Uuid,
+    speaker: Option<&str>,
+    raw: &str,
+    cleaned: &CleanComment,
+) {
+    let raw_digest = content_hash(raw);
+    let research_digest = content_hash(&cleaned.text);
+    let speaker_key = speaker.map(|value| content_hash(&json!([work, value]).to_string()));
+    detail["source_version"] = json!(observation_version("comment", source, &raw_digest));
+    detail["raw_digest"] = json!(raw_digest);
+    detail["speaker_key"] = json!(speaker_key);
+    detail["work_author_known"] = json!(true);
+    detail["cleaner_version"] = json!(CLEANER_VERSION);
+    detail["clean_state"] = json!(cleaned.state);
+    detail["clean_reasons"] = json!(cleaned.reasons);
+    detail["research_text_digest"] = json!(research_digest);
+    detail["offsets"] = json!(cleaned.offsets);
+}
+
+fn input_basis(row: &PgRow, detail: &Value, is_reply: bool) -> sqlx::Result<String> {
+    let parent_relation: Value = if detail["context_requirement"] == "parent" {
+        row.try_get("parent_relation")?
+    } else {
+        Value::Null
+    };
+    Ok(content_hash(
+        &json!([
+            TARGET_CONTRACT,
+            CLEANER_VERSION,
+            detail["raw_digest"],
+            detail["research_text_digest"],
+            detail["speaker_key"],
+            detail["clean_state"],
+            detail["root_key"],
+            is_reply,
+            detail["reported_parent_key"],
+            detail["parent_evidence"],
+            parent_relation,
+        ])
+        .to_string(),
     ))
 }
 
@@ -229,8 +265,9 @@ fn source_detail(
             None => "unknown"
         },
         "relation_event":"unknown",
+        "parent_reason":row.try_get::<Option<&str>,_>("parent_reason")?,
         "received_at":row.try_get::<&str,_>("received_at")?,
-        "observed_at":row.try_get::<&str,_>("observed_at")?,
+        "observed_at":row.try_get::<Option<&str>,_>("observed_at")?,
         "occurred_at":row.try_get::<Option<&str>,_>("occurred_at")?,
     }))
 }
@@ -275,25 +312,56 @@ fn context_requirement(
 }
 
 #[derive(Default)]
-struct Target<'a> {
-    input: String,
-    context: String,
-    state: &'a str,
-    reason: &'a str,
-    detail: Value,
-    legacy: Option<Legacy>,
+pub(super) struct Target {
+    pub input: String,
+    pub context: String,
+    pub state: &'static str,
+    pub reason: String,
+    pub detail: Value,
+    pub legacy: Option<Legacy>,
+    pub material_ready: bool,
 }
 
-async fn finish(
+impl Target {
+    pub fn source(&self) -> Option<Uuid> {
+        self.detail["source_ref"].as_str()?.parse().ok()
+    }
+
+    pub fn required_parent(&self) -> Option<Uuid> {
+        self.detail["context"]["source_ref"].as_str()?.parse().ok()
+    }
+}
+
+pub(super) async fn finish(
     tx: &mut Transaction<'_, Postgres>,
     change: &Change,
     profile: Uuid,
     revision: i32,
-    mut target: Target<'_>,
+    mut target: Target,
 ) -> sqlx::Result<()> {
     if let Some(ref legacy) = target.legacy {
         target.detail["legacy"] = legacy.detail.clone();
     }
+    let input: Option<String> = sqlx::query_scalar(
+        "SELECT n.input_basis FROM insights_research_need n
+         WHERE n.profile_ref=$1 AND n.lane='B' AND n.question_key=$2 AND n.target_key=$3
+           AND n.policy_revision=$4 AND n.context_basis=$5 AND n.state NOT IN ('superseded','cancelled')
+           AND n.detail->>'cleaner_version'=$6
+           AND insights_comment_b_same_source((n.detail->>'source_ref')::uuid,$7)
+           AND ($8::uuid IS NULL OR ($8=(n.detail#>>'{context,source_ref}')::uuid
+                OR insights_comment_b_same_source((n.detail#>>'{context,source_ref}')::uuid,$8)))
+         ORDER BY n.updated_at DESC,n.need_ref LIMIT 1",
+    )
+    .bind(profile)
+    .bind(QUESTION)
+    .bind(&change.target)
+    .bind(revision)
+    .bind(&target.context)
+    .bind(target.detail["cleaner_version"].as_str())
+    .bind(target.source())
+    .bind(target.required_parent())
+    .fetch_optional(&mut **tx)
+    .await?;
     let (need, _) = need::record(
         tx,
         change,
@@ -303,10 +371,10 @@ async fn finish(
             lane: "B",
             target: &change.target,
             question: QUESTION,
-            input: &target.input,
+            input: input.as_deref().unwrap_or(&target.input),
             context: &target.context,
             state: target.state,
-            reason: Some(target.reason),
+            reason: Some(&target.reason),
             detail: &target.detail,
         },
     )

@@ -104,7 +104,7 @@ pub(in crate::local_web) async fn research_read(
         | "/api/collection/workspace/targets" => None,
         p if matches!(
             p,
-            "/api/local/content-understanding/latest" | "/api/local/content-understanding/preview"
+            "/api/local/content-understanding/latest"
         ) || p
             .strip_prefix("/api/local/content-understanding/requests/")
             .is_some_and(|id| Uuid::parse_str(id).is_ok()) =>

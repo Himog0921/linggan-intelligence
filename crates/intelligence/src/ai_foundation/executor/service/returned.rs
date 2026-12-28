@@ -1,9 +1,10 @@
 //! Research responses are saved independently of their slower material qualification.
 //! Only the original attempt writes a response. Recovery never constructs a Pi request.
-use super::{content_understanding, operating_direction, topic_assignment_unit, topic_research, topic_work_research_points};
+use super::operating_direction;
 use crate::{
     ai_foundation::{
         TaskKey,
+        batch_store::LEGACY_RESEARCH_TASKS,
         executor::{
             ExecutorError, ExecutorFence,
             queue::{self, ClaimedItem},
@@ -58,6 +59,7 @@ pub(super) async fn capture(
 }
 
 pub(super) struct Saved {
+    invocation: Uuid,
     publication: Value,
     response: Vec<u8>,
     terminal_unknown: bool,
@@ -88,6 +90,7 @@ pub(super) async fn claim(
         .fetch_optional(&mut *tx).await?;
     let Some(row) = row else { return Ok(None) };
     let saved = Saved {
+        invocation: row.get("invocation_ref"),
         publication: row.get("publication"),
         response: row.get("response"),
         terminal_unknown: row.get("terminal_unknown"),
@@ -140,19 +143,10 @@ pub(super) async fn publish(
             .await,
         );
     }
+    if LEGACY_RESEARCH_TASKS.contains(&item.task_key) {
+        return publication_result(archive_legacy(db, item, &saved, &response).await);
+    }
     let result = match item.task_key {
-        TaskKey::ContentUnderstanding => {
-            let publication =
-                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
-            content_understanding::settle(
-                db,
-                item,
-                &publication,
-                Some(&response),
-                saved.terminal_unknown,
-            )
-            .await
-        }
         TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
             let invocation =
                 serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
@@ -165,45 +159,52 @@ pub(super) async fn publish(
             )
             .await
         }
-        TaskKey::TopicWorkResearchPoints => {
-            let publication =
-                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
-            topic_work_research_points::settle(
-                db, item, &publication, Some(&response), saved.terminal_unknown,
-            ).await
-        }
-        TaskKey::TopicResearch
-            if matches!(
-                &item.input,
-                crate::ai_foundation::batch_store::InputRef::TopicAssignmentUnit { .. }
-            ) =>
-        {
-            let publication =
-                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
-            topic_assignment_unit::settle(
-                db,
-                item,
-                &publication,
-                Some(&response),
-                saved.terminal_unknown,
-            )
-            .await
-        }
-        TaskKey::TopicResearch => {
-            let publication =
-                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
-            topic_research::settle(
-                db,
-                item,
-                &publication,
-                Some(&response),
-                saved.terminal_unknown,
-            )
-            .await
-        }
         _ => Err(ExecutorError::Invalid),
     };
     publication_result(result)
+}
+
+async fn archive_legacy(
+    db: &Database,
+    item: &ClaimedItem,
+    saved: &Saved,
+    response: &PiResponse,
+) -> Result<(), ExecutorError> {
+    const REASON: &str = "legacy_research_retired";
+    use super::super::receipt;
+    let (mut tx, cancelled) =
+        lock_publication(db, item, saved.invocation, Some(response), saved.terminal_unknown).await?;
+    if !response.ok && response.diagnostic.as_ref().is_some_and(|diagnostic| {
+        diagnostic.http_status == Some(402)
+            && diagnostic.request_sent == Some(true)
+            && diagnostic.response_started == Some(true)
+    }) {
+        crate::ai_foundation::billing_pause::record(&mut tx, saved.invocation).await?;
+    }
+
+    if saved.terminal_unknown {
+        reconcile_in(&mut tx, saved.invocation, response, false, cancelled, Some(REASON)).await?;
+    } else {
+        receipt::observe_in(&mut tx, saved.invocation, Some(response)).await?;
+        let mut metadata = crate::pi_adapter::safe_result(response);
+        metadata["executorReceipt"] = serde_json::json!(item.lease_token);
+        crate::model_invocation::finish_invocation_in(
+            &mut tx, saved.invocation, Some(response), false, Some(REASON), &metadata,
+        ).await?;
+        receipt::write_item_in(
+            &mut tx,
+            item,
+            receipt::ItemResult {
+                success: false,
+                cancelled,
+                output: None,
+                failure: Some(REASON),
+                counts_as_failure: false,
+            },
+        ).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(super) async fn lock_publication<'a>(

@@ -83,7 +83,7 @@ export const API_DIRECT_SQL_BASELINE = Object.freeze({
   'apps/api/src/local_web/creation_members.rs': 7,
   'apps/api/src/local_web/creators.rs': 10,
   'apps/api/src/local_web/material_projection.rs': 2,
-  'apps/api/src/local_web/note_jobs.rs': 10,
+  'apps/api/src/local_web/note_jobs.rs': 9,
   'apps/api/src/local_web/note_jobs/scope.rs': 4,
   'apps/api/src/local_web/note_jobs/targets.rs': 5,
   'apps/api/src/local_web/note_jobs/worker.rs': 4,

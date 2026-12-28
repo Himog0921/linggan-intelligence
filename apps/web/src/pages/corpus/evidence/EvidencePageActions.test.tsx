@@ -160,22 +160,21 @@ describe('检查器外壳', () => {
     expect(screen.getByRole('tab', { name: /^研究底稿(?:，|$)/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('在研究底稿切换作品时，页头只保留当前作品的深入研究按钮', async () => {
+  it('研究底稿保留样板操作，切换作品时不展示旧的深入研究入口', async () => {
     pageRoutes(kit);
     const view = await opened();
     await view.user.click(screen.getByRole('tab', { name: /^研究底稿(?:，|$)/ }));
     const template = await within(aside()).findByRole('button', { name: '复刻成样板' });
-    const research = within(aside()).getByRole('button', { name: '深入研究' });
+    expect(within(aside()).queryByRole('button', { name: '深入研究' })).toBeNull();
 
     await view.user.click(rowButton(2));
 
     await waitFor(() => expect(template).not.toBeInTheDocument());
-    expect(research).not.toBeInTheDocument();
-    expect(within(aside()).getAllByRole('button', { name: '深入研究' })).toHaveLength(1);
+    expect(within(aside()).queryByRole('button', { name: '深入研究' })).toBeNull();
     expect(await within(aside()).findAllByRole('button', { name: '复刻成样板' })).toHaveLength(1);
 
     await view.user.click(screen.getByRole('tab', { name: '作品' }));
-    expect(within(aside()).getAllByRole('button', { name: '深入研究' })).toHaveLength(1);
+    expect(within(aside()).queryByRole('button', { name: '深入研究' })).toBeNull();
     expect(within(aside()).queryByRole('button', { name: '复刻成样板' })).not.toBeInTheDocument();
   });
 
@@ -378,7 +377,7 @@ describe('敏感面', () => {
     await screen.findByRole('tab', { name: '作品' });
     await waitFor(() => expect(kit.of('GET', commentsPathOf(1))).toHaveLength(1));
     const paths = [...new Set(kit.calls.map(call => call.path))].sort();
-    expect(paths).toEqual(['/api/local/corpus/shell', '/api/local/content-understanding/latest', LIST_PATH, detailPathOf(1), ocrPathOf(1), `${detailPathOf(1)}/research-dossier`, commentsPathOf(1)].sort());
+    expect(paths).toEqual(['/api/local/corpus/shell', LIST_PATH, detailPathOf(1), ocrPathOf(1), `${detailPathOf(1)}/research-dossier`, commentsPathOf(1)].sort());
     expect(kit.calls.every(call => call.method === 'GET')).toBe(true);
   });
 });

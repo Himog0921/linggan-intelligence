@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detailJson, mediaHandle, workRef } from '../evidence/evidenceFixtures';
-import { calls, comment, DOMAIN, installFetch, json, plan, renderPage, WORK, writes } from './testKit';
+import { calls, comment, DOMAIN, installFetch, json, renderPage, WORK, writes } from './testKit';
 
 afterEach(() => vi.unstubAllGlobals());
 const commentReads = () => calls.filter(call => call.url.pathname.endsWith('/comment-study/comments'));
@@ -26,88 +26,8 @@ describe('B-04 用户评论', () => {
   expect(screen.getByTitle('点赞数未知：采集时没有取得这条评论的点赞')).toHaveTextContent('—');
   expect(screen.getAllByRole('columnheader')).toHaveLength(9);
   expect(screen.queryByRole('checkbox', { name: '选择这条评论' })).toBeNull();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  expect(screen.getAllByRole('columnheader')).toHaveLength(10);
-  const boxes = screen.getAllByRole('checkbox', { name: '选择这条评论' });
-  expect(boxes[0]).toBeEnabled(); expect(boxes[1]).toBeDisabled();
-  await user.click(boxes[0]!);
-  const bar = screen.getByRole('region', { name: '已选评论' });
-  expect(bar).toHaveTextContent('已选 1 条评论');
-  await within(bar).findByText(/将提交/);
-  await waitFor(() => expect(bar).toHaveTextContent('将提交 1 条 · 预计调用 1 次'));
+  expect(screen.queryByRole('button', { name: '选择评论' })).toBeNull();
   expect(writes()).toEqual([]);
- });
-
- it('exits selection by clearing it and announcing what was cleared', async () => {
-  installFetch(); renderPage(`domain=${DOMAIN}&view=comments`);
-  await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]!);
-  await user.click(screen.getByRole('button', { name: '退出选择' }));
-  expect(screen.queryByRole('region', { name: '已选评论' })).toBeNull();
-  expect(screen.getAllByText('已退出选择，清空了 1 条已选评论').length).toBeGreaterThan(0);
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  expect(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]).not.toBeChecked();
- });
-
- it('freezes the first 300 filtered rows, previews them and submits only after explicit confirmation', async () => {
-  const planHash = 'f'.repeat(64);
-  const filteredPages: string[] = [];
-  installFetch(url => {
-   if (url.pathname.endsWith('/comments') && url.searchParams.get('limit') === '100') {
-    expect(url.searchParams.get('q')).toBe('样本');
-    const cursor = url.searchParams.get('cursor') || 'first';
-    filteredPages.push(cursor);
-    const offset = cursor === 'first' ? 0 : Number(cursor);
-    return json({ domainRef: DOMAIN, items: Array.from({ length: 100 }, (_, i) => comment(`batch-${offset + i}`, offset + i !== 100)),
-     summary: { displayableCommentCount: 400, eligibleCommentCount: 399 }, indexCoverage: { indexedCount: 400, pendingCount: 0 }, page: { nextCursor: String(offset + 100) } });
-   }
-   if (url.pathname.endsWith('/v2/preview')) return json(plan({ planHash, selectedCount: 299, researchableCount: 280, unitCount: 14, expectedModelCalls: 14, alreadyResearchedCount: 19 }));
-   if (url.pathname.endsWith('/v2/runs') && url.searchParams.size === 0) return json({ batchRef: 'batch-new', unitCount: 14, targetCount: 280 });
-   return undefined;
-  });
-  const { router } = renderPage(`domain=${DOMAIN}&view=comments&q=${encodeURIComponent('样本')}`);
-  await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getByRole('button', { name: '按当前筛选生成研究清单' }));
-  await screen.findByText(/已检查当前筛选结果的前 300 条，选入 299 条。/);
-  expect(filteredPages).toEqual(['first', '100', '200']);
-  await user.click(screen.getByRole('button', { name: /预览研究计划/ }));
-  const dialog = await screen.findByRole('dialog', { name: '本次研究预览' });
-  await within(dialog).findByText('按所属作品分组');
-  expect(dialog.querySelector('strong')).toHaveTextContent('将提交 280 条评论 · 预计调用 14 次');
-  expect(within(dialog).getByText('不会提交 19 条')).toBeInTheDocument();
-  expect(within(dialog).getByText('已有研究结果，本次跳过')).toBeInTheDocument();
-  const previews = calls.filter(call => call.url.pathname.endsWith('/v2/preview'));
-  expect(previews.at(-1)?.body?.selections).toHaveLength(299);
-  expect(previews.at(-1)?.body?.selections).not.toContainEqual({ workRef: WORK, sourceRef: 'source-batch-100', observationRole: 'primary' });
-  expect(writes()).toEqual([]);
-  await user.click(within(dialog).getByRole('button', { name: '提交 280 条研究' }));
-  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('runRef')).toBe('batch-new'));
-  expect(await screen.findByRole('dialog', { name: '研究记录' })).toBeInTheDocument();
-  const starts = writes();
-  expect(starts).toHaveLength(1);
-  expect(starts[0]?.body).toMatchObject({ expectedPlanHash: planHash, selections: previews.at(-1)?.body?.selections });
-  expect(screen.queryByRole('region', { name: '已选评论' })).toBeNull();
- });
-
- it('does not expose a partial selection when a later directory page fails', async () => {
-  installFetch(url => {
-   if (!url.pathname.endsWith('/comments') || url.searchParams.get('limit') !== '100') return undefined;
-   if (url.searchParams.has('cursor')) return json({ code: 'read_unavailable' }, 503);
-   return json({ domainRef: DOMAIN, items: [comment()], summary: {}, indexCoverage: {}, page: { nextCursor: 'second' } });
-  });
-  renderPage(`domain=${DOMAIN}&view=comments`);
-  await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getByRole('button', { name: '按当前筛选生成研究清单' }));
-  expect(await screen.findByText('未能生成评论清单，请重试。')).toBeVisible();
-  expect(screen.queryByRole('region', { name: '已选评论' })).toBeNull();
-  expect(calls.every(call => call.method === 'GET')).toBe(true);
  });
 
  it('applies dropdown filters at once, keeps the search draft local until submitted, and applies the popover on 完成', async () => {

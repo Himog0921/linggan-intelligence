@@ -67,7 +67,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
           {topic.bookmarked ? '取消收藏选题' : '收藏选题'}
         </ActionButton>
       </div>
-      {!expanded && counter?.quote && <p>不同情况 · <q>{counter.quote}</q></p>}
+      {!expanded && counter?.quote && <p>反例 · <q>{counter.quote}</q></p>}
       <dl className={s.facts}>
         <div><dt>读者</dt><dd>{topic.reader}</dd></div>
         <div><dt>情境</dt><dd>{topic.scene}</dd></div>
@@ -186,12 +186,18 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
   const mismatch = data && data.revision !== topic.revision;
   useLayoutEffect(() => { if (error && status(error) === 401) onLost(error); }, [error, onLost]);
   useLayoutEffect(() => { if (mismatch) refresh(); }, [mismatch, refresh]);
-  const included = data?.paths.find(path => path.kind === filter)?.evidenceRefs;
   const checking = query.isFetching || mismatch;
-  const items = query.isSuccess && !checking ? data?.evidence.filter(item => {
-    if (filter === 'counter') return item.role === 'counter';
-    return filter === 'all' || included?.includes(item.ref);
-  }) : null;
+  const evidence = query.isSuccess && !checking ? data?.evidence ?? null : null;
+  const hasCounter = evidence?.some(item => item.role === 'counter') ?? false;
+  const activeFilter = evidence && !hasCounter && filter === 'counter' ? 'all' : filter;
+  useLayoutEffect(() => {
+    if (activeFilter !== filter) setFilter(activeFilter);
+  }, [activeFilter, filter, setFilter]);
+  const included = data?.paths.find(path => path.kind === activeFilter)?.evidenceRefs;
+  const items = evidence?.filter(item => {
+    if (activeFilter === 'counter') return item.role === 'counter';
+    return activeFilter === 'all' || included?.includes(item.ref);
+  });
 
   return <section className={s.panel} aria-labelledby={id + '-label'}>
     <div className={s.sectionHeading}>
@@ -199,7 +205,8 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
       <ActionButton size="compact" aria-expanded={expanded} aria-controls={id}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起证据' : '回查证据'}</ActionButton>
     </div>
-    {!error && !mismatch && <TopicCount items={data?.evidence ?? topic.evidence}/>}
+    {expanded ? evidence && <TopicCount items={evidence}/> :
+      !error && !mismatch && <TopicCount items={data?.evidence ?? topic.evidence}/>}
     <div id={id} hidden={!expanded}>
       {expanded && <>
         {(query.isPending || checking) && <p className={s.muted} role="status">正在核对当前可用证据…</p>}
@@ -208,13 +215,13 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
         </ActionButton>}>{failure(query.error)}</InlineNotice>}
         {items && <>
           <div className={s.toolbar}>
-            {filter !== 'all' && <ActionButton size="compact" onClick={() => setFilter('all')}>查看全部证据</ActionButton>}
-            <ActionButton size="compact" variant={filter === 'counter' ? 'ink' : 'outline'} aria-pressed={filter === 'counter'}
-              onClick={() => setFilter(filter === 'counter' ? 'all' : 'counter')}>只看反例</ActionButton>
+            {activeFilter !== 'all' && <ActionButton size="compact" onClick={() => setFilter('all')}>查看全部证据</ActionButton>}
+            {hasCounter && <ActionButton size="compact" variant={activeFilter === 'counter' ? 'ink' : 'outline'} aria-pressed={activeFilter === 'counter'}
+              onClick={() => setFilter(activeFilter === 'counter' ? 'all' : 'counter')}>只看反例</ActionButton>}
           </div>
-          {filter === 'multi' && <p className={s.muted}>当前查看多作品验证依据。</p>}
-          {filter === 'discussion' && <p className={s.muted}>当前查看单篇高讨论依据。</p>}
-          {items.length ? <TopicMaterials items={items} topic={topic} member={member} openSource={openSource}/> : <p className={s.muted}>{filter === 'counter' ? '当前没有可回查的反例。' : '当前没有可回查的证据。'}</p>}
+          {activeFilter === 'multi' && <p className={s.muted}>当前查看多作品验证依据。</p>}
+          {activeFilter === 'discussion' && <p className={s.muted}>当前查看单篇高讨论依据。</p>}
+          {items.length ? <TopicMaterials items={items} topic={topic} member={member} openSource={openSource}/> : <p className={s.muted}>当前没有可回查的证据。</p>}
         </>}
       </>}
     </div>

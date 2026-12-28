@@ -125,6 +125,9 @@ const paths = {
     'apps/worker/src/bin/topic_g4_shadow.rs',
     'crates/intelligence/src/topic_map*', 'crates/intelligence/src/topic_map*/**',
     'crates/intelligence/src/ai_foundation/topic_research*', 'crates/intelligence/src/ai_foundation/topic_research*/**',
+    'crates/intelligence/src/ai_foundation/executor/queue.rs',
+    'crates/intelligence/src/ai_foundation/executor/research_retirement_tests.rs',
+    // Keep deletions from older revisions in the topic proof.
     'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
     'crates/intelligence/tests/support/topic_resolution_order.rs',
     'apps/web/src/styles/**', 'apps/web/src/pages/topics/**', 'apps/web/test/e2e/topic*',
@@ -203,8 +206,6 @@ paths.web_real_chain = [
   'apps/web/test/e2e/settings-trials-real-chain.mjs',
   'apps/web/test/e2e/topics-real-chain.mjs',
   'apps/web/test/e2e/workbench-real-chain.mjs',
-  'apps/web/test/e2e/unified-research-real-chain.mjs',
-  'apps/web/test/e2e/content-understanding-real-chain.mjs',
 ];
 
 function globRegex(pattern) {

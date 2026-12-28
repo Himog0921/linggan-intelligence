@@ -1,7 +1,7 @@
 SELECT NOT EXISTS(
     SELECT FROM linggan_material_comment c
     JOIN linggan_material_comment_restriction r ON r.content_public_ref=c.content_public_ref
-       AND r.comment_external_id IN(c.comment_external_id,c.root_comment_external_id,c.parent_comment_external_id)
+       AND r.comment_external_id IN(c.comment_external_id,c.root_comment_external_id)
     WHERE c.material_ref IN ($3,$4) AND c.content_public_ref=$2
 ) AND NOT EXISTS(
     SELECT FROM linggan_material_comment c

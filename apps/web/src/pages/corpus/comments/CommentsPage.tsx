@@ -14,9 +14,8 @@ import { CommentDrawer } from './CommentDrawer';
 import { ProblemDrawer } from './ProblemDrawer';
 import { ResearchRecords } from './ResearchRecords';
 import { recordsActivity } from './researchModel';
-import { ResearchPreview } from './ResearchPreview';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
-import type { SelectedComment, StudyNavigation, StudyView } from './studyApi';
+import type { StudyNavigation, StudyView } from './studyApi';
 import { readRuns } from './understandingApi';
 import { c } from './styles';
 import { errorText } from './format';
@@ -47,16 +46,12 @@ function Toast({ message, host }: { message: string; host: Element }) {
   return createPortal(<div className={c('toast')} role="status" aria-live="polite">{message}</div>, host);
 }
 
-interface PreviewRequest { selected: SelectedComment[]; rerun: boolean; submitted?: () => void }
-
 function Workspace({ domain, crumb, loading, shellError, fatalShellError, retryShell }: { domain: string | null; crumb: ReactNode; loading: boolean; shellError: string; fatalShellError: boolean; retryShell: () => void }) {
   const location = useLocation(), navigate = useNavigate(), params = new URLSearchParams(location.search);
   const rawView = params.get('view'), view = parseView(rawView);
   const state = (location.state ?? {}) as { drawer?: boolean; records?: boolean };
   const [savedViews, setSavedViews] = useState<Partial<Record<StudyView, { search: string; state: unknown }>>>({});
-  const [selectedComments, setSelectedComments] = useState<SelectedComment[]>([]);
   const [overviewPreferences, setOverviewPreferences] = useState<OverviewPreferences>({ seriesDays: 'fit', seriesView: 'chart', wordCategory: 'all' });
-  const [preview, setPreview] = useState<PreviewRequest | null>(null);
   const [drawerHistory, setDrawerHistory] = useState<string[]>([]);
   const [toast, setToast] = useState<{ message: string; id: number; host: Element } | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -135,7 +130,6 @@ function Workspace({ domain, crumb, loading, shellError, fatalShellError, retryS
     comment: (key, options) => openDrawer({ detail: 'comment', commentWorkRef: key.workRef, commentExternalId: key.commentExternalId, researchRequestRef: options?.requestRef ?? null }, Boolean(options?.related)),
     problem: (problemRef, options) => { if (problemRef) openDrawer({ detail: 'problem', problemRef }, Boolean(options?.related)); else closeDrawer(); },
     records: openRecords,
-    preview: (selected, options) => setPreview({ selected, rerun: Boolean(options?.rerun), ...(options?.submitted ? { submitted: options.submitted } : {}) }),
     toast: toastMessage,
   };
 
@@ -159,7 +153,7 @@ function Workspace({ domain, crumb, loading, shellError, fatalShellError, retryS
         {shellError ? <p className={c('view-status')} role="status">领域信息刷新失败；当前显示上次读取结果。{shellError} <button type="button" className={c('text-action')} onClick={retryShell}>重新读取领域信息</button></p> : null}
         <section id="study-tab-result" aria-live="polite" data-comment-study-content aria-busy={loading}>
           {loading ? <p className={c('view-status')}>正在读取评论研究…</p> : !domain ? <p className={c('view-status')}>请先在页头选择观察领域，再查看评论研究。</p>
-            : view === 'comments' ? <CommentsView domain={domain} nav={nav} selected={selectedComments} onSelected={setSelectedComments} requestRefs={usageRefs} />
+            : view === 'comments' ? <CommentsView domain={domain} nav={nav} requestRefs={usageRefs} />
             : view === 'problems' ? <ProblemsView domain={domain} nav={nav} />
             : <Overview domain={domain} nav={nav} preferences={overviewPreferences} onPreferences={setOverviewPreferences} />}
         </section>
@@ -172,8 +166,6 @@ function Workspace({ domain, crumb, loading, shellError, fatalShellError, retryS
       showComments={ref => nav.view('comments', { supportOf: ref, q: null, workRef: null, state: null, signalKind: null, minLikes: null, postUsage: null, page: null, cursor: null })} /> : null}
     {domain && recordsOpen ? <ResearchRecords domain={domain} runs={runs} runRef={params.get('runRef')} nav={nav} close={closeRecords}
       expand={runRef => { const next = new URLSearchParams(location.search); if (runRef) next.set('runRef', runRef); else next.delete('runRef'); go(next, true); }} /> : null}
-    {domain && preview ? <ResearchPreview key={preview.selected.map(item => item.sourceRef).join(',') + preview.rerun} domain={domain} selected={preview.selected} initialRerun={preview.rerun} nav={nav}
-      close={() => setPreview(null)} submitted={(batchRef, message) => { preview.submitted?.(); setPreview(null); void runs.refetch(); openRecords(batchRef); toastMessage(message); }} /> : null}
     {toast && toast.host.isConnected ? <Toast key={toast.id} message={toast.message} host={toast.host} /> : null}
   </AppShell>;
 }

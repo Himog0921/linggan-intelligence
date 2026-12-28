@@ -16,7 +16,7 @@ import { BATCH_STATE, MATERIAL, TASK_STATE, budgetText, budgetUnit, count, type 
 import type { AiAction } from './useAiAction';
 import styles from './AiSettingsExperience.module.css';
 
-const ORDER = ['ocr_recognition', 'writing_legacy', 'creation_title', 'creation_template_replication', 'work_comparison', 'creator_research', 'creator_account_research', 'author_org_identity', 'direction_list_draft', 'direction_proposal', 'writing_assistant', 'comment_understanding', 'comment_problem_consolidation', 'ops_title_label', 'topic_work_research_points', 'topic_research', 'legacy_creator_discovery', 'legacy_topic_map'];
+const ORDER = ['ocr_recognition', 'writing_legacy', 'creation_title', 'creation_template_replication', 'work_comparison', 'creator_research', 'creator_account_research', 'author_org_identity', 'direction_list_draft', 'direction_proposal', 'writing_assistant', 'content_understanding_deep', 'comment_understanding', 'comment_problem_consolidation', 'ops_title_label', 'topic_work_research_points', 'topic_research', 'legacy_creator_discovery', 'legacy_topic_map'];
 const COPY: Record<string, { group: string; description: string }> = {
   ocr_recognition: { group: '图片文字', description: '手动识别当前作品的已有本地原图；保存模型配置不会发图，默认关闭。' },
   writing_legacy: { group: '内容工作台', description: '基于选中的作品材料，提供可审阅的写作建议与修改方案。' },
@@ -25,16 +25,21 @@ const COPY: Record<string, { group: string; description: string }> = {
   work_comparison: { group: '作品研究', description: '显式比较同一作者所选作品的已取得材料，保留双侧来源与覆盖限制。' },
   creator_account_research: { group: '创作者研究', description: '综合明确选定的作品底稿与公开简介，研究账号内容倾向并保留样本限制。' },
   creator_research: { group: '创作者研究', description: '研究选定作品的研究底稿，并保留引用与覆盖限制。' },
-  topic_work_research_points: { group: '主题图谱', description: '按领域从已有作品底稿提炼研究要点。' },
-  topic_research: { group: '主题图谱', description: '用作品底稿和评论研究结果判定主题归属。' },
+  content_understanding: { group: '历史工作', description: '查看既往作品理解配置与调用回执。' },
+  topic_work_research_points: { group: '历史工作', description: '查看主题图谱既往作品要点的配置与调用回执。' },
+  content_understanding_deep: { group: '洞察研究', description: '从授权的原作材料提炼面向读者的决策问题与写作材料。' },
+  topic_research: { group: '洞察研究', description: '使用已核的评论信号及必要作品语境，独立发现读者决策问题。' },
   author_org_identity: { group: '创作者研究', description: '辅助判断公开作者简介与账号定位，结论需要保留来源证据。' },
-  direction_list_draft: { group: '主题研究', description: '从已有证据中整理候选研究方向，供人工审查。' },
+  direction_list_draft: { group: '经营方向', description: '从已有证据中整理候选研究方向，供人工审查。' },
   direction_proposal: { group: '市场洞察', description: '辅助提出值得验证的新切入点，而非自动立项。' },
   writing_assistant: { group: '内容工作台', description: '为内容工作台提供辅助写作支持。' },
-  comment_understanding: { group: '评论研究', description: '按作品分单元理解评论，使用 L1 语境并保留原声依据。' },
+  comment_understanding: { group: '洞察研究', description: '按作品和直接对话语境理解评论，生成可回查原话的读者信号。' },
   ops_title_label: { group: '我方内容回溯', description: '按分类体系标注已发布笔记的标题。' },
-  comment_problem_consolidation: { group: '评论研究', description: '判断候选是否重复，合并可撤销。' },
-  comment_embedding: { group: '评论研究', description: '为评论语义召回提供本机向量支持。' },
+  comment_problem_consolidation: { group: '历史工作', description: '查看既往评论问题整理与合并回执。' },
+  comment_embedding: { group: '历史工作', description: '查看既往需求向量的配置与调用回执。' },
+  topic_research_extract_review: { group: '历史工作', description: '查看既往讨论核验的配置与调用回执。' },
+  topic_research_resolve: { group: '历史工作', description: '查看既往主题归属判断的配置与调用回执。' },
+  topic_research_resolve_review: { group: '历史工作', description: '查看既往主题归属核验的配置与调用回执。' },
   legacy_creator_discovery: { group: '历史工作', description: '旧版自动分析已退役；历史数据按现有规则保留。' },
   legacy_topic_map: { group: '历史工作', description: '旧主题研究已退役，仅供查看历史记录。' },
 };
@@ -47,7 +52,7 @@ const STATES: Record<string, { name: string; tone: string; note: string }> = {
 };
 const MATERIAL_BY_TASK: Record<string, string[]> = {
   ops_title_label: ['own_published_title'], ocr_recognition: ['manual_ocr_image'],
-  work_comparison: ['note_material'], creator_research: ['note_material'], creator_account_research: ['note_material', 'public_author_bio'], comment_understanding: ['note_material', 'comment_material'], comment_problem_consolidation: ['comment_material'], topic_work_research_points: ['note_material'], topic_research: ['note_material', 'comment_material'], direction_list_draft: ['note_material'], direction_proposal: ['note_material'],
+  work_comparison: ['note_material'], creator_research: ['note_material'], creator_account_research: ['note_material', 'public_author_bio'], content_understanding_deep: ['note_material'], comment_understanding: ['note_material', 'comment_material'], comment_problem_consolidation: ['comment_material'], topic_work_research_points: ['note_material'], topic_research: ['note_material', 'comment_material'], direction_list_draft: ['note_material'], direction_proposal: ['note_material'],
   author_org_identity: ['public_author_bio'], writing_assistant: ['selected_writing_material'],
   writing_legacy: ['selected_writing_material'], creation_title: ['selected_writing_material'], model_probe: ['synthetic_probe'],
 };
@@ -268,7 +273,7 @@ function useHistory(taskKey: string) {
   return { history, cursors, setCursors };
 }
 function runTaskLabel(taskKey: string, label?: string) {
-  if (taskKey === 'topic_research') return '主题归属';
+  if (taskKey === 'topic_research') return '主题归属与评论发现';
   if (taskKey === 'topic_work_research_points') return '作品研究要点';
   return label ?? taskKey;
 }

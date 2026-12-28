@@ -12,7 +12,7 @@ use crate::{
     research_text::content_hash,
 };
 use linggan_storage_postgres::Database;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Row, Transaction, types::Json};
 use uuid::Uuid;
 
@@ -104,6 +104,9 @@ async fn process(tx: &mut Transaction<'_, Postgres>, need: &Need) -> sqlx::Resul
     if !input.has_body() {
         return finish(tx, need, None, "waiting", "original_body_unavailable", 0).await;
     }
+    if input.needs_contact_review() {
+        return finish(tx, need, None, "withheld", "contact_review_required", 0).await;
+    }
     let fingerprint = input.fingerprint();
     let job = sqlx::query(
         "SELECT j.job_ref,j.source_basis,j.available_topics,j.research_context
@@ -151,8 +154,10 @@ async fn prepare(
         finish(tx, need, None, "waiting", "awaiting_shared_core", 0).await?;
         return Ok(None);
     }
-    let insights = context::work(tx, need.domain, need.profile).await?;
-    let topics = context::topics(tx, need.domain, None, &input.search_terms()).await?;
+    let mut insights = context::work(tx, need.domain, need.profile).await?;
+    insights.retain(|insight| !dispatch::requires_contact_review(&insight.text));
+    let mut topics = context::topics(tx, need.domain, None, &input.search_terms()).await?;
+    topics.retain(|topic| !dispatch::requires_contact_review(&json!(topic.frame).to_string()));
     let basis = input.basis();
     let schema = contract::schema();
     let request = Job {
@@ -167,8 +172,8 @@ async fn prepare(
         prompt: json!({
             "result_schema":schema.schema,
             "original_materials":input.prompt_materials(),
-            "prior_text_research":insights,
-            "available_topics":topics,
+            "prior_text_research":context::research_packet(&insights),
+            "available_topics":context::topic_packet(&topics),
         })
         .to_string(),
         schema,
@@ -236,6 +241,7 @@ pub(super) async fn dispatch_current_in(
     conn: &mut PgConnection,
     job: Uuid,
     fingerprint: &str,
+    prompt: &str,
 ) -> sqlx::Result<bool> {
     let row = sqlx::query(
         "SELECT j.job_ref,j.source_basis,j.available_topics,j.research_context,
@@ -255,6 +261,14 @@ pub(super) async fn dispatch_current_in(
     let profile: Uuid = row.try_get("profile_ref")?;
     let work: Uuid = row.try_get("work_ref")?;
     let job = WorkJob::read(row)?;
+    let Ok(packet) = serde_json::from_str::<Value>(prompt) else {
+        return Ok(false);
+    };
+    if packet.get("available_topics") != Some(&context::topic_packet(&job.topics))
+        || packet.get("prior_text_research") != Some(&context::research_packet(&job.context))
+    {
+        return Ok(false);
+    }
     if Input::current(conn, domain, work).await?.fingerprint() != fingerprint {
         return Ok(false);
     }

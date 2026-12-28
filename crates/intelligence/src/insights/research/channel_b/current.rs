@@ -48,12 +48,14 @@ impl Need {
 }
 
 pub(super) struct Observation {
+    pub source_ref: Uuid,
     pub raw: String,
     pub cleaned: CleanComment,
     pub speaker: Option<String>,
     pub parent_key: Option<String>,
     pub parent: Option<CleanComment>,
     pub parent_source: Option<Uuid>,
+    pub readable_parent_source: Option<Uuid>,
     pub is_reply: bool,
     pub thread: String,
 }
@@ -79,6 +81,7 @@ pub(super) async fn observe_in(
     let row = sqlx::query(include_str!("../schedule/comment_source.sql"))
         .bind(need.work)
         .bind(&need.key)
+        .bind(need.domain)
         .fetch_optional(&mut *tx)
         .await?;
     let Some(row) = row else {
@@ -86,11 +89,20 @@ pub(super) async fn observe_in(
     };
     let source: Uuid = row.try_get("material_ref")?;
     let raw: Option<String> = row.try_get("raw_text")?;
-    let Some(raw) = raw.filter(|raw| source == need.source && !raw.contains(['█', '�'])) else {
+    let Some(raw) = raw.filter(|raw| !raw.contains(['█', '�'])) else {
         return Ok(None);
     };
+    if source != need.source
+        && !sqlx::query_scalar::<_, bool>("SELECT insights_comment_b_same_source($1,$2)")
+            .bind(source)
+            .bind(need.source)
+            .fetch_one(&mut *tx)
+            .await?
+    {
+        return Ok(None);
+    }
     let raw_digest = content_hash(&raw);
-    let version = observation_version("comment", source, &raw_digest);
+    let version = observation_version("comment", need.source, &raw_digest);
     let cleaned = clean(&raw);
     let speaker: Option<String> = row.try_get("speaker")?;
     let speaker_key = speaker
@@ -109,8 +121,9 @@ pub(super) async fn observe_in(
     let is_reply: bool = row.try_get("is_reply")?;
     let parent_key: Option<String> = row.try_get("parent_key")?;
     let parent_raw: Option<String> = row.try_get("parent_text")?;
+    let readable_parent_source: Option<Uuid> = row.try_get("parent_source_ref")?;
     let parent_source = if need.detail["context"]["type"] == "parent" {
-        row.try_get("parent_source_ref")?
+        readable_parent_source
     } else {
         None
     };
@@ -130,17 +143,29 @@ pub(super) async fn observe_in(
                     && context_version(key, raw, parent_speaker.as_deref().unwrap_or_default())
                         == need.context
             });
-        if !adequate {
+        let registered_parent = need.parent_source();
+        if !adequate
+            || !sqlx::query_scalar::<_, Option<bool>>(
+                "SELECT insights_comment_b_same_source($1,$2)",
+            )
+            .bind(registered_parent)
+            .bind(parent_source)
+            .fetch_one(&mut *tx)
+            .await?
+            .unwrap_or(false)
+        {
             return Ok(None);
         }
     }
     Ok(Some(Observation {
+        source_ref: source,
         raw,
         cleaned,
         speaker,
         parent_key,
         parent,
         parent_source,
+        readable_parent_source,
         is_reply,
         thread,
     }))

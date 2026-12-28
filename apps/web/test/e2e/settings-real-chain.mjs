@@ -148,22 +148,39 @@ try {
   const model = settings.models.find(m => m.modelId === modelId);
   const version = settings.skills.find(s => s.name === 'browser-example').versions[0];
   assert.ok(model.capability); assert.equal(model.price.input, '0'); assert.equal(model.price.output, null);
-  await step('L1 content understanding saves high thinking and reloads it from PostgreSQL', async () => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+  const historicalTask = settings.tasks.find(task => task.taskKey === 'content_understanding');
+  await step('retired content understanding is visible as read-only history', async () => {
+    assert.equal(historicalTask.lifecycle, 'retired');
     await goto('?view=advanced&area=work&task=content_understanding');
+    await page.getByRole('heading', { name: `${historicalTask.label} · 历史配置`, exact: true }).waitFor();
+    assert.equal(await page.getByLabel('选择模型', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '保存配置', exact: true }).count(), 0);
+  });
+  await step('original work research saves high thinking and quota and reloads them from PostgreSQL', async () => {
+    assert.equal(settings.tasks.find(task => task.taskKey === 'content_understanding_deep').lifecycle, 'active');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await goto('?view=advanced&area=work&task=content_understanding_deep');
+    await page.getByRole('heading', { name: '原作成题配置', exact: true }).waitFor();
     await page.getByLabel('选择模型', { exact: true }).selectOption(model.identityRef);
     await page.getByLabel('输入 token 上限', { exact: true }).fill('1024');
     await page.getByLabel('输出 token 上限', { exact: true }).fill('128');
     await page.getByLabel('单次等待秒数', { exact: true }).fill('5');
     await page.getByLabel('思考开关', { exact: true }).selectOption('on');
     await page.getByLabel('思考等级', { exact: true }).selectOption({ label: '高' });
+    assert.equal(await page.getByLabel('最多尝试次数', { exact: true }).getAttribute('readonly'), '');
+    assert.equal(await page.getByLabel('固定做法版本', { exact: true }).count(), 0);
+    await page.getByLabel('每日额度', { exact: true }).selectOption('capped');
+    await page.getByLabel('每日 token 上限', { exact: true }).fill('12000');
     await page.getByRole('button', { name: '保存配置', exact: true }).click();
     await receipt('配置已保存');
     await page.reload();
+    assert.equal(await page.getByLabel('选择模型', { exact: true }).inputValue(), model.identityRef);
     assert.equal(await page.getByLabel('思考开关', { exact: true }).inputValue(), 'on');
     assert.equal(await page.getByLabel('思考等级', { exact: true }).inputValue(), 'high');
+    assert.equal(await page.getByLabel('每日额度', { exact: true }).inputValue(), 'capped');
+    assert.equal(await page.getByLabel('每日 token 上限', { exact: true }).inputValue(), '12000');
     await page.getByLabel('思考开关', { exact: true }).scrollIntoViewIfNeeded();
-    const name = 'settings-content-understanding-thinking.png';
+    const name = 'settings-insights-original-thinking.png';
     await page.screenshot({ path: path.join(directory, name) });
     report.screenshots.push(name);
   });
@@ -215,6 +232,11 @@ try {
     assert.equal(current.execution.service.observedState, 'not_started');
     assert.deepEqual(current.batches, []); assert.deepEqual(current.execution.dailyUsage, []);
     assert.ok(current.controls.every(control => control.enabled === false));
+    assert.deepEqual(current.tasks.find(task => task.taskKey === historicalTask.taskKey), historicalTask);
+    const work = current.tasks.find(task => task.taskKey === 'content_understanding_deep').configuration;
+    assert.equal(work.model.identityRef, model.identityRef);
+    assert.deepEqual(work.model.limits, { inputTokens: 1024, outputTokens: 128, timeoutSeconds: 5, attempts: 1, thinkingLevel: 'high' });
+    assert.deepEqual(work.budget, { mode: 'capped', tokens: '12000' });
     assert.equal(current.tasks.find(task => task.taskKey === 'writing_legacy').activeSkillVersionRef, version.versionRef);
     assert.ok(report.posts.every(route => !route.endsWith('/probes') && !route.endsWith('/batches') && !route.endsWith('/control')));
     assert.deepEqual(report.errors, []);

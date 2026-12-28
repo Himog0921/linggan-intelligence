@@ -84,7 +84,7 @@ fn shortcuts_report_access_and_writes() {
             matches!(name, "keywords collect" | "keywords archive")
         );
     }
-    for name in ["collect", "watch", "research"] {
+    for name in ["collect", "watch"] {
         let row = v["data"]["commands"]
             .as_array()
             .unwrap()

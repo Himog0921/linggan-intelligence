@@ -16,7 +16,7 @@ pub(crate) mod gate;
 #[path = "comment_study_source/topic_research.rs"]
 mod topic_research;
 pub(crate) use topic_research::{
-    eligible_sources_for_topic_research, eligible_sources_for_topic_research_in_transaction,
+    eligible_sources_for_topic_research_in_transaction,
 };
 use uuid::Uuid;
 
@@ -294,13 +294,6 @@ fn classify(row: &sqlx::postgres::PgRow) -> Result<Result<Candidate, &'static st
         },
         parent_id: row.try_get("parent_comment_external_id")?,
     }))
-}
-
-/// Apply the exact source classifier to an already selected catalog observation.
-pub(crate) fn selected_source_researchable(
-    row: &sqlx::postgres::PgRow,
-) -> Result<bool, sqlx::Error> {
-    Ok(classify(row)?.is_ok())
 }
 
 async fn fetch_eligible_sources(

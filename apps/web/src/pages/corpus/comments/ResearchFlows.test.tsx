@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { calls, comment, DOMAIN, installFetch, json, plan, problemRow, renderPage, WORK, writes } from './testKit';
+import { calls, comment, DOMAIN, installFetch, json, problemRow, renderPage, WORK, writes } from './testKit';
 
 afterEach(() => vi.unstubAllGlobals());
 const TIME = '2026-11-20T01:00:00Z';
@@ -14,14 +14,13 @@ const runDetail = (batchRef: string, units: ({ state: string; failureCode?: stri
 
 describe('B-04 研究记录对话框', () => {
 
- it('submits the configured judgment-only batch and displays its pair receipts', async () => {
+ it('shows the existing judgment-only batch and its pair receipts', async () => {
   const source = 'd7275696-1111-4000-8000-111111111111';
-  let submitted = false;
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({
     domainRef: DOMAIN, runs: [run(source)], consolidationTaskRevision: 6,
     consolidationPilotOnly: true, consolidationPilotBatchRef: source,
-    consolidations: submitted ? [{
+    consolidations: [{
      batchRef: 'trial', researchBatchRef: source, kind: 'interactive', judgmentOnly: true, createdAt: TIME, state: 'succeeded',
      output: { redirects: 0, unmappedPairEntries: 1 },
      pairReceipts: [
@@ -29,33 +28,22 @@ describe('B-04 研究记录对话框', () => {
       { pairKey: 'q1-3', problemRefs: [source, 'test-ref'], status: 'omitted' },
       { pairKey: 'q1-4', problemRefs: [source, 'test-ref'], status: 'filtered', code: 'invalid_entry' },
      ],
-    }] : [],
+    }],
    });
-   if (url.pathname.endsWith('/v2/consolidation')) {
-    submitted = true;
-    return json({ batchRef: 'trial' });
-   }
    return undefined;
   });
   renderPage(`domain=${DOMAIN}&view=runs`);
   const dialog = await screen.findByRole('dialog', { name: '研究记录' });
-  const button = await within(dialog).findByRole('button', { name: '判定此批' });
-  expect(within(dialog).queryByRole('button', { name: '整理候选' })).toBeNull();
-  await userEvent.click(button);
-  await waitFor(() => expect(button).toBeDisabled());
-  await userEvent.click(within(dialog).getByText(/逐对回执 · 3 对 · 无法判断 1 · 未回答 1 · 过滤 1/));
+  await userEvent.click(await within(dialog).findByText(/逐对回执 · 3 对 · 无法判断 1 · 未回答 1 · 过滤 1/));
   expect(within(dialog).getByText(/q1-2.*模型明确无法判断/)).toBeVisible();
   expect(within(dialog).getByText(/q1-3.*模型未回答/)).toBeVisible();
   expect(within(dialog).getByText(/q1-4.*校验过滤（invalid_entry）/)).toBeVisible();
   expect(within(dialog).getByText(/另有 1 项无法匹配到派发配对/)).toBeVisible();
   expect(within(dialog).queryByText(/合并 0 项/)).toBeNull();
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0]?.body).toMatchObject({
-   domainRef: DOMAIN, expectedTaskRevision: 6, researchBatchRef: source, judgmentOnly: true,
-  });
+  expect(within(dialog).queryByRole('button', { name: /判定此批|整理候选/ })).toBeNull();
+  expect(writes()).toEqual([]);
  });
- it('shows referenced evidence and requires a separate confirmation to merge', async () => {
-  let approved = false;
+ it('shows referenced evidence and the previous merge decision', async () => {
   const evidence = (field: string) => ({ relation: 'match', leftField: field, rightField: field });
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({
@@ -64,17 +52,13 @@ describe('B-04 研究记录对话框', () => {
      second: { label: '合成需求乙', actor: '家长', goal: '按时启动', barrier: '合成障碍乙' },
     }, consolidations: [{
      batchRef: 'batch-review', invocationRef: 'inv-review', reviewContract: true,
-     createdAt: TIME, state: 'succeeded', pairReviews: approved ? {'q1-2': 'approved'} : {},
+     createdAt: TIME, state: 'succeeded', pairReviews: { 'q1-2': 'approved' },
      pairReceipts: [{
       pairKey: 'q1-2', problemRefs: ['first', 'second'], status: 'decided', verdict: 'same',
       basis: { actor: evidence('actor'), goal: evidence('goal'), barrier: evidence('barrier') },
      }],
     }],
    });
-   if (url.pathname.endsWith('/v2/redirects/approve')) {
-    approved = true;
-    return json({redirectRef: 'confirmed'});
-   }
    return undefined;
   });
   renderPage('domain=' + DOMAIN + '&view=runs');
@@ -82,12 +66,9 @@ describe('B-04 研究记录对话框', () => {
   await userEvent.click(await dialog.findByText(/逐对回执 · 1 对/));
   await userEvent.click(dialog.getByText('查看判定依据', {exact:true}));
   expect(dialog.getAllByText(/合成障碍甲/).length).toBeGreaterThan(0);
-  await userEvent.click(dialog.getByRole('button', {name:'复核合并'}));
-  expect(writes()).toHaveLength(0);
-  expect(dialog.getAllByText('目标「按时启动」').length).toBeGreaterThanOrEqual(2);
-  await userEvent.click(dialog.getByRole('button', {name:'确认合并'}));
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0]?.body).toMatchObject({domainRef:DOMAIN,invocationRef:'inv-review',pairKey:'q1-2'});
+  expect(dialog.getByText(/q1-2.*已确认/)).toBeVisible();
+  expect(dialog.queryByRole('button', { name: /复核合并|确认合并/ })).toBeNull();
+  expect(writes()).toEqual([]);
  });
  it('shows dispatch count and failure diagnostics even when review has no usable judgments', async () => {
   installFetch(url => url.pathname.endsWith('/v2/runs') ? json({
@@ -127,13 +108,12 @@ describe('B-04 研究记录对话框', () => {
   expect(new URLSearchParams(router.state.location.search).get('view')).toBe('overview');
  });
 
- it('uses unit counts and outcomes when present and retries failed units through the preview', async () => {
+ it('shows unit counts and outcomes from historical runs without offering a retry', async () => {
   const retry = [{ sourceRef: 'source-c1', observationRole: 'primary', workRef: WORK, commentExternalId: 'c1' }];
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({ domainRef: DOMAIN, consolidationTaskRevision: 1, consolidations: [], runs: [
     run('batch-part', { state: 'completed', targetCount: 3, workCount: 2, unitCounts: { completed: 1, failed: 1, pending: 0 }, outcomes: { signals: 2, needsContext: 0, noSignal: 1 } })] });
    if (url.pathname.endsWith('/v2/runs/batch-part')) return json(runDetail('batch-part', [{ state: 'succeeded', workTitle: '合成作品标题', outcomes: { signals: 2, needsContext: 1, noSignal: 0 } }, { state: 'failed', failureCode: 'ai_provider_failed', workTitle: null, outcomes: null }], retry));
-   if (url.pathname.endsWith('/v2/preview')) return json(plan());
    return undefined;
   });
   renderPage(`domain=${DOMAIN}&view=overview`);
@@ -149,10 +129,7 @@ describe('B-04 研究记录对话框', () => {
   expect(await within(dialog).findByText('合成作品标题')).toBeInTheDocument();
   expect(within(dialog).getByText('有信号 2 · 需要语境 1 · 无信号 0')).toBeInTheDocument();
   expect(within(dialog).getByText(`作品 ${WORK.slice(0, 8).toUpperCase()}`, { exact: false })).toBeInTheDocument();
-  await user.click(within(row).getByRole('button', { name: '重试批次 BATCH-PA 中失败的单元' }));
-  const preview = await screen.findByRole('dialog', { name: '本次研究预览' });
-  await within(preview).findByRole('button', { name: '提交 1 条研究' });
-  expect(calls.find(call => call.url.pathname.endsWith('/v2/preview'))?.body?.selections).toEqual([{ workRef: WORK, sourceRef: 'source-c1', observationRole: 'primary' }]);
+  expect(within(dialog).queryByRole('button', { name: /重试批次|重试失败评论/ })).toBeNull();
   expect(writes()).toEqual([]);
  });
 
@@ -188,163 +165,23 @@ describe('B-04 研究记录对话框', () => {
   expect(dialog.getByText('SUCCESS').closest('tr')).toHaveTextContent('全部完成');
  });
 
- it('keeps the #643 daily schedule usable inside the records dialog and previews a freshly re-read list', async () => {
-  let enabled = false, autoSubmit = false, sourceRef = 'source-c1';
-  installFetch((url, request) => {
-   if (url.pathname.endsWith('/v2/automation')) {
-    if (request.method === 'POST') { enabled = true; autoSubmit = JSON.parse(String(request.body)).autoSubmit === true; }
-    const setting = { domainRef: DOMAIN, enabled, autoSubmit, minuteOfDay: 540, timeZone: 'Asia/Shanghai', selectionLimit: enabled ? 25 : 300, revision: enabled ? 1 : 0, enabledFrom: enabled ? TIME : null, nextRunAt: enabled ? TIME : null };
-    if (request.method === 'POST') return json(setting);
-    return json({ setting, nextBefore: null, selections: enabled ? [{ selectionRef: 'daily-1', scheduledAt: TIME, generatedAt: TIME, targetCount: 1, submissionCounts: autoSubmit ? { waiting_l1: 1 } : {} }] : [] });
-   }
-   if (url.pathname.endsWith('/automation/selections/daily-1')) return json({ domainRef: DOMAIN, selectionRef: 'daily-1', selections: [{ workRef: WORK, sourceRef, commentExternalId: 'c1', observationRole: 'primary' }] });
-   return undefined;
-  });
-  renderPage(`domain=${DOMAIN}&view=runs`);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: '自动化设置' }));
-  const settings = within(screen.getByRole('dialog', { name: '评论研究自动化设置' }));
-  await user.click(await settings.findByRole('checkbox', { name: '启用定时生成清单' }));
-  expect(settings.getByText(/每 3 条近 24 小时的新评论穿插 1 条更早的评论/)).toBeVisible();
-  const limit = settings.getByRole('spinbutton', { name: '每份清单最多评论数' });
-  await user.clear(limit); await user.type(limit, '25');
-  await user.click(settings.getByRole('button', { name: '保存设置' }));
-  expect((await screen.findAllByText('自动化设置已保存。')).length).toBeGreaterThan(0);
-  expect(writes().map(call => call.url.pathname)).toEqual(['/api/local/comment-research/v2/automation']);
-  expect(writes()[0]?.body).toMatchObject({ domainRef: DOMAIN, enabled: true, minuteOfDay: 540, selectionLimit: 25, expectedRevision: 0, timeZone: 'Asia/Shanghai', autoSubmit: false });
-  await user.click(await screen.findByRole('button', { name: /预览清单/ }));
-  const preview = await screen.findByRole('dialog', { name: '本次研究预览' });
-  await within(preview).findByRole('button', { name: '提交 1 条研究' });
-  await user.click(within(preview).getByRole('button', { name: '返回修改' }));
-  sourceRef = 'source-c1-reobserved';
-  await user.click(screen.getByRole('button', { name: /预览清单/ }));
-  await within(await screen.findByRole('dialog', { name: '本次研究预览' })).findByRole('button', { name: '提交 1 条研究' });
-  const previews = calls.filter(call => call.url.pathname.endsWith('/v2/preview'));
-  expect(previews.at(-1)?.body?.selections).toEqual([{ workRef: WORK, sourceRef, observationRole: 'primary' }]);
-  expect(calls.some(call => call.method === 'POST' && call.url.pathname.endsWith('/v2/runs'))).toBe(false);
-  await user.click(within(screen.getByRole('dialog', { name: '本次研究预览' })).getByRole('button', { name: '返回修改' }));
-  await user.click(screen.getByRole('button', { name: '自动化设置' }));
-  const updatedSettings = within(screen.getByRole('dialog', { name: '评论研究自动化设置' }));
-  await user.click(updatedSettings.getByRole('checkbox', { name: '自动提交符合条件的评论' }));
-  await user.click(updatedSettings.getByRole('button', { name: '保存设置' }));
-  expect(await screen.findByText('等待作品底稿 1 条')).toBeInTheDocument();
-  expect(writes().at(-1)?.body).toMatchObject({ autoSubmit: true });
-
- });
-});
-
-describe('B-04 研究预览', () => {
- it('requires explicit automatic submission before enabling incremental scheduling', async () => {
-  let setting = { domainRef: DOMAIN, enabled: false, autoSubmit: false, cadence: 'daily',
-   intervalMinutes: 30, minuteOfDay: 540, timeZone: 'Asia/Shanghai', selectionLimit: 300,
-   revision: 0, enabledFrom: null, nextRunAt: null };
-  installFetch((url, request) => {
-   if (!url.pathname.endsWith('/v2/automation')) return undefined;
-   if (request.method === 'POST') {
-    setting = { ...setting, ...JSON.parse(String(request.body)), revision: 1 };
-    return json(setting);
-   }
-   return json({ setting, nextBefore: null, selections: [] });
-  });
-  renderPage(`domain=${DOMAIN}&view=runs`);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: '自动化设置' }));
-  const settings = within(screen.getByRole('dialog', { name: '评论研究自动化设置' }));
-  await user.selectOptions(await settings.findByRole('combobox', { name: '运行方式' }), 'incremental');
-  await user.click(settings.getByRole('checkbox', { name: '启用定时生成清单' }));
-  const save = settings.getByRole('button', { name: '保存设置' });
-  expect(save).toBeDisabled();
-  expect(settings.getByText('开启自动提交后才能启用持续增量。')).toBeInTheDocument();
-  expect(settings.queryByText('每天生成时间')).not.toBeInTheDocument();
-  const interval = settings.getByRole('spinbutton', { name: '运行间隔（分钟）' });
-  expect(interval).toHaveValue(30);
-  await user.clear(interval);
-  await user.type(interval, '45');
-  expect(settings.getByRole('spinbutton', { name: '每天最多评论数' })).toHaveValue(300);
-  await user.click(settings.getByRole('checkbox', { name: '自动提交符合条件的评论' }));
-  await user.click(save);
-  expect(writes()[0]?.body).toMatchObject({
-   cadence: 'incremental', intervalMinutes: 45, enabled: true, autoSubmit: true, minuteOfDay: 540,
-  });
-  expect(await screen.findByText('每 45 分钟 · Asia/Shanghai · 每天最多 300 条 · 自动提交已开启')).toBeInTheDocument();
- });
-
- it('leads with what will be submitted, lists what will not, and lets the operator rerun researched comments', async () => {
-  installFetch((url, request) => {
-   if (url.pathname.endsWith('/v2/preview')) {
-    const rerun = JSON.parse(String(request.body)).rerun;
-    return json(plan(rerun ? { selectedCount: 2, researchableCount: 2, alreadyResearchedCount: 1 } : { selectedCount: 2, researchableCount: 1, alreadyResearchedCount: 1, alreadyQueuedCount: 0 }));
-   }
-   return undefined;
-  });
-  renderPage(`domain=${DOMAIN}&view=comments`); await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]!);
-  await user.click(screen.getByRole('button', { name: /预览研究计划/ }));
-  const dialog = await screen.findByRole('dialog', { name: '本次研究预览' });
-  await within(dialog).findByText('按所属作品分组');
-  expect(dialog.querySelector('strong')).toHaveTextContent('将提交 1 条评论 · 预计调用 1 次');
-  expect(within(dialog).getByText('已选 2 条，其中 1 条不会提交')).toBeInTheDocument();
-  expect(within(dialog).getByText('合成作品')).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('button', { name: '改为重新研究' }));
-  await within(dialog).findByText(/其中 1 条已有研究结果：本次会生成新结果/);
-  expect(calls.filter(call => call.url.pathname.endsWith('/v2/preview')).at(-1)?.body?.rerun).toBe(true);
-  expect(within(dialog).getByRole('button', { name: '提交 2 条研究' })).toBeEnabled();
-  expect(writes()).toEqual([]);
- });
-
- it('lists comments waiting for work context one by one and submits L1 only on request', async () => {
+ it('reads historical automation selections without offering a write', async () => {
   installFetch(url => {
-   if (url.pathname.endsWith('/v2/preview')) return json(plan({ selectedCount: 1, researchableCount: 0, unitCount: 0, expectedModelCalls: 0, workCount: 0, waitingL1: { targetCount: 1, workRefs: [WORK] } }));
-   if (url.pathname === '/api/local/content-understanding/preview') return json({ domainRef: DOMAIN, workRef: WORK, inputHash: 'l1', knowledgeCutoff: TIME, taskConfigRef: 'cfg', taskRevision: 1, canStart: true, reasons: [] });
-   if (url.pathname === '/api/local/content-understanding') return json({ requestRef: 'l1-request', reused: false });
+   if (url.pathname.endsWith('/v2/automation')) return json({
+    setting: { domainRef: DOMAIN },
+    selections: [{ selectionRef: 'selection-1', scheduledAt: TIME, generatedAt: TIME, targetCount: 1, batchRefs: ['past-run'] }],
+   });
+   if (url.pathname.endsWith('/automation/selections/selection-1')) return json({
+    domainRef: DOMAIN, selectionRef: 'selection-1',
+    selections: [{ workRef: WORK, commentExternalId: 'history-comment' }],
+   });
    return undefined;
   });
-  renderPage(`domain=${DOMAIN}&view=comments`); await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]!);
-  await user.click(screen.getByRole('button', { name: /预览研究计划/ }));
-  const dialog = await screen.findByRole('dialog', { name: '本次研究预览' });
-  expect(await within(dialog).findByText('合成作品 · 作品语境未就绪')).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: '开始研究' })).toBeDisabled();
-  expect(writes()).toEqual([]);
-  await user.click(within(dialog).getByRole('button', { name: '补充作品语境' }));
-  expect(await within(dialog).findByText(/1 个作品已收到作品语境补充回执/)).toBeInTheDocument();
-  expect(writes().map(call => call.url.pathname)).toEqual(['/api/local/content-understanding']);
- });
-});
-
-describe('B-04 研究预览 · 逐作品计划', () => {
- const OTHER_WORK = '00000000-0000-4000-8000-000000000004';
- it('shows per-work groups and lists each excluded comment with its reason and entry point', async () => {
-  installFetch(url => url.pathname.endsWith('/v2/preview') ? json(plan({ selectedCount: 4, researchableCount: 1, workCount: 1, alreadyQueuedCount: 1, waitingL1: { targetCount: 1, workRefs: [OTHER_WORK] },
-   excludedCounts: { creatorVoice: 1 },
-   groups: [{ workRef: WORK, workTitle: '合成作品', selectedCount: 3, researchableCount: 1, unitCount: 1, alreadyResearchedCount: 2, waitingL1: false, activeCount: 1 },
-    { workRef: OTHER_WORK, workTitle: '另一篇合成作品', selectedCount: 1, researchableCount: 0, unitCount: 0, alreadyResearchedCount: 0, waitingL1: true, activeCount: 0 }],
-   excludedTargets: [{ workRef: WORK, commentExternalId: 'c1', reason: 'already_queued' }, { workRef: OTHER_WORK, commentExternalId: 'x9', reason: 'waiting_l1' }, { workRef: WORK, commentExternalId: 'c7', reason: 'creatorVoice' }],
-   excludedTargetsTruncated: true })) : undefined);
-  renderPage(`domain=${DOMAIN}&view=comments`); await screen.findByRole('table');
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '选择评论' }));
-  await user.click(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]!);
-  await user.click(screen.getByRole('button', { name: /预览研究计划/ }));
-  const dialog = await screen.findByRole('dialog', { name: '本次研究预览' });
-  const first = (await within(dialog).findByText('将提交 1 条 · 1 个研究单元 · 已有结果 2 条 · 已选 3 条')).closest('div')!.parentElement!;
-  expect(first).toHaveTextContent('合成作品'); expect(first).toHaveTextContent('可进入研究 · 1 条进行中');
-  const second = within(dialog).getAllByText('另一篇合成作品')[0]!.closest('div')!.parentElement!;
-  expect(second).toHaveTextContent('待作品语境');
-  expect(within(second).getByRole('button', { name: '补充作品语境' })).toBeEnabled();
-  expect(within(dialog).getByText('合成作品 · 正在研究，不会重复提交')).toBeInTheDocument();
-  expect(within(dialog).getAllByText('SYNTHETIC 原声 <script>不执行</script>').length).toBe(1);
-  const waiting = within(dialog).getByText('作品语境未就绪').closest('div')!.parentElement!;
-  expect(waiting).toHaveTextContent('另一篇合成作品');
-  expect(within(waiting).getByRole('button', { name: '补充作品语境' })).toBeInTheDocument();
-  expect(within(dialog).getByText('创作者本人评论')).toBeInTheDocument();
-  expect(within(dialog).getByText('仅列出前 200 条')).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('button', { name: '查看进行中' }));
-  expect(await screen.findByRole('dialog', { name: '研究记录' })).toBeInTheDocument();
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  const dialog = within(await screen.findByRole('dialog', { name: '研究记录' }));
+  await userEvent.click(await dialog.findByRole('button', { name: '查看清单' }));
+  expect(await dialog.findByRole('button', { name: '查看评论 history-comment' })).toBeVisible();
+  expect(dialog.queryByRole('button', { name: /自动化设置|预览清单|保存设置/ })).toBeNull();
   expect(writes()).toEqual([]);
  });
 });
@@ -363,7 +200,7 @@ describe('B-04 抽屉与用户问题', () => {
   return undefined;
  }
 
- it('highlights the evidence quote inside the comment and offers rerun as a secondary action', async () => {
+ it('highlights the existing evidence quote inside the comment', async () => {
   installFetch(routes);
   renderPage(`domain=${DOMAIN}&view=comments&detail=comment&commentWorkRef=${WORK}&commentExternalId=c1`);
   const drawer = await screen.findByRole('dialog', { name: '评论详情' });
@@ -371,8 +208,8 @@ describe('B-04 抽屉与用户问题', () => {
   expect(mark.closest('blockquote')).toHaveTextContent('SYNTHETIC 原声文本');
   expect(within(drawer).getAllByText('原声', { selector: 'blockquote, mark' })).toHaveLength(1);
   expect(within(drawer).getByText('合成作品语境')).toBeInTheDocument();
-  expect(within(drawer).getByText('重新研究会生成新结果；现有结果保留到新结果完成为止。')).toBeInTheDocument();
-  expect(within(drawer).getByRole('button', { name: '重新研究' })).toHaveAttribute('data-variant', 'outline');
+  expect(within(drawer).getByRole('button', { name: '查看研究记录' })).toBeVisible();
+  expect(within(drawer).queryByRole('button', { name: /重新研究|研究此条|重试研究/ })).toBeNull();
   await userEvent.click(within(drawer).getByRole('button', { name: /合成问题：作业启动困难/ }));
   const problemDrawer = await screen.findByRole('dialog', { name: '用户问题档案' });
   await userEvent.click(within(problemDrawer).getByRole('button', { name: '返回上一项' }));

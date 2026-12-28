@@ -338,14 +338,21 @@ async fn reserves_the_next_call_against_the_window_cap() {
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL and synthetic loopback SDK"]
-async fn live_legacy_comment_auto_submit_blocks_overlapping_approval_and_dispatch() {
+async fn retired_automation_cannot_restart_and_only_bound_history_enters_each_lane() {
     let run = TestRun::start(CAP, false).await;
-    sqlx::query(
+    for command in [
         "INSERT INTO linggan_comment_research_automation(domain_ref,enabled,auto_submit,enabled_from,next_run_at)
-         VALUES($1,true,true,clock_timestamp(),clock_timestamp()+interval '1 hour')
-         ON CONFLICT(domain_ref) DO UPDATE SET enabled=true,auto_submit=true,
-           enabled_from=excluded.enabled_from,next_run_at=excluded.next_run_at",
-    ).bind(source::D).execute(run.db.pool()).await.unwrap();
+         VALUES($1,true,true,clock_timestamp(),clock_timestamp()) ON CONFLICT(domain_ref) DO UPDATE
+         SET enabled=true,auto_submit=true,enabled_from=excluded.enabled_from,next_run_at=excluded.next_run_at",
+        "INSERT INTO linggan_content_understanding_automation(domain_ref,enabled)
+         VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
+        "INSERT INTO linggan_topic_research_automation(domain_ref,enabled)
+         VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
+    ] {
+        let blocked=sqlx::query(command).bind(source::D).execute(run.db.pool()).await.unwrap_err();
+        assert!(blocked.as_database_error().unwrap().constraint().unwrap().ends_with("_automation_retired"));
+    }
+    run.stop().await;
     let item = run.claimed().await;
     execute_insights_research_for_test(&run.db, &item, &SyntheticModelSecrets, &run.adapter)
         .await
@@ -357,20 +364,48 @@ async fn live_legacy_comment_auto_submit_blocks_overlapping_approval_and_dispatc
     assert_eq!(reason, "research_dispatch_scope_closed");
     assert!(invocation.is_none());
 
-    run.stop().await;
-    let approval: Uuid = sqlx::query_scalar(
+    let (approval,works): (Uuid,Vec<Uuid>) = sqlx::query_as(
         "INSERT INTO insights_research_dispatch_approval(domain_ref,policy_revision,work_refs,approved_by,
            starts_at,ends_at,max_pico_usd,reason)
-         SELECT domain_ref,policy_revision,work_refs,approved_by,starts_at,ends_at,max_pico_usd,'互斥验证'
-         FROM insights_research_dispatch_approval WHERE approval_ref=$1 RETURNING approval_ref",
+         SELECT domain_ref,policy_revision,work_refs,approved_by,starts_at,ends_at,max_pico_usd,'按路径授权'
+         FROM insights_research_dispatch_approval WHERE approval_ref=$1 RETURNING approval_ref,work_refs",
     ).bind(run.approval).fetch_one(run.db.pool()).await.unwrap();
-    let blocked = sqlx::query(
-        "INSERT INTO insights_research_dispatch_task
-         SELECT $2,lane,method,task_key,task_config_ref,model_config_ref,connection_version_ref,price_ref,max_call_pico_usd
-         FROM insights_research_dispatch_task WHERE approval_ref=$1",
-    ).bind(run.approval).bind(approval).execute(run.db.pool()).await.unwrap_err();
-    assert_eq!(
-        blocked.as_database_error().unwrap().message(),
-        "research_dispatch_legacy_comment_auto_enabled"
-    );
+    let bind_lane="INSERT INTO insights_research_dispatch_task
+         SELECT $2,lane,method,task_key,task_config_ref,model_config_ref,connection_version_ref,price_ref,max_call_pico_usd,$3,$4
+         FROM insights_research_dispatch_task WHERE approval_ref=$1";
+    for (history, new) in [
+        (vec![], false),
+        (vec![Uuid::new_v4()], false),
+        (works.clone(), true),
+    ] {
+        let blocked = sqlx::query(bind_lane)
+            .bind(run.approval)
+            .bind(approval)
+            .bind(history)
+            .bind(new)
+            .execute(run.db.pool())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            blocked.as_database_error().unwrap().message(),
+            "research_dispatch_lane_scope_required"
+        );
+    }
+    assert_eq!(works.len(), 2);
+    sqlx::query(bind_lane)
+        .bind(run.approval)
+        .bind(approval)
+        .bind(&works[..1])
+        .bind(false)
+        .execute(run.db.pool())
+        .await
+        .unwrap();
+    let admitted: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT work_ref FROM insights_research_dispatch_active_scope WHERE approval_ref=$1",
+    )
+    .bind(approval)
+    .fetch_all(run.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(admitted, works[..1]);
 }

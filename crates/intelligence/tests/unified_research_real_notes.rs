@@ -59,7 +59,6 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
     let tasks = [
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
-        TaskKey::TopicResearch,
     ];
     let mut methods = Vec::new();
     for task in tasks {
@@ -92,15 +91,6 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
         .unwrap();
         setup::enable(&db, ControlScope::Task(task)).await;
         setup::allow(&db, configured.endpoint, task, MaterialClass::NoteMaterial).await;
-        if task.as_str().starts_with("comment_") || task.as_str().starts_with("topic_research") {
-            setup::allow(
-                &db,
-                configured.endpoint,
-                task,
-                MaterialClass::CommentMaterial,
-            )
-            .await;
-        }
         if task == TaskKey::CreatorAccountResearch {
             setup::allow(
                 &db,
@@ -129,16 +119,6 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
     )
     .await
     .unwrap();
-    let topic = ai::topic_research::start(
-        &db,
-        &ai::topic_research::Start {
-            command_ref: Uuid::new_v4(),
-            domain_ref: DOMAIN,
-            work_refs: vec![work],
-        },
-    )
-    .await
-    .unwrap();
     for (i, task) in tasks.into_iter().enumerate() {
         method::assign(&db, &adapter, task, "V2", Some(methods[i])).await;
     }
@@ -156,14 +136,7 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
             let c = ai::creator_research::read(&db, creator.request_ref)
                 .await
                 .unwrap();
-            let t = ai::topic_research::read(&db, DOMAIN).await.unwrap();
-            let topic = &t["runs"][0];
-            assert_eq!(
-                topic["failedStageCount"], 0,
-                "a real-input topic stage failed: {}",
-                topic
-            );
-            if c["state"] == "succeeded" && topic["pendingStageCount"] == 0 {
+            if c["state"] == "succeeded" {
                 break;
             }
             assert!(!running.is_finished());
@@ -243,9 +216,9 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
         v2, 1,
         "the later account command must use the switched method"
     );
-    assert!(v1 >= 5);
+    assert_eq!(v1, 1);
     let traces:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('taskKey',task_key,'promptVersion',result->>'promptVersion','state',state,'invocationRef',invocation_ref,'taskConfigRef',task_config_ref) FROM linggan_model_invocation WHERE task_config_ref IS NOT NULL AND result->>'producer'='ai-gen1-executor.v1' ORDER BY created_at").fetch_all(db.pool()).await.unwrap();
-    let report = json!({"proof":"real-material.synthetic-provider.v1","notModelQualityEvidence":true,"workRef":work,"title":before.note["displayTitle"],"dossierRevision":before.revision,"materialRevision":before.material_revision,"coverage":before.coverage,"creatorRequestRef":creator.request_ref,"accountRequestRef":account.request_ref,"topicRunRef":topic.run_ref,"topicWindows":topic.window_count,"frozenV1Calls":v1,"subsequentV2Calls":v2,"totalSyntheticCalls":requests.len(),"traces":traces,"rawSourcesUnchanged":true});
+    let report = json!({"proof":"real-material.synthetic-provider.v1","notModelQualityEvidence":true,"workRef":work,"title":before.note["displayTitle"],"dossierRevision":before.revision,"materialRevision":before.material_revision,"coverage":before.coverage,"creatorRequestRef":creator.request_ref,"accountRequestRef":account.request_ref,"frozenV1Calls":v1,"subsequentV2Calls":v2,"totalSyntheticCalls":requests.len(),"traces":traces,"rawSourcesUnchanged":true});
     std::fs::write(
         std::env::var("UNIFIED_RESEARCH_REPORT").unwrap(),
         serde_json::to_vec_pretty(&report).unwrap(),

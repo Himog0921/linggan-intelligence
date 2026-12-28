@@ -1,4 +1,4 @@
-//! Pinned local plan. The existing note-job service owns model execution.
+//! Local review of historical content-understanding receipts.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::Path};
@@ -143,7 +143,7 @@ pub(super) fn dispatch(api: &Api, domain: Option<&str>, cmd: &Batch) -> Result<V
             plan.save(&args.out)?;
             return Ok(plan.receipt("preview", &args.out));
         }
-        Batch::Submit { plan, .. } | Batch::Status { plan, .. } | Batch::Report { plan, .. } => {
+        Batch::Status { plan, .. } | Batch::Report { plan, .. } => {
             plan
         }
     };
@@ -168,14 +168,6 @@ pub(super) fn dispatch(api: &Api, domain: Option<&str>, cmd: &Batch) -> Result<V
         return Err(bad("研究计划版本不符或存在重复编号"));
     }
     match cmd {
-        Batch::Submit { apply: false, .. } => return Ok(plan.receipt("preview", path)),
-        Batch::Submit { max_new, .. } => execution::submit(
-            api,
-            d,
-            path,
-            &mut plan,
-            max_new.ok_or_else(|| bad("请指定 --max-new"))?,
-        )?,
         Batch::Status { wait, timeout, .. } => {
             let start = Instant::now();
             let limit = Duration::from_secs(input::seconds(timeout)?);
@@ -208,7 +200,7 @@ pub(super) fn display(v: &Value) {
         r["domain"], c["unique"], c["selected"], c["missingMetric"]
     );
     println!(
-        "待新做 {} · 复用 {} · 新完成 {} · 等待 {} · 待核对 {} · 部分完成 {} · 受阻 {} · 失败 {}",
+        "未提交 {} · 复用 {} · 新完成 {} · 等待 {} · 待核对 {} · 部分完成 {} · 受阻 {} · 失败 {}",
         c["ready"],
         c["reused"],
         c["succeeded"],
@@ -219,7 +211,7 @@ pub(super) fn display(v: &Value) {
         c["failed"]
     );
     if v["status"] == "preview" {
-        println!("预览未提交。新研究可能产生费用，金额未知。")
+        println!("已核对历史内容理解结果。")
     }
     if let Some(n) = c["readableCards"].as_u64() {
         println!(
