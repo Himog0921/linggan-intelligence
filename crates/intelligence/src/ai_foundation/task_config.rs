@@ -163,6 +163,35 @@ async fn save_model(
         .bind(model.limits.attempts as i32).bind(&model.limits.thinking_level).execute(&mut **tx).await?;
     Ok(config)
 }
+async fn skill_version_for_save(
+    tx: &mut Transaction<'_, Postgres>,
+    task: TaskKey,
+    current_config: Uuid,
+    requested: Option<Uuid>,
+) -> Result<Option<Uuid>, FoundationError> {
+    if uses_fixed_research_method(task) {
+        let retained: Option<Uuid> = sqlx::query_scalar(
+            "SELECT skill_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$1",
+        )
+        .bind(current_config)
+        .fetch_one(&mut **tx)
+        .await?;
+        if requested.is_some() && requested != retained {
+            return Err(fixed_method_error());
+        }
+        return Ok(retained);
+    }
+    let skill_allowed: bool =
+        sqlx::query_scalar("SELECT skill_allowed FROM linggan_ai_task WHERE task_key=$1")
+            .bind(task.as_str())
+            .fetch_one(&mut **tx)
+            .await?;
+    if requested.is_some() && !skill_allowed {
+        return Err(FoundationError::Invalid);
+    }
+    Ok(requested)
+}
+
 pub async fn save_task_config(
     db: &Database,
     request: &SaveTaskConfig,
@@ -210,28 +239,13 @@ pub async fn save_task_config(
     if matches!(lifecycle.as_str(), "frozen" | "retired" | "legacy") {
         return Err(FoundationError::NotConnected);
     }
-    let skill_version_ref = if uses_fixed_research_method(request.task_key) {
-        let retained: Option<Uuid> = sqlx::query_scalar(
-            "SELECT skill_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$1",
-        )
-        .bind(current_config)
-        .fetch_one(&mut *command.tx)
-        .await?;
-        if request.skill_version_ref.is_some() && request.skill_version_ref != retained {
-            return Err(fixed_method_error());
-        }
-        retained
-    } else {
-        let skill_allowed: bool =
-            sqlx::query_scalar("SELECT skill_allowed FROM linggan_ai_task WHERE task_key=$1")
-                .bind(request.task_key.as_str())
-                .fetch_one(&mut *command.tx)
-                .await?;
-        if request.skill_version_ref.is_some() && !skill_allowed {
-            return Err(FoundationError::Invalid);
-        }
-        request.skill_version_ref
-    };
+    let skill_version_ref = skill_version_for_save(
+        &mut command.tx,
+        request.task_key,
+        current_config,
+        request.skill_version_ref,
+    )
+    .await?;
     let model_config_ref = match &request.model {
         Some(model) => Some(save_model(&mut command.tx, model).await?),
         None => None,
