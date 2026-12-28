@@ -2,8 +2,6 @@
 #[allow(dead_code)]
 #[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
 mod dossier;
-#[path = "support/content_understanding_fixture.rs"]
-mod l1_setup;
 #[path = "support/research_method_fixture.rs"]
 mod method;
 #[path = "support/ai_writing_fixture.rs"]
@@ -16,11 +14,13 @@ use dossier::{DOMAIN, fixture};
 use linggan_intelligence::{
     ai_foundation::{
         TaskKey,
-        capability::ModelLimits,
+        capability::{Capability, ModelLimits},
         control::BudgetPolicy,
         control_store::ControlScope,
         executor::{ExecutorSession, service},
-        provider_store::MaterialClass,
+        provider_store::{
+            CapabilitySource, MaterialClass, OutputMode, SaveCapability, save_capability,
+        },
         task_config::{ModelSelection, SaveTaskConfig, save_task_config},
     },
     insights::{
@@ -392,13 +392,36 @@ async fn configure_work_task(
     model: &setup::Configured,
     adapter: &PiAdapter,
 ) -> Uuid {
-    let l1_config = l1_setup::configure_high(db, model).await;
-    let capability = sqlx::query_scalar(
-        "SELECT m.capability_ref FROM linggan_ai_task_config c
-         JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1",
+    let identity: Uuid = sqlx::query_scalar(
+        "SELECT identity_ref FROM linggan_model_capability WHERE capability_ref=$1",
     )
-    .bind(l1_config)
+    .bind(model.capability)
     .fetch_one(db.pool())
+    .await
+    .unwrap();
+    // This declares our loopback endpoint, not a real provider's thinking capability.
+    let capability = save_capability(
+        db,
+        &SaveCapability {
+            command_ref: Uuid::new_v4(),
+            identity_ref: identity,
+            endpoint_ref: model.endpoint,
+            expected_capability_ref: Some(model.capability),
+            source: CapabilitySource::Manual,
+            source_version: "synthetic-insights-work-high-only-not-provider-qualification".into(),
+            probe_invocation_ref: None,
+            limits: Capability {
+                context_tokens: 32768,
+                max_output_tokens: 8192,
+                max_timeout_seconds: 60,
+                thinking_levels: ["off".into(), "high".into()].into(),
+            },
+            compat: json!({"maxTokensField":"max_tokens","supportsReasoningEffort":true}),
+            thinking_level_map: json!({}),
+            output_mode: OutputMode::JsonObject,
+            strict_schema: false,
+        },
+    )
     .await
     .unwrap();
     let task = TaskKey::ContentUnderstandingDeep;
@@ -417,7 +440,7 @@ async fn configure_work_task(
             expected_revision: revision,
             model: Some(ModelSelection {
                 model_ref: model.model,
-                capability_ref: capability,
+                capability_ref: capability.revision_ref,
                 limits: ModelLimits {
                     input_tokens: 12_000,
                     output_tokens: 2_048,
