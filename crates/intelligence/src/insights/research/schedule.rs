@@ -192,10 +192,8 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
     let qualified = row
         .try_get::<Option<bool>, _>("qualified")?
         .unwrap_or(false);
-    if change.kind == "history_work"
-        && let Some(reason) =
-            history_work_block_reason(&mut tx, profile, revision, change.id, operating && qualified)
-                .await?
+    if let Some(reason) =
+        history_work_block_reason(&mut tx, change, profile, revision, operating && qualified).await?
     {
         return Ok(Outcome::Blocked(reason));
     }
@@ -255,11 +253,14 @@ async fn missing_profile(conn: &mut PgConnection, work: Uuid) -> sqlx::Result<Ou
 
 async fn history_work_block_reason(
     conn: &mut PgConnection,
+    change: &Change,
     profile: Uuid,
     revision: i32,
-    change: Uuid,
     eligible: bool,
 ) -> sqlx::Result<Option<&'static str>> {
+    if change.kind != "history_work" {
+        return Ok(None);
+    }
     if !eligible {
         return Ok(Some("history_work_no_longer_eligible"));
     }
@@ -273,7 +274,7 @@ async fn history_work_block_reason(
     )
     .bind(profile)
     .bind(revision)
-    .bind(change)
+    .bind(change.id)
     .fetch_one(conn)
     .await?;
     Ok(covered.then_some("history_work_already_covered"))
