@@ -12,7 +12,9 @@ ALTER TABLE linggan_topic_research_automation ADD CONSTRAINT topic_automation_re
 
 UPDATE linggan_ai_task SET lifecycle='retired' WHERE task_key IN
  ('content_understanding','comment_problem_consolidation','topic_work_research_points','comment_embedding');
-UPDATE linggan_ai_task SET label='原作成题' WHERE task_key='content_understanding_deep';
+-- The method is frozen in the Insights packet. A fresh installation must not
+-- require a retired prompt/skill binding. Prior configurations remain readable.
+UPDATE linggan_ai_task SET label='原作成题',requires_skill=false WHERE task_key='content_understanding_deep';
 UPDATE linggan_ai_task SET label='评论理解' WHERE task_key='comment_understanding';
 UPDATE linggan_ai_task SET label='评论独立发现' WHERE task_key='topic_research';
 

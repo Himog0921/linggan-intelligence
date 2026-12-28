@@ -444,7 +444,7 @@ BEGIN
     WHEN 'content_understanding' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
     WHEN 'comment_problem_consolidation' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
     WHEN 'topic_work_research_points' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
-    WHEN 'content_understanding_deep' THEN to_jsonb(row)||'{"label":"原作成题"}'::jsonb
+    WHEN 'content_understanding_deep' THEN to_jsonb(row)||'{"label":"原作成题","requires_skill":false}'::jsonb
     WHEN 'comment_understanding' THEN to_jsonb(row)||'{"label":"评论理解"}'::jsonb
     WHEN 'topic_research' THEN to_jsonb(row)||'{"label":"评论独立发现"}'::jsonb
     ELSE %s END$expected$,snapshot_row);
