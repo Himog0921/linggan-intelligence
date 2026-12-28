@@ -193,7 +193,8 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
         .try_get::<Option<bool>, _>("qualified")?
         .unwrap_or(false);
     if let Some(reason) =
-        history_work_block_reason(&mut tx, change, profile, revision, operating && qualified).await?
+        history_work_block_reason(&mut tx, change, profile, revision, operating && qualified)
+            .await?
     {
         return Ok(Outcome::Blocked(reason));
     }
