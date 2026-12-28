@@ -192,26 +192,12 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
     let qualified = row
         .try_get::<Option<bool>, _>("qualified")?
         .unwrap_or(false);
-    if change.kind == "history_work" {
-        if !operating || !qualified {
-            return Ok(Outcome::Blocked("history_work_no_longer_eligible"));
-        }
-        let covered: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM insights_research_need n
-              JOIN insights_research_demand d USING(need_ref)
-              WHERE n.profile_ref=$1 AND n.policy_revision=$2 AND n.last_change IS DISTINCT FROM $3
-                AND n.lane='A' AND n.question_key IN ('conclusion','construction')
-                AND n.state NOT IN ('cancelled','superseded')
-                AND d.source_kind='auto' AND d.state='active')",
-        )
-        .bind(profile)
-        .bind(revision)
-        .bind(change.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if covered {
-            return Ok(Outcome::Blocked("history_work_already_covered"));
-        }
+    if change.kind == "history_work"
+        && let Some(reason) =
+            history_work_block_reason(&mut tx, profile, revision, change.id, operating && qualified)
+                .await?
+    {
+        return Ok(Outcome::Blocked(reason));
     }
     process_comments(&mut tx, change, profile, revision, operating, comment_only).await?;
     let jobs = if comment_only {
@@ -265,6 +251,32 @@ async fn missing_profile(conn: &mut PgConnection, work: Uuid) -> sqlx::Result<Ou
     } else {
         Outcome::Retry("profile_not_projected")
     })
+}
+
+async fn history_work_block_reason(
+    conn: &mut PgConnection,
+    profile: Uuid,
+    revision: i32,
+    change: Uuid,
+    eligible: bool,
+) -> sqlx::Result<Option<&'static str>> {
+    if !eligible {
+        return Ok(Some("history_work_no_longer_eligible"));
+    }
+    let covered: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_research_need n
+          JOIN insights_research_demand d USING(need_ref)
+          WHERE n.profile_ref=$1 AND n.policy_revision=$2 AND n.last_change IS DISTINCT FROM $3
+            AND n.lane='A' AND n.question_key IN ('conclusion','construction')
+            AND n.state NOT IN ('cancelled','superseded')
+            AND d.source_kind='auto' AND d.state='active')",
+    )
+    .bind(profile)
+    .bind(revision)
+    .bind(change)
+    .fetch_one(conn)
+    .await?;
+    Ok(covered.then_some("history_work_already_covered"))
 }
 
 async fn process_comments(
