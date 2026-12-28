@@ -15,7 +15,7 @@ button.trigger, button.borrow {
   border: 0;
   text-align: left;
 }
-button.trigger:hover, button.borrow:hover { text-decoration: underline; text-underline-offset: var(--lgi-space-1); }
+.borrowCompact:hover, button.trigger:hover, button.borrow:hover { text-decoration: underline; text-underline-offset: var(--lgi-space-1); }
 .trigger { flex-wrap: wrap; }
 .mark { font-weight: var(--lgi-badge-weight); }
 .mark::before { content: ''; flex: none; width: var(--lgi-badge-mark); height: var(--lgi-badge-mark); background: currentColor; }
@@ -32,7 +32,18 @@ button.trigger:hover, button.borrow:hover { text-decoration: underline; text-und
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.borrowCompact {
+  align-self: start;
+  height: var(--lgi-space-10);
+  padding: 0 var(--lgi-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--lgi-ink);
+  font-size: var(--lgi-type-label-size);
+  white-space: nowrap;
+}
 .metric, .basis { font-variant-numeric: tabular-nums; }
+.metricCompact { display: inline-flex; align-items: baseline; gap: var(--lgi-action-border-width); }
 .metric b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-medium); }
 .metric b[data-missing=true] { color: var(--lgi-muted); font-family: inherit; }
 .basis h4 { margin-block: var(--lgi-space-3) var(--lgi-space-2); }

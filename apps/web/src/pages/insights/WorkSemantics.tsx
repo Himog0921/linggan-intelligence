@@ -9,8 +9,8 @@ const positive = new Set(['viral_allround', 'high_discussion', 'high_save_utilit
 const warning = new Set(['hook_induced', 'cover_weak', 'read_hit_weak_cover', 'excellent_cover_retest']);
 const unknown = new Set(['data_pending', 'immature', 'ctr_pending']);
 
-export function WorkMark({ summary, dimension = 'primary', onClick }: {
-  summary?: WorkSummary | null; dimension?: WorkDimension; onClick?: () => void;
+export function WorkMark({ summary, dimension = 'primary', onClick, badge }: {
+  summary?: WorkSummary | null; dimension?: WorkDimension; onClick?: () => void; badge?: string;
 }) {
   const evaluation = summary?.evaluation;
   const own = summary?.identity === 'own';
@@ -23,29 +23,38 @@ export function WorkMark({ summary, dimension = 'primary', onClick }: {
   const text = label(labels, value, '待判定');
   const limitation = dimension === 'primary' && !own && summary?.commentCheck?.state === 'UNCHECKED_LOW_SAMPLE';
   const tone = !value || unknown.has(value) ? 'unknown' : positive.has(value) ? 'positive' : warning.has(value) ? 'warning' : 'neutral';
+  const description = text + (limitation ? '，样本不足' : '') + '，查看判定依据';
+  if (badge && onClick) return <button type="button" className={badge} data-tone={tone} onClick={onClick}
+    aria-haspopup="dialog" aria-label={description} title={limitation ? '样本不足' : undefined}>{text}</button>;
   const contents = <><span className={s.mark} data-tone={tone}>{text}</span>{limitation && <span className={s.limitation}>样本不足</span>}</>;
-  return onClick ? <button type="button" className={s.trigger} onClick={onClick} aria-label={text + (limitation ? '，样本不足' : '') + '，查看判定依据'}>
+  return onClick ? <button type="button" className={s.trigger} onClick={onClick} aria-label={description}>
     {contents}
   </button> : <span className={s.trigger}>{contents}</span>;
 }
 
-export function BorrowLine({ summary, onClick }: { summary?: WorkSummary | null; onClick?: () => void }) {
+export function BorrowLine({ summary, onClick, compact }: { summary?: WorkSummary | null; onClick?: () => void; compact?: boolean }) {
   const preview = borrowPreview(summary);
   if (!preview) return null;
   const kind = label(borrowKinds, preview.kind, '表达');
   const contents = <><strong>{kind}</strong><span className={s.borrowText}>{preview.shortAction}</span></>;
-  return onClick ? <button className={s.borrow} type="button" onClick={onClick} aria-haspopup="dialog"
-    title={preview.shortAction} aria-label={'借' + kind + '，' + preview.shortAction}>{contents}</button>
+  return onClick ? <button className={compact ? s.borrowCompact : s.borrow} type="button" onClick={onClick} aria-haspopup="dialog"
+    title={preview.shortAction} aria-label={'借' + kind + '，' + preview.shortAction}>{compact ? '借法' : contents}</button>
     : <span className={s.borrow}>{contents}</span>;
 }
 
 const metricNames = { likes: '赞', saves: '藏', comments: '平台评', views: '阅读', ctr: '点击' };
 export type MetricName = keyof typeof metricNames;
-export function WorkMetric({ summary, metric, exact }: { summary?: WorkSummary | null; metric: MetricName; exact?: boolean }) {
+export function WorkMetric({ summary, metric, exact, compact, fallback = null }: {
+  summary?: WorkSummary | null; metric: MetricName; exact?: boolean; compact?: boolean; fallback?: string | number | null;
+}) {
   const datum = summary?.metrics?.[metric];
-  const value = datum?.state === 'KNOWN' ? datum.value : null;
-  const display = metric === 'ctr' ? pct(typeof value === 'number' ? value : null) : quantity(typeof value === 'string' ? value : null, exact);
-  return <span className={s.metric}>{metricNames[metric]} <b data-missing={value === null}>{display}</b></span>;
+  let value = fallback;
+  if (summary) value = datum?.state === 'KNOWN' ? datum.value : null;
+  const count = typeof value === 'string' ? value : null;
+  const display = metric === 'ctr' ? pct(typeof value === 'number' ? value : null)
+    : compact && !exact && count?.length === 4 ? count : quantity(count, exact);
+  return <span className={compact ? s.metric + ' ' + s.metricCompact : s.metric}>{compact && metric === 'comments'
+    ? <abbr title="平台总评">评</abbr> : metricNames[metric]} <b data-missing={value === null}>{display}</b></span>;
 }
 
 function WorkMoment({ at }: { at: string | null | undefined }) {

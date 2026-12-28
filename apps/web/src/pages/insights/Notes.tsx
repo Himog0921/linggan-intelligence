@@ -1,11 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { humanMoment } from '../../shared/formatting';
 import type { Note } from './api';
-import { borrowPreview, covers, events, external, label, maturity, pct, performance, quantity, states } from './model';
+import { borrowPreview, covers, external, label, maturity, pct, performance, quantity, states } from './model';
 import { PickBorrow } from './PickBorrow';
 import { PickWork } from './WritingEntry';
-import { BorrowLine, WorkMark, WorkMetric, type MetricName } from './WorkSemantics';
+import { BorrowLine, WorkMark, WorkMetric } from './WorkSemantics';
 import s from './Discovery.module.css';
 
 export function Moment({ at }: { at: string | null }) {
@@ -43,9 +43,9 @@ export function Judgment({ note, showBasis }: { note: Note; showBasis?: () => vo
     : low ? '样本少' + (note.plan ? ' · ' + label(states, note.plan.status) : '')
       : checked && note.sample !== null ? '已抽检 ' + quantity(note.sample) + ' 条'
         : note.hook === 'NOT_APPLICABLE' ? null : '抽检待核';
-  const contents = <span className={s.judgment}><strong>{classification}</strong>{detail}</span>;
-  return showBasis ? <button className={s.legacyMark} type="button" onClick={showBasis} aria-haspopup="dialog"
-    aria-label={[classification, detail, '查看判定依据'].filter(Boolean).join('，')}>{contents}</button> : contents;
+  return showBasis ? <button className={s.coverBadge} type="button" onClick={showBasis} aria-haspopup="dialog" title={detail ?? undefined}
+    aria-label={[classification, detail, '查看判定依据'].filter(Boolean).join('，')}>{classification}</button>
+    : <span className={s.judgment}><strong>{classification}</strong>{detail}</span>;
 }
 
 export type Save = { toggle: (note: Note) => void; pending: (ref: string) => boolean };
@@ -65,66 +65,62 @@ export type OriginalTarget =
   | { section: 'basis' }
   | { section: 'borrow'; revision: string; fragment: string };
 
-const primaryMetric: Record<string, MetricName> = {
-  viral_allround: 'saves', high_discussion: 'comments', high_save_utility: 'saves',
-  like_breakout: 'likes', hook_induced: 'comments',
-};
+const externalMetrics = ['likes', 'saves', 'comments'] as const;
+const teamMetrics = ['views', 'ctr'] as const;
 
-function CardMetrics({ note, showBasis }: { note: Note; showBasis: () => void }) {
+function CardMetrics({ note }: { note: Note }) {
   const summary = note.workSummary;
-  if (!summary) return <>
-    <Metrics note={note}/>
-    <Judgment note={note} showBasis={showBasis}/>
-  </>;
-  if (summary.identity === 'own') return <div className={s.cardStats}>
-    <span><WorkMetric summary={summary} metric="views"/><WorkMark summary={summary} dimension="reading" onClick={showBasis}/></span>
-    <span><WorkMetric summary={summary} metric="ctr"/><WorkMark summary={summary} dimension="cover" onClick={showBasis}/></span>
-  </div>;
-  const highlight = primaryMetric[summary.evaluation?.tier ?? ''];
-  const secondary = (['likes', 'saves', 'comments'] as const).filter(metric => metric !== highlight);
-  return <>
-    <div className={s.cardStats}>
-      <span>{highlight && <WorkMetric summary={summary} metric={highlight}/>}
-        <WorkMark summary={summary} onClick={showBasis}/></span>
-    </div>
-    <div className={s.metrics}>{secondary.map(metric => <WorkMetric key={metric} summary={summary} metric={metric}/>)}</div>
-  </>;
+  const own = summary ? summary.identity === 'own' : note.own;
+  const metrics = own ? teamMetrics : externalMetrics;
+  const values = { likes: note.likes, saves: note.saves, comments: note.comments, views: note.views, ctr: null };
+  return <span className={s.cardMetrics}>
+    {metrics.map(metric => <WorkMetric key={metric} summary={summary} metric={metric}
+      compact fallback={metric === 'ctr' ? note.ctr : values[metric]}/>)}
+  </span>;
 }
 
 export function Card({ note, domain, open, save }: {
   note: Note; domain: string; open: (target?: OriginalTarget) => void; save: Save;
 }) {
   const title = note.title?.trim() || '标题待补';
+  const origin = note.own ? '团队' : note.domainName || '领域待核';
+  const scope = !note.own && note.domain !== domain ? origin + ' · 只借表达' : origin;
   const preview = borrowPreview(note.workSummary);
+  const showBasis = () => open({ section: 'basis' });
   return <article className={s.card}>
     <button type="button" className={s.read} onClick={() => open()} aria-haspopup="dialog" data-profile={note.ref}>
       <Frame url={note.cover} key={note.cover} alt=""/>
       <span className={s.title} title={title}>{title}</span>
       <span className="v7-sr-only">{note.own ? '查看周会复盘' : '查看原作'}</span>
     </button>
-    <div className={s.source}>
-      <span className={s.identity}>
-        <span>{note.own ? '团队' : note.domainName || '领域待核'}{!note.own && note.domain !== domain && ' · 只借表达'}</span>
-        <span>{note.event && label(events, note.event) + ' '}<Moment at={note.eventTime}/></span>
-      </span>
+    {note.workSummary
+      ? <WorkMark summary={note.workSummary} onClick={showBasis} badge={s.coverBadge}/>
+      : <Judgment note={note} showBasis={showBasis}/>}
+    <div className={s.cardMeta}>
+      <span className={s.cardDomain} title={scope}>{scope}</span>
+      <CardMetrics note={note}/>
+    </div>
+    <div className={s.cardActions}>
+      <div className={s.cardPick}>{preview
+        ? <PickBorrow summary={note.workSummary} title={title} domain={note.domain}/>
+        : note.workSummary?.allowedUse !== 'unavailable' && <PickWork note={note}/>}</div>
+      {preview && <BorrowLine summary={note.workSummary} compact
+        onClick={() => open({ section: 'borrow', revision: preview.revision, fragment: preview.fragment })}/>}
       <Bookmark note={note} save={save}/>
     </div>
-    <CardMetrics note={note} showBasis={() => open({ section: 'basis' })}/>
-    {preview ? <>
-      <BorrowLine summary={note.workSummary} onClick={() => open({ section: 'borrow', revision: preview.revision, fragment: preview.fragment })}/>
-      <PickBorrow summary={note.workSummary} title={title} domain={note.domain}/>
-    </> : note.workSummary?.allowedUse !== 'unavailable' && <PickWork note={note}/>}
   </article>;
 }
 
-export function Drawer({ close, onEscape, title, source, actions, restoreTop, children, overlay }: {
+export function Drawer({ close, onEscape, title, source, actions, restoreTop, children, overlay, inspector }: {
   close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; restoreTop?: number; children: ReactNode; overlay?: ReactNode;
+  inspector?: { reading: RefObject<HTMLDivElement | null>; footer?: ReactNode };
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const reading = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const reading = inspector?.reading ?? content;
   useLayoutEffect(() => {
     if (restoreTop !== undefined && reading.current) reading.current.scrollTop = restoreTop;
-  }, [restoreTop]);
+  }, [reading, restoreTop]);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const origin = document.activeElement;
@@ -134,7 +130,7 @@ export function Drawer({ close, onEscape, title, source, actions, restoreTop, ch
       if (origin instanceof HTMLElement && origin.isConnected) origin.focus({ preventScroll: true });
     };
   }, []);
-  return <dialog ref={ref} aria-label={title} className={s.drawer}
+  return <dialog ref={ref} aria-label={title} className={s.drawer} data-inspector={inspector ? '' : undefined}
     onCancel={event => { event.preventDefault(); if (!onEscape?.()) close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className={s.panel} inert={!!overlay}>
@@ -144,6 +140,7 @@ export function Drawer({ close, onEscape, title, source, actions, restoreTop, ch
         {actions}
       </header>
       <div ref={reading} className={s.content}>{children}</div>
+      {inspector?.footer}
     </div>
     {overlay}
   </dialog>;
