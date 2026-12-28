@@ -58,7 +58,7 @@ cargo_proof -p linggan-intelligence --lib topic_map_core::acceptance::tests:: --
 cargo_proof -p linggan-intelligence --lib topic_map::operations::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map::directions::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map::direction_history::manual::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
-cargo_proof -p linggan-intelligence --lib ai_foundation::topic_comment_source::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
+cargo_proof -p linggan-intelligence --lib ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib ai_foundation::content_understanding::topic_tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo test -p linggan-evidence --test topic_map_comment_budget_postgres --test material_projection_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
 cargo test -p linggan-evidence --test creator_lifecycle_postgres --locked lifecycle_and_work_resource_share_one_field_wise_current_owner -- --ignored --test-threads=1 || proof_exit=$?

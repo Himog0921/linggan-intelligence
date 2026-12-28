@@ -435,6 +435,20 @@ BEGIN
   THEN predicate:=predicate||' AND task_key IS DISTINCT FROM ''topic_work_research_points'''; END IF;
   -- During the actual insights upgrade no exceptions for historical seeds apply.
   IF strict_main THEN predicate:=''; snapshot_row:='to_jsonb(row)'; END IF;
+  -- Compare every task row with the exact expected 0311 transition. Do not
+  -- exempt a column or normalize the installed result after migration.
+  IF entry.tablename='linggan_ai_task' AND NOT EXISTS(
+   SELECT FROM linggan_local_schema_migration WHERE migration_id='0311_insights_single_dispatch'
+  ) THEN
+   snapshot_row:=format($expected$CASE task_key
+    WHEN 'content_understanding' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'comment_problem_consolidation' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'topic_work_research_points' THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb
+    WHEN 'content_understanding_deep' THEN to_jsonb(row)||'{"label":"原作成题"}'::jsonb
+    WHEN 'comment_understanding' THEN to_jsonb(row)||'{"label":"评论理解"}'::jsonb
+    WHEN 'topic_research' THEN to_jsonb(row)||'{"label":"评论独立发现"}'::jsonb
+    ELSE %s END$expected$,snapshot_row);
+  END IF;
   RETURN QUERY EXECUTE format(
    'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
    entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);

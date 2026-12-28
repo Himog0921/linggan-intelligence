@@ -438,12 +438,14 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
 
 });
 
-test('content understanding Delivery runs synthetic persistence and the exact browser target', () => {
+test('Delivery exercises the current dossier browser, single dispatcher and retired write routes', () => {
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const service = runner.split('if [[ "${1:-}" == "--ai-service" ]]; then')[1]?.split('\n  fi')[0];
   assert.match(service, /cargo_proof -p linggan-intelligence --test content_understanding_executor_postgres --locked -- --ignored --nocapture/);
   const browser = runner.split('if [[ "${1:-}" == "--dossier-ui" ]]; then')[1]?.split('\nfi')[0];
-  assert.match(browser, /AI_FOUNDATION_PROOF_NODE=.*cargo_proof -p linggan-api --bin linggan-api local_web::content_understanding_browser_tests::content_understanding_real_browser_chain --locked -- --ignored --exact --nocapture/);
+  assert.match(service, /ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact/);
+  assert.match(browser, /cargo_proof -p linggan-api --bin linggan-api local_web::research_dossier_tests::browser::dossier_v2_browser_proof --locked -- --ignored --exact --nocapture/);
+  assert.match(browser, /cargo_proof -p linggan-api --bin linggan-api local_web::research_browser_tests::legacy_research_writes_are_unroutable --locked -- --exact --nocapture/);
   assert.doesNotMatch(runner, /content_understanding_authorized_single_live_chain/);
   assert.match(readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'), /test-research-dossier-postgres\.sh --ai-service/);
   assert.match(readFileSync(join(root, '.github/workflows/web-real-chain.yml'), 'utf8'), /test-research-dossier-postgres\.sh --dossier-ui/);

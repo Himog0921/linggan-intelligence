@@ -68,11 +68,11 @@ RUST_TEST_THREADS=1 cargo test -p linggan-intelligence \
   --test comment_study_start_postgres \
   --test comment_understanding_schema_postgres --locked \
   -- --ignored --nocapture --test-threads=1
-# Research units (V2): one provider call per work, end to end on a synthetic saved L1 and an
-# owned loopback provider. The filter must select tests; an empty selection is a failure.
+# Current comment understanding and independent discovery use the Insights dispatcher.
+source scripts/cargo-proof.sh
 AI_FOUNDATION_PROOF_NODE="$(command -v node)" RUST_TEST_THREADS=1 \
-  cargo test -p linggan-intelligence --lib --locked -- --ignored --test-threads=1 \
-    comment_understanding::execution_tests
+  cargo_proof -p linggan-intelligence --lib --locked -- --ignored --test-threads=1 \
+    insights::research::channel_b::production_tests::
 # Patrol now owns only local maintenance. The AI owner/signal/usage proofs run in
 # test-research-dossier-postgres.sh --ai-service with its explicit pinned Node/SDK setup.
 RUST_TEST_THREADS=1 cargo test -p linggan-worker --test startup_contract --locked \
@@ -81,4 +81,4 @@ RUST_TEST_THREADS=1 cargo test -p linggan-worker --test startup_contract --locke
 RUST_TEST_THREADS=1 cargo test -p linggan-worker --test startup_contract --locked \
   sigterm_drains_even_while_the_collection_tick_is_blocked \
   -- --ignored --nocapture --test-threads=1
-printf '%s\n' 'Current comment catalog, V2 research and patrol ownership proofs passed'
+printf '%s\n' 'Current comment catalog, Insights research and patrol ownership proofs passed'
