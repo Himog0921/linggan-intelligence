@@ -18,7 +18,8 @@ it('普通成员通过分享入口阅读完整手册，不加载授权名单', a
   expect(source).toContain('关键词批量采集');
   expect(source).toContain('跨篇洞察');
   expect(source).toContain('lgi insights prepare');
-  expect(source).toContain('lgi batch submit');
+  expect(source).toContain('lgi batch report');
+  expect(source).not.toContain('lgi batch submit');
   expect(source).not.toContain('__GUIDE_SCRIPT__');
   expect(source).not.toContain('示例成员');
   expect(screen.queryByRole('button', { name: '确认授权' })).toBeNull();

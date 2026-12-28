@@ -126,7 +126,7 @@ fn system_and_only_the_selected_method_are_assembled() {
 }
 
 fn wire(mode: &str, work: &str, question: &str) -> Vec<u8> {
-    use super::super::{deep_manifest::SubQuestion, deep_v2};
+    use super::super::{deep_manifest::SubQuestion, deep_v2::fixture as deep_v2};
     let questions = [SubQuestion {
         id: "Q1".into(),
         text: question.into(),

@@ -17,7 +17,6 @@ SERVICE_BINARIES = {
     "com.linggan-intelligence.patrol-worker": "linggan-worker",
     "com.linggan-intelligence.media-worker": "linggan-media-worker",
     "com.linggan-intelligence.ai-executor": "linggan-ai-worker",
-    "com.linggan-intelligence.topic-g4-shadow": "linggan-topic-g4-shadow",
 }
 LABELS = tuple(SERVICE_BINARIES)
 
@@ -102,7 +101,7 @@ def disabled(text):
     need("{" in text and text.rstrip().endswith("}"), "launchd_disabled_unreadable")
     need(text.split("{", 1)[0].strip() in ("", "disabled services ="), "launchd_disabled_unreadable")
     body = text.split("{", 1)[1].rsplit("}", 1)[0]
-    result = {label: binary in ("linggan-ai-worker", "linggan-topic-g4-shadow")
+    result = {label: binary == "linggan-ai-worker"
               for label, binary in SERVICE_BINARIES.items()}
     seen = set()
     for line in body.splitlines():
@@ -203,8 +202,6 @@ def plist(args):
              "WorkingDirectory": runtime, "EnvironmentVariables": environment, "RunAtLoad": True, "KeepAlive": True,
              "ThrottleInterval": 30, "StandardOutPath": str(Path(logs) / (logname + ".out.log")),
              "StandardErrorPath": str(Path(logs) / (logname + ".err.log"))}
-    if binary == "linggan-topic-g4-shadow":
-        value["ProgramArguments"] = ["/bin/zsh", str(Path(runtime) / "scripts/runtime/run-topic-g4-shadow.sh")]
     if binary in ("linggan-worker", "linggan-ai-worker"):
         need(re.fullmatch("[1-9][0-9]{0,5}", grace_seconds) is not None)
         value["ExitTimeOut"] = int(grace_seconds)

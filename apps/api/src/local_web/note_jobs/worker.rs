@@ -7,9 +7,7 @@ struct Job {
     domain: Uuid,
     run: Option<Uuid>,
     work: Option<Uuid>,
-    command: Uuid,
     request: Option<Uuid>,
-    input: Option<Value>,
     intent: Value,
     data: Value,
 }
@@ -43,9 +41,7 @@ pub(in crate::local_web) async fn advance(db: &Database) -> Result<(), sqlx::Err
             domain: row.get("domain_ref"),
             run: row.get("run_ref"),
             work: row.get("work_ref"),
-            command: row.get("command_ref"),
             request: row.get("l1_request"),
-            input: row.get("l1_input"),
             intent: row.get("intent"),
             data: row.get("progress"),
         };
@@ -63,7 +59,7 @@ pub(in crate::local_web) async fn advance(db: &Database) -> Result<(), sqlx::Err
                 }
             }
         };
-        sqlx::query("UPDATE linggan_note_job SET run_ref=$2,work_ref=$3,status=$4,intent=CASE WHEN $2::uuid IS NOT NULL OR intent->>'reuse'='true' THEN intent-'locator' ELSE intent END,progress=$5,l1_input=$6,l1_request=$7,updated_at=scope_001_now() WHERE job_ref=$1").bind(j.id).bind(j.run).bind(j.work).bind(status).bind(j.data).bind(j.input).bind(j.request).execute(db.pool()).await?;
+        sqlx::query("UPDATE linggan_note_job SET run_ref=$2,work_ref=$3,status=$4,intent=CASE WHEN $2::uuid IS NOT NULL OR intent->>'reuse'='true' THEN intent-'locator' ELSE intent END,progress=$5,l1_request=$6,updated_at=scope_001_now() WHERE job_ref=$1").bind(j.id).bind(j.run).bind(j.work).bind(status).bind(j.data).bind(j.request).execute(db.pool()).await?;
     }
     Ok(())
 }
@@ -209,7 +205,7 @@ async fn step(db: &Database, j: &mut Job) -> Result<&'static str, sqlx::Error> {
 }
 
 async fn research(db: &Database, j: &mut Job, w: Uuid) -> Result<&'static str, FoundationError> {
-    if j.request.is_none() && j.input.is_none() {
+    if j.request.is_none() {
         let latest = l1::latest(db, j.domain, w, None).await?;
         let a = &latest["analysis"];
         if a["state"] == "succeeded"
@@ -219,42 +215,10 @@ async fn research(db: &Database, j: &mut Job, w: Uuid) -> Result<&'static str, F
             j.request = a["requestRef"].as_str().and_then(|v| v.parse().ok());
             j.data["l1"]["reused"] = json!(true);
         } else {
-            let p = l1::preview(db, j.domain, w).await?;
-            j.data["readiness"] = p["materialReadiness"].clone();
-            if p["canStart"] != true {
-                j.data["l1"]["reasons"] = p["reasons"].clone();
-                if p["materialReadiness"]["state"] == "preparing" {
-                    j.data["stage"] = json!("transcription");
-                    return Ok("waiting");
-                }
-                j.data["l1"]["state"] = json!("blocked");
-                j.gap("l1_not_ready");
-                return Ok("blocked");
-            }
-            let mut start = json!({"commandRef":j.command});
-            for k in [
-                "workRef",
-                "domainRef",
-                "knowledgeCutoff",
-                "inputHash",
-                "taskConfigRef",
-                "taskRevision",
-            ] {
-                start[k] = p[k].clone()
-            }
-            j.input = Some(start);
-            // Persist the exact command before submitting to the existing AI ledger.
-            j.data["l1"] = json!({"state":"prepared","methodVersion":p["methodVersion"]});
-            return Ok("waiting");
+            j.data["l1"]["state"] = json!("blocked");
+            j.gap("legacy_research_retired");
+            return Ok("blocked");
         }
-    }
-    if j.request.is_none() {
-        let input =
-            serde_json::from_value::<l1::Start>(j.input.clone().ok_or(FoundationError::Invalid)?)
-                .map_err(|_| FoundationError::Invalid)?;
-        let r = l1::start(db, &input).await?;
-        j.request = Some(r.request_ref);
-        j.data["l1"] = json!(r);
     }
     let view = l1::read_request(db, j.domain, w, None, j.request).await?;
     let a = &view["analysis"];

@@ -1,5 +1,6 @@
 //! Shared preflight and execution serializer for the two work research tasks.
-use super::{FoundationError, TaskKey, Value};
+use super::{FoundationError, Value};
+use crate::ai_foundation::TaskKey;
 use serde::Serialize;
 
 pub(crate) fn render(

@@ -13,7 +13,6 @@ fn parse(text: &str) -> (i32, serde_json::Value) {
             "--stdin",
             "--domain",
             "ADHD",
-            "--l1",
             "--dry-run",
             "--json",
         ])
@@ -42,7 +41,7 @@ fn phone_share_is_one_unresolved_link() {
     assert_eq!(v["status"], "preview");
     assert_eq!(v["data"]["link"], "https://xhslink.com/o/DemoNote123");
     assert!(v["data"]["workRef"].is_null());
-    assert_eq!(v["data"]["l1"], true);
+    assert!(v["data"].get("l1").is_none());
 }
 #[test]
 fn no_guessing_or_leaking_query() {
@@ -91,6 +90,21 @@ fn capabilities_distinguish_read_and_execution() {
             write
         )
     }
+}
+
+#[test]
+fn legacy_research_producers_are_absent() {
+    let output = Command::new(env!("CARGO_BIN_EXE_lgi"))
+        .args(["capabilities", "--json"])
+        .output()
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let commands = data["data"]["commands"].as_array().unwrap();
+    for command in ["research", "l1 run", "l1 preview", "batch submit"] {
+        assert!(!commands.iter().any(|row| row["command"] == command));
+    }
+    let collect = commands.iter().find(|row| row["command"] == "works collect").unwrap();
+    assert!(!collect["options"].as_array().unwrap().iter().any(|option| option == "l1"));
 }
 
 #[test]

@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub mod model_draft;
+#[cfg(test)]
 pub(crate) mod reply;
 mod schema;
 pub use schema::response_schema;
+#[cfg(test)]
 pub(crate) use schema::{IMAGE_READING_ORDER, image_reading_max_chars, response_schema_for_images};
 #[cfg(test)]
 pub(crate) mod tests;

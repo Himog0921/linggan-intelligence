@@ -140,8 +140,7 @@ async fn prepare(
         .ok_or_else(|| denied("research_dispatch_scope_closed"))?;
     let qualified = qualified_model_in(&mut tx, item, &binding, job.lane).await?;
     let (model, _) = &qualified;
-    item.check_selected_collection_in(&mut tx, job.lane.material_classes()[0])
-        .await?;
+    crate::ai_foundation::selected_collection_scope::require_unrestricted_dispatch()?;
     if secrets.is_synthetic()
         && !(model.local_endpoint && model.base_url.starts_with("http://127.0.0.1:"))
     {

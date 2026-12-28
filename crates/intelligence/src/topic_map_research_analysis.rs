@@ -4,9 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 
-pub(crate) mod research_points;
 mod resolution;
-pub(crate) use resolution::candidate_versions;
 mod schema;
 mod transport;
 mod validation;

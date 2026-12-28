@@ -2,7 +2,7 @@
 use super::super::{ExecutorError, budget, queue::ClaimedItem};
 use crate::{
     ai_foundation::{
-        TaskKey, comment_understanding::JUDGMENT_INSTRUCTION, prompt, store::FoundationError,
+        TaskKey, prompt, store::FoundationError,
         transport::ResponseSchema, transport_store,
     },
     model_secrets::ModelSecretStore,
@@ -29,20 +29,8 @@ pub(super) async fn prepare_in(
     tx: &mut Transaction<'_, Postgres>,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
-    input: Input<'_>,
-) -> Result<Call, ExecutorError> {
-    prepare_with_images_in(tx, item, secrets, input, Vec::new()).await
-}
-pub(super) async fn prepare_with_images_in(
-    tx: &mut Transaction<'_, Postgres>,
-    item: &ClaimedItem,
-    secrets: &dyn ModelSecretStore,
     mut input: Input<'_>,
-    images: Vec<crate::pi_adapter::PiImage>,
 ) -> Result<Call, ExecutorError> {
-    // The item stamp must equal the frozen config's execution contract; the
-    // domain contract (input.contract) can move ahead of it, e.g. L2 method v2
-    // while the queue handler contract stays v1.
     let (cfg, stamp_contract): (Uuid, Option<String>) = sqlx::query_as(
         "SELECT model_config_ref,execution_contract FROM linggan_ai_task_config WHERE task_config_ref=$1",
     )
@@ -67,52 +55,25 @@ pub(super) async fn prepare_with_images_in(
         sqlx::query_scalar("SELECT workspace_ref FROM linggan_model_workspace WHERE singleton")
             .fetch_one(&mut **tx)
             .await?;
-    let (prompt_version_ref, system, instruction, skill) =
+    let (prompt_version_ref, mut system, instruction, skill) =
         prompt::frozen_in(tx, item.task_config_ref, item.task_key).await?;
-    let (system, user_prompt) = if matches!(
-        item.task_key, TaskKey::ContentUnderstanding | TaskKey::ContentUnderstandingDeep
-    ) {
-        if model.limits.thinking_level != "high" {
-            return Err(FoundationError::AdmissionDenied(vec![
-                "content_understanding_requires_high".into(),
-            ])
-            .into());
-        }
-        crate::ai_foundation::content_understanding::request_prompt::render(
-            item.task_key, system, instruction, skill.as_deref(), &mut input.payload,
-        )?
+    if let Some(skill) = skill {
+        system.push_str("\n\n");
+        system.push_str(&skill);
+    }
+    if item.task_key == TaskKey::OpsTitleLabel {
+        system.push_str("\n\n");
+        system.push_str(&instruction);
     } else {
-        let mut system = system;
-        if let Some(skill) = skill {
-            system.push_str("\n\n");
-            system.push_str(&skill);
-        }
-        if item.task_key == TaskKey::CommentProblemConsolidation {
-            system.push_str("\n\n");
-            system.push_str(JUDGMENT_INSTRUCTION);
-        } else if item.task_key == TaskKey::OpsTitleLabel {
-            // Keep the blind material payload exactly taxonomy + titles, in that order.
-            system.push_str("\n\n");
-            system.push_str(&instruction);
-        } else {
-            input.payload.as_object_mut().ok_or(ExecutorError::Invalid)?
-                .entry("instruction").or_insert_with(|| json!(instruction));
-        }
-        (system, input.payload.to_string())
-    };
-    let mut request = model.request(
+        input.payload.as_object_mut().ok_or(ExecutorError::Invalid)?
+            .entry("instruction").or_insert_with(|| json!(instruction));
+    }
+    let request = model.request(
         secrets.get(workspace, model.secret_ref)?,
         system,
-        user_prompt,
+        input.payload.to_string(),
         Some(input.response_schema),
     );
-    request.images = images;
-    if let Some(definitions) = input.payload.pointer("/packet/input/definitions").and_then(Value::as_array) {
-        let estimate = crate::ai_foundation::transport::estimate_input_tokens(&request.system, &request.prompt);
-        if estimate > model.limits.input_tokens {
-            eprintln!("topic research input exceeds model limit: window={} catalog_topics={} estimated_tokens={} configured_limit={}",input.reference,definitions.len(),estimate,model.limits.input_tokens);
-        }
-    }
     request.wire_bytes()?;
     let reservation = model
         .limits
@@ -122,7 +83,7 @@ pub(super) async fn prepare_with_images_in(
     let egress:Uuid=sqlx::query_scalar("SELECT event_ref FROM linggan_ai_current_egress WHERE endpoint_ref=$1 AND task_key=$2 AND material_class=$3 AND allowed").bind(model.endpoint_ref).bind(item.task_key.as_str()).bind(input.material_class).fetch_one(&mut **tx).await?;
     // Recheck the durable collection scope in the provider admission transaction after
     // preparing the packet. A lost or elapsed scope returns the untouched lease to the queue.
-    item.check_selected_collection_in(tx, input.material_class).await?;
+    crate::ai_foundation::selected_collection_scope::require_unrestricted_dispatch()?;
     let admitted = budget::admit_in(tx, item.task_key, item.task_config_ref, reservation).await?;
     let invocation = Uuid::new_v4();
     let hash = content_hash(

@@ -63,7 +63,7 @@ pub fn dispatch(args: Args) -> Result<Value> {
                 json!({"defaultDomain":domain_name,"domainRef":d}),
             ))
         }
-        Cmd::Research(_) | Cmd::Collect(_) | Cmd::Watch { .. } => shortcut(args),
+        Cmd::Collect(_) | Cmd::Watch { .. } => shortcut(args),
         Cmd::Doctor { .. } if args.domain.is_none() => {
             let api = Api::new(&args)?;
             let mut opts = args;
@@ -81,7 +81,6 @@ fn clipboard() -> Result<String> {
     String::from_utf8(output.stdout).map_err(|_| bad("剪贴板中没有可用的文字"))
 }
 fn shortcut(args: Args) -> Result<Value> {
-    let l1 = matches!(args.cmd, Cmd::Research(_));
     let interactive = !args.json && std::io::stdin().is_terminal();
     let api = Api::new(&args)?;
     let member = api.auth(&Auth::Status)?;
@@ -100,7 +99,7 @@ fn shortcut(args: Args) -> Result<Value> {
             keyword,
             mode,
         }),
-        Cmd::Collect(q) | Cmd::Research(q) => {
+        Cmd::Collect(q) => {
             let link = if q.clipboard {
                 Some(clipboard()?)
             } else if q.stdin {
@@ -112,7 +111,6 @@ fn shortcut(args: Args) -> Result<Value> {
                 link,
                 stdin: false,
                 work: None,
-                l1,
                 refresh: false,
                 add_author: q.add_author,
                 submit: q.submit,

@@ -12,9 +12,6 @@ use uuid::Uuid;
 mod read;
 pub use read::{Query, read};
 pub const CONTRACT: &str = "topic-map.comment-semantic-source.v1";
-pub(crate) fn is_comment(input: &ResearchInput) -> bool {
-    input.coverage["inputContract"] == CONTRACT
-}
 fn unavailable() -> FoundationError {
     FoundationError::AdmissionDenied(vec!["ai_source_unavailable".into()])
 }
@@ -111,20 +108,6 @@ pub(crate) fn discussions(input: &ResearchInput) -> Vec<Discussion> {
         })
         .collect()
 }
-pub(crate) fn validate_matched_only(
-    resolution: &crate::topic_map_research_analysis::ResolutionOutput,
-) -> Result<(), &'static str> {
-    if resolution
-        .decisions
-        .iter()
-        .any(|d| d.status == "new" || d.proposed_topic.is_some() || !d.relations.is_empty())
-    {
-        Err("comment_topic_creation_forbidden")
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -150,5 +133,20 @@ pub(crate) fn assignment_current(unit: &Value, frozen_versions: &Value, catalog:
         })
     } else {
         frozen_versions == &catalog_versions(catalog)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn validate_matched_only(
+    resolution: &crate::topic_map_research_analysis::ResolutionOutput,
+) -> Result<(), &'static str> {
+    if resolution
+        .decisions
+        .iter()
+        .any(|d| d.status == "new" || d.proposed_topic.is_some() || !d.relations.is_empty())
+    {
+        Err("comment_topic_creation_forbidden")
+    } else {
+        Ok(())
     }
 }

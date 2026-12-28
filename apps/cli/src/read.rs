@@ -1,8 +1,5 @@
 use super::*;
 pub(super) const CU: &str = "/api/local/content-understanding";
-pub fn preview(api: &Api, d: Uuid, w: Uuid) -> Result<Value> {
-    api.get(&format!("{CU}/preview?domainRef={d}&workRef={w}"))
-}
 fn catalog_path(d: Uuid, p: &Page, kind: &str, query: &str, extra: &str) -> String {
     let mut path = format!(
         "/api/local/comment-study/{kind}?domain={d}&limit={}&q={}{}",
@@ -110,7 +107,6 @@ pub fn run(api: &Api, d: Uuid, cmd: &Cmd) -> Result<Value> {
             api.get(&format!("/api/collection/workspace/targets?domain={d}"))?
         }
         Cmd::Targets(Targets::Show { target }) => patrol::target(api, d, *target)?,
-        Cmd::L1(L1::Preview { work }) => return Ok(result("preview", preview(api, d, *work)?)),
         Cmd::L1(L1::Show { work, request }) => {
             let path = request.map_or("latest".into(), |r| format!("requests/{r}"));
             api.get(&format!("{CU}/{path}?domainRef={d}&workRef={work}"))?

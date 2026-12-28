@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use super::*;
 use crate::content_understanding::{ImageSource, Snapshot, TextSource};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +11,7 @@ pub(crate) struct Packet {
     pub coverage: Value,
 }
 impl Packet {
+    #[cfg(test)]
     pub fn hash(&self) -> String {
         crate::research_text::content_hash(
             &serde_json::to_string(self).expect("packet serialization"),
@@ -261,29 +263,7 @@ pub(super) fn from_dossier(
         coverage,
     })
 }
-pub(crate) async fn frozen_in(
-    tx: &mut Transaction<'_, Postgres>,
-    request: Uuid,
-) -> Result<Packet, FoundationError> {
-    let row = sqlx::query("SELECT domain_ref,input_manifest,input_hash FROM linggan_content_understanding_request WHERE request_ref=$1")
-        .bind(request).fetch_optional(&mut **tx).await?.ok_or(FoundationError::NotFound)?;
-    let saved: Packet =
-        serde_json::from_value(row.get("input_manifest")).map_err(|_| FoundationError::Invalid)?;
-    let now = linggan_evidence::research_dossier::cutoff_in(tx, None).await?;
-    let current = load(tx, row.get("domain_ref"), saved.snapshot.work_ref, &now).await?;
-    if !video_transcripts_included(&saved, &current)
-        || !saved_sources_available(&saved, &current)
-        || saved.hash() != row.get::<String, _>("input_hash")
-        || current.coverage["materialReadiness"]["state"] != "ready"
-    {
-        return Err(FoundationError::AdmissionDenied(vec![
-            "ai_source_unavailable".into(),
-        ]));
-    }
-    Ok(saved)
-}
-// A queued request must contain the current video transcripts in its frozen
-// input. A transcript added after enqueueing cannot repair that old payload.
+#[cfg(test)]
 pub(super) fn video_transcripts_included(saved: &Packet, current: &Packet) -> bool {
     if current.coverage["materialReadiness"]["kind"] != "video" {
         return true;
@@ -385,57 +365,6 @@ pub(crate) fn saved_sources_available(saved: &Packet, current: &Packet) -> bool 
         && (!saved.snapshot.texts.is_empty() || !saved.snapshot.images.is_empty())
         && texts_available
         && images_available
-}
-
-/// Images referenced by a frozen v2 manifest, in manifest order.
-pub(crate) async fn images_for_manifest_in(
-    tx: &mut Transaction<'_, Postgres>,
-    manifest: &Value,
-) -> Result<Vec<crate::pi_adapter::PiImage>, super::super::executor::ExecutorError> {
-    let mut images = Vec::new();
-    for material in manifest.as_array().into_iter().flatten() {
-        if !matches!(material["materialKind"].as_str(), Some("cover" | "image")) {
-            continue;
-        }
-        let source_ref: Uuid = serde_json::from_value(material["sourceRef"].clone())
-            .map_err(|_| super::super::executor::ExecutorError::Invalid)?;
-        let hash = material["mediaSha256"]
-            .as_str()
-            .ok_or(super::super::executor::ExecutorError::Invalid)?;
-        let r = sqlx::query("SELECT b.storage_key,b.mime_type,b.byte_size FROM linggan_media_materialization m JOIN linggan_media_blob b ON b.sha256=m.blob_sha256 WHERE m.materialization_ref=$1 AND b.sha256=$2")
-            .bind(source_ref).bind(hash).fetch_one(&mut **tx).await?;
-        images.push(
-            super::super::executor::ocr_recognition::image(
-                &r.get::<String, _>("storage_key"),
-                &r.get::<String, _>("mime_type"),
-                r.get("byte_size"),
-                hash,
-            )?
-            .0,
-        );
-    }
-    Ok(images)
-}
-
-pub(crate) async fn images_in(
-    tx: &mut Transaction<'_, Postgres>,
-    packet: &Packet,
-) -> Result<Vec<crate::pi_adapter::PiImage>, super::super::executor::ExecutorError> {
-    let mut images = Vec::new();
-    for image in &packet.snapshot.images {
-        let r = sqlx::query("SELECT b.storage_key,b.mime_type,b.byte_size FROM linggan_media_materialization m JOIN linggan_media_blob b ON b.sha256=m.blob_sha256 WHERE m.materialization_ref=$1 AND b.sha256=$2")
-            .bind(image.source_ref).bind(&image.blob_sha256).fetch_one(&mut **tx).await?;
-        images.push(
-            super::super::executor::ocr_recognition::image(
-                &r.get::<String, _>("storage_key"),
-                &r.get::<String, _>("mime_type"),
-                r.get("byte_size"),
-                &image.blob_sha256,
-            )?
-            .0,
-        );
-    }
-    Ok(images)
 }
 
 #[cfg(test)]

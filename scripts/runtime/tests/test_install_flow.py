@@ -95,6 +95,21 @@ class InstallFlow(unittest.TestCase):
         self.assertTrue(any("linggan-ai-worker" in row for row in self.trace if row[0] == "cargo"))
         self.assertFalse(any(self.state["password"] in part for row in self.trace for part in row))
 
+    def test_retired_topic_shadow_stops_and_cannot_restart_after_install(self):
+        self.state["disabled"][LABELS[4]] = False
+        old_plist = self.agents / (LABELS[4] + ".plist")
+        old_plist.write_text("synthetic retired service")
+        old_binary = self.runtime / "target/release/linggan-topic-g4-shadow"
+        old_binary.parent.mkdir(parents=True)
+        old_binary.write_text("synthetic retired binary")
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue(any(row[:2] == ["launchctl", "bootout"] and row[-1].endswith(LABELS[4]) for row in self.trace))
+        self.assertFalse(self.state["loaded"][LABELS[4]])
+        self.assertFalse(old_plist.exists())
+        self.assertFalse(old_binary.exists())
+        self.assertFalse(any(row[:2] == ["launchctl", "bootstrap"] and LABELS[4] in row[-1] for row in self.trace))
+
     def test_explicit_target_survives_main_advancing_during_drain_and_restart(self):
         self.state["advance_main_on_stop"] = "c" * 40
         result = self.execute(extra_args=("--target-sha", "b" * 40))
@@ -259,16 +274,6 @@ class InstallFlow(unittest.TestCase):
         self.assertEqual(permit["databaseKey"], self.state["snapshot"]["databaseKey"])
         self.assertEqual(permit["ai"]["state"], "drained")
 
-    def test_enabled_topic_g4_is_stopped_and_restarted_by_install(self):
-        self.state["disabled"][LABELS[4]] = False
-        result = self.execute()
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertTrue(self.state["loaded"][LABELS[4]])
-        stop = next(i for i, row in enumerate(self.trace)
-                    if row[:2] == ["launchctl", "bootout"] and row[-1].endswith(LABELS[4]))
-        reset = next(i for i, row in enumerate(self.trace) if row[:2] == ["git", "reset"])
-        self.assertLess(stop, reset)
-
     def test_external_migration_rejects_invalid_target_or_unsettled_work(self):
         for checkout in (self.source, self.runtime):
             with (checkout / ".env").open("a") as env:
@@ -366,7 +371,6 @@ class InstallFlow(unittest.TestCase):
                 "linggan-media-worker",
                 "linggan-ai-worker",
                 "linggan-readiness-probe",
-                "linggan-topic-g4-shadow",
             },
         )
         # Stamp a clearly distinguishable historical builtAt in the verified manifest so a

@@ -170,16 +170,7 @@ pub(super) fn inspect(api: &Api, d: Uuid, item: &mut Item) -> Result<()> {
         item.gaps = json!(["l1_already_running"]);
         return Ok(());
     }
-    let p = read::preview(api, d, w)?;
-    if id(&p["domainRef"])? != d || id(&p["workRef"])? != w {
-        return Err(bad("预检范围不符"));
-    }
-    if p["canStart"] == true {
-        item.state = State::Ready;
-        item.gaps = Value::Null;
-    } else {
-        item.state = State::Blocked;
-        item.gaps = json!({"reasons":p["reasons"],"material":p["materialReadiness"]["state"]})
-    }
+    item.state = State::Blocked;
+    item.gaps = json!({"reasons":["legacy_research_retired"],"material":v["materialReadiness"]["state"]});
     Ok(())
 }

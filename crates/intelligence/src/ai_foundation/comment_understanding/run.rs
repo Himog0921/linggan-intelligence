@@ -1,53 +1,13 @@
-//! A run is one batch of units. Its receipt and its cancellation, without any extra state: every
-//! figure is derived from the unit items, the stored results and the invocation ledger.
-use super::consolidation_queue::ConsolidationMode;
-use crate::ai_foundation::{
-    batch_store,
-    store::{Command, FoundationError},
-};
+//! Historical comment batches and their stored outcomes.
+use crate::ai_foundation::store::FoundationError;
 use linggan_storage_postgres::Database;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Cancel {
-    pub command_ref: Uuid,
-    pub domain_ref: Uuid,
-    pub batch_ref: Uuid,
-}
-
-/// Stop further dispatch and publication. Provider calls already sent still settle usage.
-pub async fn cancel(db: &Database, request: &Cancel) -> Result<Value, FoundationError> {
-    let mut command = Command::begin(
-        db,
-        request.command_ref,
-        "comment_understanding_cancel",
-        request,
-    )
-    .await?;
-    if let Some(receipt) = command.replay()? {
-        return Ok(receipt);
-    }
-    let owned: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i ON i.item_ref=u.item_ref WHERE i.batch_ref=$1 AND u.domain_ref=$2)")
-        .bind(request.batch_ref)
-        .bind(request.domain_ref)
-        .fetch_one(&mut *command.tx)
-        .await?;
-    if !owned {
-        return Err(FoundationError::NotFound);
-    }
-    batch_store::cancel_in(&mut command.tx, request.batch_ref).await?;
-    command
-        .finish(json!({"batchRef": request.batch_ref, "cancelRequested": true}))
-        .await
-}
-
 /// What a run is doing and what it cost.
 pub async fn read_run(db: &Database, domain: Uuid, batch: Uuid) -> Result<Value, FoundationError> {
-    let mut tx = super::start::read_only_tx(db).await?;
+    let mut tx = super::read_only_tx(db).await?;
     let units = sqlx::query("SELECT u.unit_ref,u.work_ref,c.state,c.failure_code,c.wait_reason,to_jsonb(c.next_attempt_at) #>> '{}' AS next_attempt_at,(SELECT count(*) FROM linggan_comment_research_unit_target t WHERE t.unit_ref=u.unit_ref) AS targets,CASE WHEN c.state='succeeded' THEN (SELECT jsonb_build_object('signals',count(*) FILTER(WHERE x.result->>'outcome'='signals'),'needsContext',count(*) FILTER(WHERE x.result->>'outcome'='needs_context'),'noSignal',count(*) FILTER(WHERE x.result->>'outcome'='no_signal')) FROM linggan_comment_research_unit_target t JOIN linggan_comment_research_result x USING(request_ref) WHERE t.unit_ref=u.unit_ref) END AS outcomes FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i ON i.item_ref=u.item_ref JOIN linggan_ai_batch_item_control c ON c.item_ref=u.item_ref WHERE i.batch_ref=$1 AND u.domain_ref=$2 ORDER BY i.position")
         .bind(batch)
         .bind(domain)
@@ -222,22 +182,9 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
          FROM linggan_comment_problem_definition p WHERE domain_ref=$1 AND problem_ref=ANY($2)
          AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=p.problem_ref)",
     ).bind(domain).bind(&definition_refs).fetch_one(db.pool()).await?;
-    let mode = ConsolidationMode::configured();
-    let pilot_batch = match mode {
-        ConsolidationMode::Pilot(batch) => sqlx::query_scalar::<_, Uuid>(
-            "SELECT DISTINCT item.batch_ref FROM linggan_ai_batch_item item
-             JOIN linggan_comment_research_unit unit USING(item_ref)
-             WHERE item.batch_ref=$1 AND unit.domain_ref=$2",
-        )
-        .bind(batch)
-        .bind(domain)
-        .fetch_optional(db.pool())
-        .await?,
-        _ => None,
-    };
     Ok(json!({
         "domainRef":domain, "runs":runs, "consolidationTaskRevision":consolidation,
-        "consolidations":consolidations, "consolidationPilotOnly":mode != ConsolidationMode::Normal,
-        "consolidationPilotBatchRef":pilot_batch, "reviewDefinitions":review_definitions,
+        "consolidations":consolidations, "consolidationPilotOnly":true,
+        "consolidationPilotBatchRef":Value::Null, "reviewDefinitions":review_definitions,
     }))
 }

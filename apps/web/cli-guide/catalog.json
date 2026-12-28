@@ -1,5 +1,5 @@
 {
-  "source": "aacfed945351ea6d3cc1aab79495366c1e8aa54c512624f87142f1864cce112f",
+  "source": "6ddcc2391bb6f3d03c7b10782f6b15082ee2219af52e9369e727a23af513bab9",
   "version": "0.6.0",
   "commands": [
     {
@@ -62,29 +62,6 @@
       "options": [],
       "requiresApply": false,
       "role": "member"
-    },
-    {
-      "command": "research",
-      "effect": "external_capture",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "预览或提交一篇笔记并等待 L1 研究\n\nUsage: lgi research [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  \n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    \n      --clipboard                \n      --json                     返回机器可读回执\n      --add-author               \n      --domain <DOMAIN>          唯一领域名或 UUID\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
-      "mayInvokeModel": true,
-      "options": [
-        "stdin",
-        "clipboard",
-        "add-author",
-        "apply",
-        "dry-run",
-        "request-id",
-        "wait",
-        "timeout"
-      ],
-      "requiresApply": true,
-      "role": "researcher"
     },
     {
       "command": "collect",
@@ -150,7 +127,7 @@
         "server",
         "json"
       ],
-      "help": "只读检查身份、服务版本、工位、媒体和 L1 配置，不采集或调用模型\n\nUsage: lgi doctor [OPTIONS]\n\nOptions:\n      --for <INTENT>     指定需要检查的操作，默认检查全部 [default: research] [possible values: targets, collect, l1, research]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "help": "只读检查身份、服务版本、工位和媒体\n\nUsage: lgi doctor [OPTIONS]\n\nOptions:\n      --for <INTENT>     指定需要检查的操作，默认检查全部 [default: collect] [possible values: targets, collect]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
       "mayInvokeModel": false,
       "options": [
         "for"
@@ -477,24 +454,6 @@
       "role": "researcher"
     },
     {
-      "command": "batch submit",
-      "effect": "model",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "按原计划提交或接续，未加 --apply 时只显示计划\n\nUsage: lgi batch submit [OPTIONS] <PLAN>\n\nArguments:\n  <PLAN>  \n\nOptions:\n      --max-new <MAX_NEW>  整份计划允许新做的最大篇数，复用不占名额\n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --apply              \n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n      --dry-run            \n  -h, --help               Print help",
-      "mayInvokeModel": true,
-      "options": [
-        "max-new",
-        "apply",
-        "dry-run"
-      ],
-      "requiresApply": true,
-      "role": "researcher"
-    },
-    {
       "command": "batch status",
       "effect": "local_file",
       "globalOptions": [
@@ -602,12 +561,11 @@
         "server",
         "json"
       ],
-      "help": "仅采集一篇，可从标准输入接收手机分享文案\n\nUsage: lgi works collect [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  一条完整笔记链接或含分享短链的文字\n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    从标准输入读取分享原文\n      --json                     返回机器可读回执\n      --work <WORK>              已入库的作品编号\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --l1                       接续作品内容理解，可能产生模型费用\n      --add-author               核对后登记作者，不自动开启巡检\n      --refresh                  要求本轮重新采集详情\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "help": "仅采集一篇，可从标准输入接收手机分享文案\n\nUsage: lgi works collect [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  一条完整笔记链接或含分享短链的文字\n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    从标准输入读取分享原文\n      --json                     返回机器可读回执\n      --work <WORK>              已入库的作品编号\n      --add-author               核对后登记作者，不自动开启巡检\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --refresh                  要求本轮重新采集详情\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
       "mayInvokeModel": true,
       "options": [
         "stdin",
         "work",
-        "l1",
         "add-author",
         "refresh",
         "apply",
@@ -664,40 +622,6 @@
         "format"
       ],
       "requiresApply": false,
-      "role": "researcher"
-    },
-    {
-      "command": "l1 preview",
-      "effect": "read",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "Usage: lgi l1 preview [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
-      "mayInvokeModel": false,
-      "options": [],
-      "requiresApply": false,
-      "role": "researcher"
-    },
-    {
-      "command": "l1 run",
-      "effect": "model",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "Usage: lgi l1 run [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --apply                    执行已授权的动作\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --dry-run                  仅预览（默认）\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
-      "mayInvokeModel": true,
-      "options": [
-        "apply",
-        "dry-run",
-        "request-id",
-        "wait",
-        "timeout"
-      ],
-      "requiresApply": true,
       "role": "researcher"
     },
     {

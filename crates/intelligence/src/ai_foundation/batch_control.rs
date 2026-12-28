@@ -28,15 +28,17 @@ pub async fn cancel_batch(
     db: &Database,
     request: &CancelBatch,
 ) -> Result<CancelReceipt, FoundationError> {
-    if request.expected_revision < 0 || !valid_reason(&request.reason, 300) {
+    if request.expected_revision < 0 || !valid_reason(&request.reason, 300)
+        || request.replacement_task_config_ref.is_some()
+    {
         return Err(FoundationError::Invalid);
     }
     let mut command = Command::begin(db, request.command_ref, "batch_cancel", request).await?;
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
-    let (revision, state): (i64, String) = sqlx::query_as(
-        "SELECT revision,state FROM linggan_ai_batch_control WHERE batch_ref=$1 FOR UPDATE",
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT revision FROM linggan_ai_batch_control WHERE batch_ref=$1 FOR UPDATE",
     )
     .bind(request.batch_ref)
     .fetch_optional(&mut *command.tx)
@@ -44,19 +46,6 @@ pub async fn cancel_batch(
     .ok_or(FoundationError::NotFound)?;
     if revision != request.expected_revision {
         return Err(FoundationError::Conflict);
-    }
-    if let Some(replacement) = request.replacement_task_config_ref {
-        let ready: bool =
-            sqlx::query_scalar("SELECT linggan_comment_consolidation_replacement_ready($1,$2)")
-                .bind(request.batch_ref)
-                .bind(replacement)
-                .fetch_one(&mut *command.tx)
-                .await?;
-        if state != "open" || !ready {
-            return Err(FoundationError::AdmissionDenied(vec![
-                "comment_consolidation_replacement_ineligible".into(),
-            ]));
-        }
     }
     super::batch_store::cancel_in(&mut command.tx, request.batch_ref).await?;
     let row = sqlx::query(
@@ -66,11 +55,6 @@ pub async fn cancel_batch(
     .fetch_one(&mut *command.tx)
     .await?;
     let state: String = row.get("state");
-    if request.replacement_task_config_ref.is_some() && state != "cancelled" {
-        return Err(FoundationError::AdmissionDenied(vec![
-            "comment_consolidation_replacement_ineligible".into(),
-        ]));
-    }
     command
         .finish(CancelReceipt {
             batch_ref: request.batch_ref,

@@ -1,4 +1,4 @@
-use super::{FoundationError, Source, content_understanding};
+use super::super::{content_understanding, store::FoundationError};
 use linggan_evidence::creator_discovery::Fragment;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
@@ -37,6 +37,13 @@ pub(crate) struct ResearchPoints {
     pub time: String,
     pub output: Value,
     pub fragments: Vec<Fragment>,
+}
+
+struct Source {
+    domain_ref: Uuid,
+    work_ref: Uuid,
+    core_request_ref: Uuid,
+    core_revision_ref: Option<Uuid>,
 }
 
 fn source(row: &sqlx::postgres::PgRow) -> Source {

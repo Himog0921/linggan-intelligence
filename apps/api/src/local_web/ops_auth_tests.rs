@@ -173,7 +173,7 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
     );
     let operator_unsafe = public_request(
         "POST",
-        "/api/local/comment-research/v2/preview",
+        "/api/local/comment-study/comments/post-usage",
         Some(&operator_cookie),
         "",
     );
@@ -198,9 +198,9 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
     );
     let command = public_request(
         "POST",
-        "/api/local/comment-research/v2/preview",
+        "/api/local/comment-study/comments/post-usage",
         Some(&admin_cookie),
-        r#"{"domainRef":"00000000-0000-0000-0000-000000000000","selections":[]}"#,
+        "{}",
     );
     assert_eq!(
         app.clone().oneshot(command).await.unwrap().status(),
@@ -211,6 +211,7 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
         ("POST", "/api/local/comment-research"),
         ("GET", "/api/local/comment-research/preview"),
         ("POST", "/api/local/comment-research/cancel"),
+        ("POST", "/api/local/comment-research/v2/preview"),
     ] {
         let retired = public_request(method, path, Some(&admin_cookie), "{}");
         assert_eq!(
@@ -241,7 +242,7 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
     );
     let cross_site = Request::builder()
         .method("POST")
-        .uri("/api/local/comment-research/v2/preview")
+        .uri("/api/local/comment-study/comments/post-usage")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::HOST, "intelligence.example.com")
         .header("x-forwarded-proto", "https")

@@ -27,8 +27,6 @@ fn report(mut data: Value, checks: Vec<Value>, intent: &str) -> Value {
     for (name, extra) in [
         ("targets", &[][..]),
         ("collect", &["station", "media"][..]),
-        ("l1", &["executor", "model"][..]),
-        ("research", &["station", "media", "executor", "model"][..]),
     ] {
         caps[name] = json!(outcome(&checks, &[common.as_slice(), extra].concat()));
     }
@@ -44,33 +42,6 @@ fn report(mut data: Value, checks: Vec<Value>, intent: &str) -> Value {
     result(status, data)
 }
 
-fn model_check(gaps: &Value) -> Value {
-    let Some(codes) = gaps.as_array() else {
-        return check("model", "L1 配置", "unknown", "未取得模型配置检查结果");
-    };
-    if codes.is_empty() {
-        return check("model", "L1 配置", "ok", "任务配置和材料授权通过");
-    }
-    let reasons = codes
-        .iter()
-        .filter_map(Value::as_str)
-        .map(|code| match code {
-            "model_connection_billing_paused" => "计费暂停，请核实账户后在模型设置中测试连接",
-            "task_not_configured" | "model_configuration_unqualified" => "请配置内容理解模型",
-            "current_model_not_probed" => "当前模型尚未通过可用性测试",
-            "egress_not_approved" => "尚未批准向该模型发送笔记材料",
-            "global_off" | "executor_off" | "task_content_understanding_off" => {
-                "AI 或内容理解开关已关闭"
-            }
-            "connection_disabled" => "模型连接已停用",
-            "daily_budget_unconfigured" => "未配置每日预算",
-            other => other,
-        })
-        .collect::<Vec<_>>()
-        .join("，");
-    check("model", "L1 配置", "blocked", reasons)
-}
-
 pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
     let source = if args.server.is_some() {
         "--server"
@@ -81,7 +52,7 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
     };
     let mut data = json!({"clientVersion":env!("CARGO_PKG_VERSION"),"server":api.base,
         "serverSource":source,"domain":args.domain,"domainRef":null,"role":null,
-        "migration":null,"contract":null,"l1Gaps":null});
+        "migration":null,"contract":null});
     let mut checks = vec![];
     let member = api.auth(&Auth::Status);
     let role = member
@@ -131,7 +102,6 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
     }
     inspect_service(api, args, &mut data, &mut checks);
     inspect_workers(api, &mut data, &mut checks);
-    checks.push(model_check(&data["l1Gaps"]));
     Ok(report(data, checks, intent))
 }
 
@@ -151,7 +121,6 @@ fn inspect_service(api: &Api, args: &Args, data: &mut Value, checks: &mut Vec<Va
     data["signals"] = info["signals"].clone();
     data["migration"] = info["schema"]["version"].clone();
     data["contract"] = info["contract"].clone();
-    data["l1Gaps"] = info["l1Gaps"].clone();
     checks.push(match domain {
         Ok(None) => check(
             "domain",
@@ -265,8 +234,6 @@ pub fn display(data: &Value) {
         ("offlinePreview", "离线识别"),
         ("targets", "目标登记"),
         ("collect", "单篇采集"),
-        ("l1", "已有作品 L1"),
-        ("research", "新采集并做 L1"),
     ] {
         let mark = if data["intent"] == name { " ←" } else { "" };
         println!("{}  {title}{mark}", label(&data["capabilities"][name]));
@@ -286,37 +253,15 @@ mod tests {
         .collect()
     }
     #[test]
-    fn billing_pause_only_blocks_model_operations() {
+    fn collection_and_target_readiness_are_independent() {
         let mut checks = ready();
-        checks.push(model_check(&json!(["model_connection_billing_paused"])));
-        let r = report(json!({}), checks.clone(), "collect");
-        assert_eq!(r["status"], "succeeded");
+        assert_eq!(report(json!({}), checks.clone(), "collect")["status"], "succeeded");
+        checks.retain(|row| row["key"] != "station");
+        let report = report(json!({}), checks, "collect");
+        assert_eq!(report["status"], "partial");
         assert_eq!(
-            r["data"]["capabilities"],
-            json!({"offlinePreview":"ok","targets":"ok","collect":"ok","research":"blocked","l1":"blocked"})
+            report["data"]["capabilities"],
+            json!({"offlinePreview":"ok","targets":"ok","collect":"unknown"})
         );
-        assert_eq!(report(json!({}), checks, "research")["status"], "blocked");
-    }
-    #[test]
-    fn incomplete_signals_never_pass_research() {
-        let mut checks = ready();
-        checks.push(model_check(&Value::Null));
-        assert_eq!(report(json!({}), checks, "research")["status"], "partial");
-        let r = report(
-            json!({}),
-            vec![check("identity", "身份", "blocked", "")],
-            "targets",
-        );
-        assert_eq!(r["status"], "blocked");
-        assert_eq!(r["data"]["capabilities"]["offlinePreview"], "ok");
-    }
-    #[test]
-    fn missing_station_does_not_block_existing_work() {
-        let mut checks = ready();
-        checks.retain(|x| x["key"] != "station");
-        checks.push(model_check(&json!([])));
-        let r = report(json!({}), checks, "l1");
-        assert_eq!(r["status"], "succeeded");
-        assert_eq!(r["data"]["capabilities"]["collect"], "unknown");
     }
 }

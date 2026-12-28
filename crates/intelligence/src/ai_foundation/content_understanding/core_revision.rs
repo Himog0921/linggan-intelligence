@@ -1,4 +1,5 @@
 use super::*;
+use serde::{Deserialize, Serialize};
 use crate::content_understanding::{Generation, Snapshot, model_draft};
 
 #[derive(Deserialize)]
@@ -60,10 +61,6 @@ pub async fn publish_reviewed_core(
         .execute(&mut *tx)
         .await?;
     let source = &reviewed.source_snapshot;
-    lock_work_snapshot(&mut tx, source.work_ref, &source.material_snapshot_identity).await?;
-    // Deep publication takes the same Core lock; without it a revision can land
-    // between the "still current" check and the Deep insert.
-    super::deep::lock_core(&mut tx, reviewed.base_request_ref).await?;
     let base = sqlx::query(
         "SELECT core.work_ref, core.material_snapshot_identity, r.domain_ref
         FROM linggan_content_understanding_saved_core core
