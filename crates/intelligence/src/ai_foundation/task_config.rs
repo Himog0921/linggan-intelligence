@@ -66,6 +66,38 @@ pub struct TaskConfigReceipt {
     pub revision: i64,
     pub applied: bool,
 }
+pub(super) fn uses_fixed_research_method(task: TaskKey) -> bool {
+    matches!(
+        task,
+        TaskKey::ContentUnderstandingDeep | TaskKey::CommentUnderstanding | TaskKey::TopicResearch
+    )
+}
+
+fn fixed_method_error() -> FoundationError {
+    FoundationError::AdmissionDenied(vec!["insights_fixed_method".into()])
+}
+
+pub(super) async fn check_method_editable(
+    tx: &mut Transaction<'_, Postgres>,
+    task: TaskKey,
+) -> Result<(), FoundationError> {
+    if uses_fixed_research_method(task) {
+        return Err(fixed_method_error());
+    }
+    let lifecycle: String =
+        sqlx::query_scalar("SELECT lifecycle FROM linggan_ai_task WHERE task_key=$1")
+            .bind(task.as_str())
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or(FoundationError::NotFound)?;
+    if matches!(lifecycle.as_str(), "retired" | "legacy") {
+        return Err(FoundationError::AdmissionDenied(vec![
+            "task_method_retired".into(),
+        ]));
+    }
+    Ok(())
+}
+
 pub(crate) async fn lock_setting(
     tx: &mut Transaction<'_, Postgres>,
     task: TaskKey,
@@ -178,19 +210,33 @@ pub async fn save_task_config(
     if matches!(lifecycle.as_str(), "frozen" | "retired" | "legacy") {
         return Err(FoundationError::NotConnected);
     }
-    let skill_allowed: bool =
-        sqlx::query_scalar("SELECT skill_allowed FROM linggan_ai_task WHERE task_key=$1")
-            .bind(request.task_key.as_str())
-            .fetch_one(&mut *command.tx)
-            .await?;
-    if request.skill_version_ref.is_some() && !skill_allowed {
-        return Err(FoundationError::Invalid);
-    }
+    let skill_version_ref = if uses_fixed_research_method(request.task_key) {
+        let retained: Option<Uuid> = sqlx::query_scalar(
+            "SELECT skill_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$1",
+        )
+        .bind(current_config)
+        .fetch_one(&mut *command.tx)
+        .await?;
+        if request.skill_version_ref.is_some() && request.skill_version_ref != retained {
+            return Err(fixed_method_error());
+        }
+        retained
+    } else {
+        let skill_allowed: bool =
+            sqlx::query_scalar("SELECT skill_allowed FROM linggan_ai_task WHERE task_key=$1")
+                .bind(request.task_key.as_str())
+                .fetch_one(&mut *command.tx)
+                .await?;
+        if request.skill_version_ref.is_some() && !skill_allowed {
+            return Err(FoundationError::Invalid);
+        }
+        request.skill_version_ref
+    };
     let model_config_ref = match &request.model {
         Some(model) => Some(save_model(&mut command.tx, model).await?),
         None => None,
     };
-    if let Some(skill) = request.skill_version_ref {
+    if let Some(skill) = skill_version_ref {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM linggan_skill_version WHERE version_ref=$1)",
         )
@@ -207,7 +253,7 @@ pub async fn save_task_config(
         BudgetPolicy::Capped(v) => ("capped", Some(v as i64)),
     };
     sqlx::query("INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,skill_version_ref,material_columns,budget_mode,daily_token_limit,origin,command_ref,execution_contract,prompt_version_ref) VALUES($1,$2,$3,$4,$5,$6,$7,'human',$1,(SELECT handler_contract FROM linggan_ai_task WHERE task_key=$2),(SELECT prompt_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$8))")
-        .bind(request.command_ref).bind(request.task_key.as_str()).bind(model_config_ref).bind(request.skill_version_ref)
+        .bind(request.command_ref).bind(request.task_key.as_str()).bind(model_config_ref).bind(skill_version_ref)
         .bind(serde_json::json!(request.material_columns)).bind(mode).bind(daily).bind(current_config).execute(&mut *command.tx).await?;
     let active_skill: Option<Uuid> = sqlx::query_scalar(
         "SELECT current_version_ref FROM linggan_skill_binding WHERE task_key=$1",
@@ -215,7 +261,7 @@ pub async fn save_task_config(
     .bind(request.task_key.as_str())
     .fetch_one(&mut *command.tx)
     .await?;
-    let applied = active_skill == request.skill_version_ref;
+    let applied = active_skill == skill_version_ref;
     let revision = if applied {
         advance_setting(&mut command.tx, request.task_key, request.command_ref).await?
     } else {

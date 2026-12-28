@@ -2,8 +2,6 @@
 #[allow(dead_code)]
 #[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
 mod dossier;
-#[path = "support/research_method_fixture.rs"]
-mod method;
 #[path = "support/ai_writing_fixture.rs"]
 mod setup;
 #[allow(dead_code)]
@@ -69,7 +67,7 @@ async fn new_originals_become_proven_topics_with_no_new_and_hold() {
         .await
         .unwrap();
     let model = setup::prepare_with_actual_probe(&db, &url, &session, &adapter).await;
-    let config = configure_work_task(&db, &model, &adapter).await;
+    let config = configure_work_task(&db, &model).await;
     session.request_drain().await.unwrap();
     session.complete_drain().await.unwrap();
     drop(session);
@@ -387,11 +385,7 @@ async fn reject_forged_task(db: &Database, member: Uuid, profile: Uuid, topic: &
     );
 }
 
-async fn configure_work_task(
-    db: &Database,
-    model: &setup::Configured,
-    adapter: &PiAdapter,
-) -> Uuid {
+async fn configure_work_task(db: &Database, model: &setup::Configured) -> Uuid {
     let identity: Uuid = sqlx::query_scalar(
         "SELECT identity_ref FROM linggan_model_capability WHERE capability_ref=$1",
     )
@@ -425,7 +419,6 @@ async fn configure_work_task(
     .await
     .unwrap();
     let task = TaskKey::ContentUnderstandingDeep;
-    let skill = method::assign(db, adapter, task, "synthetic-work-reader-proof", None).await;
     let revision =
         sqlx::query_scalar("SELECT revision FROM linggan_ai_task_setting WHERE task_key=$1")
             .bind(task.as_str())
@@ -449,7 +442,7 @@ async fn configure_work_task(
                     thinking_level: "high".into(),
                 },
             }),
-            skill_version_ref: Some(skill),
+            skill_version_ref: None,
             material_columns: Default::default(),
             budget: BudgetPolicy::Unlimited,
         },
@@ -548,6 +541,9 @@ async fn serve(listener: TcpListener) -> usize {
             json!({"lingganProbe":"ok"})
         } else {
             count += 1;
+            let system = wire::text(&request, "system");
+            assert!(system.contains("只用这次实际收到的许可文字与编号"));
+            assert!(!system.contains("按 Skill 中"));
             let input: Value = serde_json::from_str(prompt.as_str()).expect("original packet");
             let body = input["original_materials"]
                 .as_array()

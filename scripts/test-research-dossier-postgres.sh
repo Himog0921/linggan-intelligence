@@ -149,7 +149,8 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   fi
   if [[ "${1:-}" == "--research-methods" ]]; then
     cargo_proof -p linggan-intelligence --test ai_foundation_postgres research_methods_are_editable_and_switching_never_dispatches --locked -- --ignored --nocapture
-    echo "Pending research method settings proof passed"
+    cargo_proof -p linggan-intelligence --test ai_foundation_postgres fixed_and_retired_research_methods_keep_history_without_binding_writes --locked -- --ignored --nocapture
+    echo "Current creator editing and fixed research method governance proofs passed"
     exit 0
   fi
   if [[ "${1:-}" == "--ai-retirement" ]]; then

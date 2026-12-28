@@ -430,13 +430,7 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
     )
     .await
     .unwrap();
-    for task in [
-        TaskKey::CommentUnderstanding,
-        TaskKey::CommentProblemConsolidation,
-        TaskKey::TopicResearch,
-        TaskKey::CreatorResearch,
-        TaskKey::CreatorAccountResearch,
-    ] {
+    for task in [TaskKey::CreatorResearch, TaskKey::CreatorAccountResearch] {
         let original = prompt::read(&db, task).await.unwrap();
         let original_ref: Uuid =
             serde_json::from_value(original["activeVersionRef"].clone()).unwrap();
@@ -522,12 +516,10 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
             (
                 "active".into(),
                 Some(
-                    match task {
-                        TaskKey::CommentUnderstanding => "comment-understanding.v1",
-                        TaskKey::CommentProblemConsolidation => "comment-problem-consolidation.v1",
-                        TaskKey::CreatorResearch => "creator-work-research.v1",
-                        TaskKey::CreatorAccountResearch => "creator-account-research.v1",
-                        _ => "topic-research-stage.v1",
+                    if task == TaskKey::CreatorResearch {
+                        "creator-work-research.v1"
+                    } else {
+                        "creator-account-research.v1"
                     }
                     .into()
                 ),
@@ -551,6 +543,152 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
         )
         .await;
         assert!(attempted.is_ok());
+    }
+    let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_model_invocation")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test]
+#[ignore = "owned PostgreSQL only; creates synthetic configuration and never dispatches"]
+async fn fixed_and_retired_research_methods_keep_history_without_binding_writes() {
+    use linggan_intelligence::ai_foundation::{
+        prompt::{self, ActivatePrompt, SavePrompt},
+        skill_binding::{ActivateSkill, SwitchSkill, activate_skill, switch_skill},
+    };
+
+    let db = fixture::proof_database("ai_fixed_research_methods").await;
+    let connection = new_connection(&db).await;
+    let version_ref = version(&db, connection, 1, "https://research.example.invalid/api").await;
+    let selected = model(&db, version_ref).await;
+    let route = endpoint(&db, version_ref).await;
+    let capability = Uuid::new_v4();
+    sqlx::query(r#"INSERT INTO linggan_model_capability(capability_ref,identity_ref,endpoint_ref,source_kind,source_version,context_tokens,max_output_tokens,max_timeout_seconds,thinking_levels,compat,thinking_level_map,output_mode) VALUES($1,$2,$3,'manual','fixed-method-proof',8192,2048,60,'["high"]','{"supportsReasoningEffort":true}','{}','prompt_only')"#)
+        .bind(capability).bind(selected).bind(route).execute(db.pool()).await.unwrap();
+
+    for (task, reason) in [
+        (TaskKey::ContentUnderstandingDeep, "insights_fixed_method"),
+        (TaskKey::CommentUnderstanding, "insights_fixed_method"),
+        (TaskKey::TopicResearch, "insights_fixed_method"),
+        (TaskKey::ContentUnderstanding, "task_method_retired"),
+        (TaskKey::CommentProblemConsolidation, "task_method_retired"),
+        (TaskKey::TopicWorkResearchPoints, "task_method_retired"),
+        (TaskKey::TopicResearchExtractReview, "task_method_retired"),
+    ] {
+        let before = prompt::read(&db, task).await.unwrap();
+        let revision = before["revision"].as_i64().unwrap();
+        let versions = before["versions"].as_array().unwrap();
+        assert!(!versions.is_empty(), "retained prompts for {task:?}");
+        assert!(versions.iter().all(|row| row["selectable"] == false));
+        let version_ref = serde_json::from_value(before["activeVersionRef"].clone()).unwrap();
+        let errors = [
+            prompt::save(
+                &db,
+                &SavePrompt {
+                    command_ref: Uuid::new_v4(),
+                    task_key: task,
+                    expected_task_revision: revision,
+                    system_text: "synthetic original".into(),
+                    instruction_text: "synthetic instruction".into(),
+                },
+            )
+            .await
+            .err(),
+            prompt::activate(
+                &db,
+                &ActivatePrompt {
+                    command_ref: Uuid::new_v4(),
+                    task_key: task,
+                    expected_task_revision: revision,
+                    version_ref,
+                },
+            )
+            .await
+            .err(),
+            switch_skill(
+                &db,
+                &SwitchSkill {
+                    command_ref: Uuid::new_v4(),
+                    task_key: task,
+                    expected_task_revision: revision,
+                    expected_binding_revision: 0,
+                    version_ref,
+                },
+            )
+            .await
+            .err(),
+            activate_skill(
+                &db,
+                &ActivateSkill {
+                    command_ref: Uuid::new_v4(),
+                    task_key: task,
+                    expected_task_revision: revision,
+                    expected_binding_revision: 0,
+                    candidate_config_ref: Uuid::new_v4(),
+                    trial_comparison_ref: None,
+                    reason: "synthetic method policy proof".into(),
+                },
+            )
+            .await
+            .err(),
+        ];
+        assert!(
+            errors.iter().all(|error| matches!(
+                error,
+                Some(FoundationError::AdmissionDenied(reasons)) if reasons == &[reason]
+            )),
+            "{task:?}: {errors:?}"
+        );
+        assert_eq!(before, prompt::read(&db, task).await.unwrap());
+        if reason == "insights_fixed_method" {
+            let configuration = SaveTaskConfig {
+                command_ref: Uuid::new_v4(),
+                task_key: task,
+                expected_revision: revision,
+                model: Some(ModelSelection {
+                    model_ref: selected,
+                    capability_ref: capability,
+                    limits: ModelLimits {
+                        input_tokens: 4096,
+                        output_tokens: 256,
+                        timeout_seconds: 10,
+                        attempts: 1,
+                        thinking_level: "high".into(),
+                    },
+                }),
+                skill_version_ref: None,
+                material_columns: Default::default(),
+                budget: BudgetPolicy::Capped(9000),
+            };
+            let rejected = save_task_config(
+                &db,
+                &SaveTaskConfig {
+                    command_ref: Uuid::new_v4(),
+                    skill_version_ref: Some(Uuid::new_v4()),
+                    ..configuration.clone()
+                },
+            )
+            .await;
+            assert!(
+                matches!(rejected, Err(FoundationError::AdmissionDenied(reasons)) if reasons == [reason])
+            );
+            let next = save_task_config(&db, &configuration).await.unwrap();
+            assert!(next.applied);
+            assert!(next.model_config_ref.is_some());
+            assert_eq!(next.revision, revision + 1);
+            let stored: (Option<Uuid>, Option<Uuid>, Option<i64>, bool) = sqlx::query_as(
+                "SELECT c.skill_version_ref,b.current_version_ref,c.daily_token_limit,t.requires_skill
+                 FROM linggan_ai_task_config c JOIN linggan_ai_task t USING(task_key)
+                 JOIN linggan_skill_binding b USING(task_key) WHERE c.task_config_ref=$1",
+            ).bind(next.task_config_ref).fetch_one(db.pool()).await.unwrap();
+            assert_eq!(stored, (None, None, Some(9000), false));
+            assert_eq!(
+                prompt::read(&db, task).await.unwrap()["activeVersionRef"],
+                before["activeVersionRef"]
+            );
+        }
     }
     let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_model_invocation")
         .fetch_one(db.pool())

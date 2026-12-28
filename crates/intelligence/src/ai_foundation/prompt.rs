@@ -2,7 +2,9 @@
 use super::{
     TaskKey,
     store::{Command, FoundationError},
-    task_config::{advance_setting, lock_setting},
+    task_config::{
+        advance_setting, check_method_editable, lock_setting, uses_fixed_research_method,
+    },
 };
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
@@ -69,13 +71,13 @@ pub async fn read(db: &Database, task: TaskKey) -> Result<Value, FoundationError
       'activeVersionRef',c.prompt_version_ref,'versions',COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'versionRef',p.version_ref,'versionNo',p.version_no,'systemText',p.system_text,
       'instructionText',p.instruction_text,'createdAt',p.created_at,'selectable',
-       t.lifecycle NOT IN ('retired','legacy','frozen') AND EXISTS(SELECT FROM linggan_ai_selectable_prompt_version v WHERE v.version_ref=p.version_ref)) ORDER BY p.version_no DESC)
+       NOT $2 AND t.lifecycle NOT IN ('retired','legacy','frozen') AND EXISTS(SELECT FROM linggan_ai_selectable_prompt_version v WHERE v.version_ref=p.version_ref)) ORDER BY p.version_no DESC)
       FROM linggan_ai_prompt_version p WHERE p.task_key=s.task_key),'[]'::jsonb))
       FROM linggan_ai_task_setting s JOIN linggan_ai_task t USING(task_key) JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref WHERE s.task_key=$1")
-        .bind(task.as_str()).fetch_optional(db.pool()).await?.ok_or(FoundationError::NotFound)
+        .bind(task.as_str()).bind(uses_fixed_research_method(task)).fetch_optional(db.pool()).await?.ok_or(FoundationError::NotFound)
 }
 pub async fn save(db: &Database, request: &SavePrompt) -> Result<PromptReceipt, FoundationError> {
-    if !connected(request.task_key) {
+    if !connected(request.task_key) && !request.task_key.is_retired_topic_stage() {
         return Err(FoundationError::NotConnected);
     }
     if request.expected_task_revision < 0
@@ -90,6 +92,7 @@ pub async fn save(db: &Database, request: &SavePrompt) -> Result<PromptReceipt, 
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
+    check_method_editable(&mut command.tx, request.task_key).await?;
     lock_setting(
         &mut command.tx,
         request.task_key,
@@ -116,7 +119,7 @@ pub async fn activate(
     db: &Database,
     request: &ActivatePrompt,
 ) -> Result<PromptActivation, FoundationError> {
-    if !connected(request.task_key) {
+    if !connected(request.task_key) && !request.task_key.is_retired_topic_stage() {
         return Err(FoundationError::NotConnected);
     }
     if request.expected_task_revision < 0 || request.expected_task_revision == i64::MAX {
@@ -126,6 +129,7 @@ pub async fn activate(
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
+    check_method_editable(&mut command.tx, request.task_key).await?;
     let current = lock_setting(
         &mut command.tx,
         request.task_key,
