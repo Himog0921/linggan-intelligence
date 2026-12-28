@@ -1,6 +1,6 @@
 use super::{LocalDatabaseState, LocalWebState};
 use axum::{
-    Json, Router,
+    Router,
     extract::{Query, State},
     response::Response,
     routing::get,
