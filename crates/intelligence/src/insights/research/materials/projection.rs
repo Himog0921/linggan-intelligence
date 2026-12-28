@@ -1,10 +1,11 @@
 use super::{
     Field, Search,
-    read_graph::{Graph, Revision},
+    read_graph::{Graph, Revision, core_key},
 };
 use crate::insights::research::read;
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 fn usage(payload: &Value) -> Value {
@@ -140,18 +141,28 @@ pub(super) fn item(row: &PgRow, r: &Revision, g: &Graph<'_>) -> sqlx::Result<Opt
         if let Some(task) = g.revisions.get(&id)
             && task.domain == r.domain
             && g.all_sources_visible(task, false)
-            && task.edges.iter().any(|e| {
-                e.upstream_revision_ref == Some(r.reference)
-                    || e.evidence_ref.is_some_and(|id| refs.contains(&id))
-            })
         {
-            // A qualifier on another comment does not turn the supporting quote into a counterexample.
-            counter |= task.edges.iter().any(|e| {
-                e.role == "counter"
-                    && (e.upstream_revision_ref == Some(r.reference)
-                        || e.evidence_ref.is_some_and(|id| refs.contains(&id)))
-            });
+            // A material can play different roles in different tasks. Match the
+            // actual task proof to its visible quotes, not quote or context edges
+            // from other fragments.
+            let links = g
+                .proof(task, core_key(task), false)
+                .into_iter()
+                .filter(|part| refs.contains(&part.evidence))
+                .map(|part| (part.evidence, part.role))
+                .collect::<BTreeSet<_>>();
+            if links.is_empty() {
+                continue;
+            }
+            counter |= links.iter().any(|(_, role)| role == "counter");
             let mut entry = usage(&task.payload);
+            entry["on_hold"] = json!(task.payload["disposition"] == "hold");
+            entry["evidence"] = json!(
+                links
+                    .iter()
+                    .map(|(id, role)| { json!({"evidence_ref": id, "role": role}) })
+                    .collect::<Vec<_>>()
+            );
             if let Some(topic) = task_topics.as_ref().and_then(|ids| ids.get(id.to_string())) {
                 entry["topic_ref"] = topic.clone();
             }

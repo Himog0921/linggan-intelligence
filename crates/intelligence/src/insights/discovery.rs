@@ -25,6 +25,12 @@ pub struct Page<'a> {
     pub limit: i64,
 }
 
+fn filters_on_study(filter: &Value) -> bool {
+    ["q", "study_state", "study_kind", "method_ref"]
+        .iter()
+        .any(|key| filter[*key].as_str().is_some_and(|value| !value.is_empty()))
+}
+
 impl Viewer {
     pub async fn new(db: Database, member: Uuid, members: Option<Vec<Uuid>>) -> Result<Self> {
         let rows:Vec<(Uuid,Value)>=sqlx::query_as("SELECT d.domain_ref,jsonb_build_object('domain_ref',d.domain_ref,'name',d.name)
@@ -73,13 +79,33 @@ impl Viewer {
         let mut tx = self.begin_summary_read().await?;
         let verified_sources =
             verified_preview_sources(&mut tx, self.member, &self.domains, p.profile).await?;
-        let mut items: Vec<Value> = sqlx::query_scalar(concat!(
+        // A study filter can change which works belong to the page. Plain browsing
+        // only needs to attach the verified suggestions to the selected rows.
+        let search = concat!(
             include_str!("scope.sql"),
+            ", preview_input AS (SELECT * FROM visible_evaluations)\n",
             include_str!("summary_scope.sql"),
             include_str!("research/study_previews.sql"),
             include_str!("summary_filter.sql"),
+            include_str!("summary_page.sql"),
+            ", page AS (SELECT * FROM limited)\n",
             include_str!("list.sql"),
-        ))
+        );
+        let browse = concat!(
+            include_str!("scope.sql"),
+            ", summary_filtered AS (SELECT * FROM visible_evaluations)\n",
+            include_str!("summary_page.sql"),
+            ", preview_input AS (SELECT * FROM limited)\n",
+            include_str!("summary_scope.sql"),
+            include_str!("research/study_previews.sql"),
+            ", page AS (SELECT * FROM study_previews)\n",
+            include_str!("list.sql"),
+        );
+        let mut items: Vec<Value> = sqlx::query_scalar(if filters_on_study(p.filter) {
+            search
+        } else {
+            browse
+        })
         .bind(self.member)
         .bind(&self.members)
         .bind(&self.domains)
@@ -124,9 +150,7 @@ impl Viewer {
     }
     pub async fn summary(&self, filter: &Value, cutoff: &str) -> Result<Value> {
         let mut tx = self.begin_summary_read().await?;
-        let verifies_study = ["q", "study_state", "study_kind", "method_ref"]
-            .iter()
-            .any(|key| filter[*key].as_str().is_some_and(|value| !value.is_empty()));
+        let verifies_study = filters_on_study(filter);
         let basic = concat!(
             include_str!("scope.sql"),
             ", summary_filtered AS (SELECT * FROM filtered)\n",
@@ -134,6 +158,7 @@ impl Viewer {
         );
         let study = concat!(
             include_str!("scope.sql"),
+            ", preview_input AS (SELECT * FROM visible_evaluations)\n",
             include_str!("summary_scope.sql"),
             include_str!("research/study_previews.sql"),
             include_str!("summary_filter.sql"),

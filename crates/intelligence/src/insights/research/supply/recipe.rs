@@ -38,11 +38,7 @@ impl Plan {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|slot| {
-                slot["purpose"] == "cover"
-                    && slot["available"] == true
-                    && slot["sourceRef"].is_string()
-            });
+            .any(|slot| Packet::cover_source(slot).is_some());
         let has_title = packet
             .snapshot
             .texts
@@ -1125,14 +1121,23 @@ fn image(
             && slot["sourceRef"] == material["sourceRef"]
             && slot["sourceVersion"] == material["sourceVersion"]
             && slot["blobSha256"] == material["mediaSha256"]
-            && (material["materialKind"] != "cover" || slot["purpose"] == "cover")
     })?;
+    let position = if material["materialKind"] == "cover" {
+        Packet::cover_source(slot)?
+    } else {
+        slot
+    };
+    let source_ref = if position["purpose"] == "cover" {
+        position["sourceVersion"].as_str()?.parse().ok()?
+    } else {
+        source_ref
+    };
     let raw_digest = slot["blobSha256"].as_str()?.to_owned();
     Some(SourceSpec {
         source_domain_ref: need.domain,
         content_public_ref: need.work,
         kind: "image".into(),
-        stable_key: slot["slotKey"].as_str()?.into(),
+        stable_key: position["slotKey"].as_str()?.into(),
         source_ref,
         source_version: observation_version("image", source_ref, &raw_digest),
         raw_digest,
@@ -1143,6 +1148,47 @@ fn image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collapsed_cover_keeps_its_own_proof_reference() {
+        let work = Uuid::new_v4();
+        let page_ref = Uuid::new_v4();
+        let cover_ref = Uuid::new_v4();
+        let need = Need {
+            domain: Uuid::new_v4(),
+            profile: Uuid::new_v4(),
+            work,
+            reference: Uuid::new_v4(),
+            slot: "construction",
+            change: Uuid::new_v4(),
+        };
+        let mut packet: Packet = serde_json::from_value(json!({
+            "snapshot": {
+                "workRef":work,"materialSnapshotIdentity":"test","materialAsOf":"test",
+                "includedKinds":["image"],"coverageMode":"partial","texts":[],"images":[]
+            },
+            "inventory":[{
+                "purpose":"body_image","available":true,"page":1,"slotKey":"body",
+                "sourceRef":page_ref,"sourceVersion":page_ref,"blobSha256":"hash",
+                "sameBytesSources":[{"purpose":"cover","slotKey":"cover","sourceVersion":cover_ref}]
+            }],
+            "coverage":{}
+        }))
+        .unwrap();
+        let mut material = json!({
+            "materialKind":"cover","sourceRef":page_ref,"sourceVersion":page_ref,"mediaSha256":"hash"
+        });
+
+        let cover = image(&need, &packet, &material, page_ref).unwrap();
+        assert_eq!(cover.source_ref, cover_ref);
+        assert_eq!(cover.stable_key, "cover");
+        packet.inventory[0]["sameBytesSources"][0]["available"] = json!(false);
+        assert!(image(&need, &packet, &material, page_ref).is_none());
+        material["materialKind"] = json!("image");
+        let page = image(&need, &packet, &material, page_ref).unwrap();
+        assert_eq!(page.source_ref, page_ref);
+        assert_eq!(page.stable_key, "body");
+    }
 
     #[test]
     fn method_basis_requires_an_earlier_grounded_finding() {

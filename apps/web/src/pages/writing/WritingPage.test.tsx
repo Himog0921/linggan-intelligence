@@ -142,7 +142,7 @@ it('移出并保存后撤销会重新校验材料，完整保存批注', async (
   expect(editor.getByDisplayValue(note)).toBeVisible();
 });
 
-it('组合建议逐项列出共同依据，撤回其一后隐藏建议', async () => {
+it('跨作品只在主动展开后逐项对照，撤回其一后隐藏入口', async () => {
   const withTwo: Plan = { ...plan, document: { ...plan.document, paragraphs: [
     ...plan.document.paragraphs, { id: uuid(32), text: fromB.text!, material_id: sourceB.id },
   ] }, sources: [fromA, { ...fromB, profile_ref: uuid(39) }] };
@@ -150,16 +150,21 @@ it('组合建议逐项列出共同依据，撤回其一后隐藏建议', async (
   open();
   const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
   fireEvent.click(editor.getByRole('button', { name: '素材' }));
-  const advice = within(editor.getByRole('complementary', { name: '编排建议' }));
+  const compare = editor.getByText('对照不同作品的素材');
+  const panel = compare.closest('details')!;
+  expect(panel.open).toBe(false);
+  fireEvent.click(compare);
+  expect(panel.open).toBe(true);
+  const advice = within(panel);
   expect(advice.getByRole('button', { name: '复制建议' })).toBeEnabled();
-  const references = within(advice.getByRole('list', { name: '共同依据' }));
+  const references = within(advice.getByRole('list', { name: '各自出处' }));
   expect(references.getAllByRole('button')).toHaveLength(2);
   vi.mocked(getPlan).mockResolvedValue({ ...withTwo, sources: [
     fromA, { ...fromB, state: 'unavailable', text: null, context: null },
   ] });
   fireEvent.click(references.getByRole('button', { name: /书包收好以后/ }));
   expect(await screen.findByText(/来源暂不可用。可以/)).toBeVisible();
-  expect(editor.queryByRole('complementary', { name: '编排建议' })).not.toBeInTheDocument();
+  expect(editor.queryByText('对照不同作品的素材')).not.toBeInTheDocument();
 });
 
 it('预览按母作品分组，重核以后隐藏撤回内容', async () => {
@@ -303,6 +308,19 @@ it('另开写案回执丢失时先核对同一写案，已建成则直接打开'
   expect(savePlan).not.toHaveBeenCalled();
 });
 
+
+it('看出处时素材卡显示核对中，不能误报来源失效', async () => {
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '素材' }));
+  let finish!: (value: Plan) => void;
+  vi.mocked(getPlan).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(editor.getAllByRole('button', { name: '看出处' })[0]!);
+  expect(editor.getAllByRole('heading', { name: '正在核对出处…', hidden: true })).toHaveLength(2);
+  expect(editor.queryByText('来源暂不可用')).not.toBeInTheDocument();
+  await act(async () => finish(plan));
+  expect(editor.queryByText('正在核对出处…')).not.toBeInTheDocument();
+});
 
 it('预览核对出处期间画布显示正在核对', async () => {
   open();

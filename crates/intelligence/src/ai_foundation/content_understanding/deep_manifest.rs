@@ -3,7 +3,6 @@ use super::source::Packet;
 use crate::research_text::content_hash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
 
 /// Product cap confirmed 2026-11-16 (D7); exposed through /deep/modes.
@@ -167,12 +166,6 @@ pub(crate) fn build(
         }));
     }
 
-    let mut purposes: BTreeMap<&str, &str> = BTreeMap::new();
-    for slot in packet.inventory.as_array().into_iter().flatten() {
-        if let (Some(blob), Some(purpose)) = (slot["blobSha256"].as_str(), slot["purpose"].as_str()) {
-            purposes.insert(blob, purpose);
-        }
-    }
     let referenced: std::collections::BTreeSet<&str> = card["evidence"]
         .as_array()
         .into_iter()
@@ -182,9 +175,17 @@ pub(crate) fn build(
         .collect();
     let mut images = 0usize;
     for image in &packet.snapshot.images {
-        let cover = purposes
-            .get(image.blob_sha256.as_str())
-            .is_some_and(|purpose| *purpose == "cover");
+        let cover = packet
+            .inventory
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|slot| {
+                slot["sourceRef"] == json!(image.source_ref)
+                    && slot["sourceVersion"] == image.source_version
+                    && slot["blobSha256"] == image.blob_sha256
+                    && Packet::cover_source(slot).is_some()
+            });
         if !cover && !referenced.contains(image.citation_id.as_str()) {
             continue;
         }
@@ -354,6 +355,54 @@ mod tests {
         .unwrap();
         assert_eq!(joined, "甲；乙");
         assert!(validate_request("custom", Some("content_value"), &[question("Q1", "甲")]).is_ok());
+    }
+
+    #[test]
+    fn only_a_readable_cover_alias_admits_an_uncited_image() {
+        let mut packet = packet();
+        let source = Uuid::new_v4();
+        let cover = Uuid::new_v4();
+        let hash = "b".repeat(64);
+        packet
+            .snapshot
+            .images
+            .push(crate::content_understanding::ImageSource {
+                citation_id: "image_1".into(),
+                source_ref: source,
+                source_version: source.to_string(),
+                blob_sha256: hash.clone(),
+            });
+        packet.inventory = json!([{
+            "purpose": "body_image", "available": true, "page": 1,
+            "sourceRef": source, "sourceVersion": source, "blobSha256": hash,
+            "sameBytesSources": [{"purpose": "cover", "slotKey": "cover", "sourceVersion": cover}]
+        }]);
+        let manifest = |packet: &Packet| {
+            build(
+                packet,
+                &json!({"core":{"knowledgeUnits":[]},"evidence":[]}),
+                "content_design",
+                None,
+                &[question("cover_title", "封面与标题如何配合？")],
+                "content-understanding.l2.model.v2",
+                &json!({"kind":"base"}),
+            )
+            .unwrap()
+            .0
+        };
+
+        let available = manifest(&packet);
+        let cover_material = available
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["materialKind"] == "cover")
+            .unwrap();
+        assert_eq!(cover_material["sourceRef"], json!(source));
+        packet.inventory[0]["sameBytesSources"][0]["available"] = json!(false);
+        assert_eq!(manifest(&packet).as_array().unwrap().len(), 3);
+        packet.inventory[0]["sameBytesSources"] = json!([]);
+        assert_eq!(manifest(&packet).as_array().unwrap().len(), 3);
     }
 
     #[test]

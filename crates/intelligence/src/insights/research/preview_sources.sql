@@ -4,6 +4,11 @@ WITH active AS MATERIALIZED (
  SELECT DISTINCT d.evidence_ref
  FROM insights_research_brief_item b
  JOIN insights_note_semantic_profile p USING(profile_ref)
+ JOIN observation_domain dom ON dom.domain_ref=p.domain_ref AND dom.status='active'
+ JOIN linggan_ops_member viewer ON viewer.member_ref=$3 AND viewer.state='active'
+    AND (viewer.role='admin' OR EXISTS (
+       SELECT FROM linggan_cli_research g WHERE g.member_ref=viewer.member_ref
+       AND g.domain_ref=p.domain_ref AND g.revoked_at IS NULL))
  JOIN insights_research_revision r ON r.revision_ref=b.revision_ref
  JOIN insights_research_dependency d ON d.revision_ref=b.revision_ref
  JOIN insights_research_source_version src ON src.evidence_ref=d.evidence_ref

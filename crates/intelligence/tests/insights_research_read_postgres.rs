@@ -871,6 +871,66 @@ async fn confirmed_target_name_collision_anonymous_and_thread_restriction() {
 
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL"]
+async fn discovery_cover_requires_current_verified_bytes() {
+    let proof = Proof::new().await;
+    let submit_cover = |label: &str, observed: &'static str| {
+        fixture::submit_package_at(
+            &proof.db,
+            "discovery_search",
+            json!({"query":"封面发现"}),
+            json!({"kind":"discovery_card","resultPosition":1,
+                "sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
+                "payload":{"title":BODY,"coverUrl":format!("https://sns-webpic-qc.xhscdn.com/{label}.webp")}}),
+            observed,
+        )
+    };
+    let package = submit_cover("first", "2026-08-28T11:00:00Z").await;
+    let observation: Uuid = sqlx::query_scalar(
+        "SELECT observation_ref FROM linggan_material_media_origin WHERE package_ref=$1 AND purpose='cover'",
+    )
+    .bind(package)
+    .fetch_one(proof.db.pool())
+    .await
+    .unwrap();
+    let digest = content_hash("synthetic discovery cover");
+    let original = linggan_evidence::admit_media_blob(
+        &proof.db,
+        observation,
+        &digest,
+        "image/webp",
+        25,
+        "blobs/synthetic-discovery-cover.webp",
+    )
+    .await
+    .unwrap();
+    let cover = proof.spec(
+        "image",
+        &format!("xhs:{NOTE}:cover:1"),
+        original.materialization_ref,
+        digest,
+        json!({"region":null}),
+    );
+    accepted(proof.evidence(cover.clone()).await);
+    submit_cover("next", "2026-08-28T12:00:00Z").await;
+    let dossier = linggan_evidence::research_dossier::read(&proof.db, proof.work)
+        .await
+        .unwrap()
+        .unwrap();
+    let gap = dossier
+        .media_inventory
+        .iter()
+        .find(|value| value["purpose"] == "cover")
+        .unwrap();
+    assert_eq!(gap["sourceState"], "not_acquired");
+    assert!(gap["page"].is_null());
+    assert!(matches!(
+        proof.evidence(cover).await,
+        WriteOutcome::Rejected(_)
+    ));
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL"]
 async fn image_replacement_and_missing_replica_keep_body_available() {
     let proof = Proof::new().await;
     let (first_ref, first_digest) = proof.image("first", "image", 1, true).await.unwrap();
@@ -937,7 +997,8 @@ async fn image_replacement_and_missing_replica_keep_body_available() {
         cover["image_location"]["materialization_ref"],
         json!(cover_ref)
     );
-    assert_eq!(cover["image_location"]["position"], 1);
+    assert!(cover["image_location"]["position"].is_null());
+    assert_eq!(cover["image_location"]["purpose"], "cover");
     proof.image("replacement-pending", "image", 1, false).await;
     let changed = proof.brief().await;
     assert_eq!(changed["blocks"][3]["state"], "partial");

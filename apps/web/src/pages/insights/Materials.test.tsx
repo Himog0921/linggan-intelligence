@@ -17,7 +17,8 @@ const item = {
   occurred_at: null, scene: '试写同一道题', action: '先口述再写下', outcome: null,
   counter: false, bookmarked: false,
   quotes: [{ evidence_ref: key(6), quote, context: conditional }],
-  uses: [{ topic_ref: key(45), decision: '下一次用哪两段记录沟通', editorial_use: '先核对同一道题的口述和书写', limits: '这是一条自述' }],
+  uses: [{ topic_ref: key(45), decision: '下一次用哪两段记录沟通', editorial_use: '先核对同一道题的口述和书写', limits: '这是一条自述',
+    on_hold: false, evidence: [{ evidence_ref: key(6), role: 'support' }] }],
 };
 const list = (items = [item], next_cursor: string | null = null) => ({
   items, next_cursor, coverage: {
@@ -160,4 +161,44 @@ it('兼容旧服务并在切换领域后忽略迟到的旧材料', async () => {
   expect(screen.queryByText(quote)).toBeNull();
   expect(screen.getByText('原作正文')).toBeVisible();
   expect(lost).not.toHaveBeenCalled();
+});
+
+it('同篇读者用法按选题合并，原话证据不一致时不推荐', async () => {
+  const verified = (n: number, text: string, ref = profile) => ({
+    ...item, material_ref: key(n), quotes: [{ evidence_ref: key(n + 1), quote: text,
+      evidence: { evidence_ref: key(n + 1), profile_ref: ref, role: 'support', quote: text } }],
+    uses: [{ ...item.uses[0]!, evidence: [{ evidence_ref: key(n + 1), role: 'support' }] }],
+  });
+  const multi = verified(66, '多轮里与选题直接相关的原话');
+  const linked = {
+    ...multi, quotes: [...multi.quotes, ...verified(68, '另一轮').quotes],
+    uses: [
+      ...multi.uses,
+      { ...multi.uses[0]!, topic_ref: key(47), decision: '另一项确有支持的选题' },
+      { ...multi.uses[0]!, topic_ref: key(48), decision: '通知交接', evidence: [{ evidence_ref: key(67), role: 'context' }] },
+      { ...multi.uses[0]!, topic_ref: key(49), decision: '作业排序', on_hold: true },
+    ],
+  };
+  setup(url => url.pathname === original ? response({ ...list(), items: [
+    verified(60, '第一位的经历'), verified(62, '另一位的经历'), verified(64, '其他作品的经历', key(78)), linked,
+  ] }) : response(linked), true);
+  fireEvent.click(button('读者补充材料'));
+  const summary = await screen.findByText('读者材料用法 · 下一次用哪两段记录沟通');
+  fireEvent.click(summary);
+  const group = within(summary.closest('details')!);
+  expect(group.getByText('先核对同一道题的口述和书写')).toBeVisible();
+  expect(group.getByText(/这是一条自述/)).toBeVisible();
+  expect(group.getByText('第一位的经历')).toBeVisible();
+  expect(group.getByText('另一位的经历')).toBeVisible();
+  expect(group.queryByText('其他作品的经历')).toBeNull();
+  expect(group.getByText('多轮里与选题直接相关的原话')).toBeVisible();
+  expect(group.queryByText('另一轮')).toBeNull();
+  expect(screen.getByText('读者材料用法 · 另一项确有支持的选题')).toBeVisible();
+  expect(screen.queryByText('读者材料用法 · 通知交接')).toBeNull();
+  expect(screen.queryByText('读者材料用法 · 作业排序')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: '看完整经历与原声' }).at(-1)!);
+  expect(await screen.findByRole('link', { name: '通知交接 · 查看讲法与组合' })).toBeVisible();
+  fireEvent.click(screen.getByText('找其他用法'));
+  expect(screen.getByText('原话 1 · 语境补充')).toBeVisible();
+  expect(screen.getByText(/作业排序 · 待核/)).toBeVisible();
 });

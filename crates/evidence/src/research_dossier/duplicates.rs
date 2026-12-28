@@ -58,7 +58,7 @@ pub(super) fn collapse(slots: Vec<Value>, readings: &[Value]) -> Vec<Value> {
             if slot["slotKey"] == chosen["slotKey"] {
                 continue;
             }
-            aliases.push(json!({"slotKey":slot["slotKey"],"sourceVersion":slot["sourceVersion"],"purpose":slot["purpose"]}));
+            aliases.push(alias(slot));
             aliases.extend(
                 slot["sameBytesSources"]
                     .as_array()
@@ -151,7 +151,7 @@ fn collapse_cover(mut slots: Vec<Value>, readings: &[Value]) -> Vec<Value> {
     let same_bytes_sources: Vec<_> = group
         .iter()
         .filter(|s| s["slotKey"] != chosen["slotKey"])
-        .map(|s| json!({"slotKey":s["slotKey"],"sourceVersion":s["sourceVersion"],"purpose":s["purpose"]}))
+        .map(|s| alias(s))
         .collect();
     let keys: Vec<_> = group.iter().map(|s| s["slotKey"].clone()).collect();
     slots.retain(|s| {
@@ -172,6 +172,14 @@ fn collapse_cover(mut slots: Vec<Value>, readings: &[Value]) -> Vec<Value> {
         }
     }
     slots
+}
+
+fn alias(slot: &Value) -> Value {
+    let mut source = json!({"slotKey":slot["slotKey"],"sourceVersion":slot["sourceVersion"],"purpose":slot["purpose"]});
+    if slot["localReadable"] == false {
+        source["available"] = json!(false);
+    }
+    source
 }
 
 // Machine revisions are alternatives over identical bytes, not competing human decisions.

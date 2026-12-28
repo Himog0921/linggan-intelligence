@@ -297,3 +297,29 @@ it('借法按确切修订和片段打开证据，退出证据回到操作旁', a
   expect(screen.queryByRole('region', { name: '证据回查' })).toBeNull();
   expect(document.activeElement).toHaveTextContent('核对依据');
 });
+
+it('历史提炼的写法旁能核对原作转录', async () => {
+  const revision = key(44);
+  const brief = { ...rawBrief, blocks: rawBrief.blocks.map(block => block.slot !== 'expression' ? block : {
+    ...block, state: 'ready', revision_ref: revision, fragments: [{
+      fragment_key: 'wording', claim_kind: 'editorial_suggestion', text: '把比喻接回动作',
+      evidence_refs: [key(12)], use_label: '表达参考',
+      expression_asset: { asset_kind: 'wording', origin_kind: 'reuse_deep',
+        observation: '原文用了停一步的说法', operation: '把比喻接回动作',
+        steps: ['写人物的可见动作'], preserve: null, replace: null, avoid_when: null,
+        when_to_use: null, limitations: [], slot_candidates: ['body'] },
+    }],
+  }) };
+  const view = mount(() => response(brief), () => response(rawTranscript), { section: 'borrow', revision, fragment: 'wording' });
+  const suggestion = await screen.findByRole('heading', { name: '措辞' });
+  const section = within(suggestion.parentElement!);
+  expect(section.getByText('历史研究提炼 · 采用前核对原作')).toBeVisible();
+  expect(section.getByText('把比喻接回动作')).toBeVisible();
+  const observation = section.getByText('归纳的原作做法 · 原文用了停一步的说法');
+  const evidence = await section.findByRole('region', { name: '证据回查' });
+  expect(await within(evidence).findByRole('heading', { name: '视频转录原文' })).toBeVisible();
+  expect(evidence.querySelector('mark')?.textContent).toBe(repeatedTranscriptQuote);
+  expect(observation.compareDocumentPosition(evidence) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(section.getByText('写人物的可见动作')).toBeVisible();
+  expect(view.send.mock.calls.filter(([url]) => url.includes('/evidence/'))).toHaveLength(1);
+});

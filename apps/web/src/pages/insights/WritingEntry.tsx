@@ -125,7 +125,8 @@ export function PickWritingSource({ item, label = '放入写案', selectedLabel 
   const referenceOnly = item.expressionOnly || crossDomain;
   const plan = writing.current;
   const placed = plan && findPick(plan, item);
-  const position = item.slot ? slotLabel[item.slot] : item.slot === null || !referenceOnly ? '待用' : '参考';
+  const position = item.slot ? slotLabel[item.slot]
+    : referenceOnly && item.pin ? '表达参考' : referenceOnly ? '参考' : '待用';
   if (!plan) return <ActionButton size="compact" variant={picked ? 'ink' : 'outline'} aria-pressed={picked} disabled={writing.busy}
     onClick={() => writing.selection.toggle(item)}>{picked ? selectedLabel : referenceOnly ? referenceLabel : label}</ActionButton>;
   return <div className={s.selectionActions}>

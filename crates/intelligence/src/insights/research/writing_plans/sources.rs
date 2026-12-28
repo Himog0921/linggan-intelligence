@@ -273,6 +273,29 @@ async fn work_row(
     .await
 }
 
+fn reader_use(uses: &Value, evidence: Uuid) -> (Option<String>, Option<String>) {
+    let evidence = json!(evidence);
+    let entries = uses.as_array().into_iter().flatten().filter(|entry| {
+        let mut links = entry["evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|link| link["evidence_ref"] == evidence);
+        entry["on_hold"] == false
+            && links.next().is_some_and(|link| link["role"] == "support")
+            && links.all(|link| link["role"] == "support")
+    });
+    for entry in entries.clone() {
+        if let Some(action) = text(&entry["editorial_use"]) {
+            return (Some(action), text(&entry["limits"]));
+        }
+    }
+    (
+        None,
+        entries.filter_map(|entry| text(&entry["limits"])).next(),
+    )
+}
+
 async fn quote(
     conn: &mut PgConnection,
     viewer: &Viewer,
@@ -301,9 +324,7 @@ async fn quote(
     resolved.text = text(&quote["quote"]);
     resolved.context = text(&quote["context"]);
     resolved.evidence.extend(quote.get("evidence").cloned());
-    let uses = read["uses"].as_array().into_iter().flatten();
-    resolved.editorial_use = uses.clone().find_map(|usage| text(&usage["editorial_use"]));
-    resolved.limits = uses.filter_map(|usage| text(&usage["limits"])).next();
+    (resolved.editorial_use, resolved.limits) = reader_use(&read["uses"], evidence);
     if read["counter"] == true {
         resolved.expression_only = true;
         resolved.limits = Some(resolved.limits.map_or_else(
@@ -312,4 +333,35 @@ async fn quote(
         ));
     }
     Ok(Some(resolved))
+}
+
+#[test]
+fn reader_use_requires_support_for_the_selected_quote_and_keeps_its_limits() {
+    let quote = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let uses = json!([
+        {"editorial_use":"核查通知交接","limits":"只说明另一户的通知","on_hold":false,
+         "evidence":[{"evidence_ref":quote,"role":"context"},{"evidence_ref":other,"role":"support"}]},
+        {"editorial_use":"排列作业先后","on_hold":true,
+         "evidence":[{"evidence_ref":quote,"role":"support"}]},
+        {"limits":"后一条建议不应继承这项限制","on_hold":false,
+         "evidence":[{"evidence_ref":quote,"role":"support"}]},
+        {"editorial_use":"核对开始和漏项时间","limits":"只说明这一户何时发现漏项","on_hold":false,
+         "evidence":[{"evidence_ref":quote,"role":"support"}]},
+    ]);
+    assert_eq!(
+        reader_use(&uses, quote),
+        (
+            Some("核对开始和漏项时间".into()),
+            Some("只说明这一户何时发现漏项".into()),
+        )
+    );
+    assert_eq!(
+        reader_use(&uses, other),
+        (
+            Some("核查通知交接".into()),
+            Some("只说明另一户的通知".into()),
+        )
+    );
+    assert_eq!(reader_use(&uses, Uuid::nil()), (None, None));
 }

@@ -22,7 +22,8 @@ const reading = {
     { evidence_ref: firstQuote, quote: '以前先和我口头确认。', context: null },
     { evidence_ref: secondQuote, quote: '这次孩子自己点开了清单。', context: '评论在谈这一个周末。' },
   ] as const,
-  uses: [{ topic_ref: topic, decision: '作业通知该怎么传', editorial_use: '展示任务交接', limits: '只是一户的经历' }],
+  uses: [{ topic_ref: topic, decision: '作业通知该怎么传', editorial_use: '展示任务交接', limits: '只是一户的经历',
+    on_hold: false, evidence: [{ evidence_ref: firstQuote, role: 'context' }, { evidence_ref: secondQuote, role: 'support' }] }],
 };
 const date = '2026-12-26T00:00:00Z';
 const suggestedTopic = {
