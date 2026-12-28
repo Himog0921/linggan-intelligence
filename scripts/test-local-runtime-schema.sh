@@ -368,7 +368,7 @@ CREATE TABLE upgrade_proof.original_embedding AS
  SELECT s.current_config_ref,s.revision FROM linggan_ai_task_setting s WHERE task_key='comment_embedding';
 CREATE FUNCTION upgrade_proof.snapshot(strict_main boolean DEFAULT false, expect_cutover boolean DEFAULT false) RETURNS TABLE(table_name text,row_count bigint,row_hash text)
  LANGUAGE plpgsql AS $$
-DECLARE entry record; predicate text; snapshot_row text;
+DECLARE entry record; predicate text; snapshot_row text; snapshot_source text;
 BEGIN
  FOR entry IN SELECT tablename FROM upgrade_proof.baseline_table ORDER BY tablename LOOP
   predicate := CASE
@@ -451,9 +451,18 @@ BEGIN
    snapshot_row:=format($expected$CASE WHEN task_key='comment_embedding'
     THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb ELSE %s END$expected$,snapshot_row);
   END IF;
+  -- 0310 adds exactly these three failure codes. Build the expected rows
+  -- before upgrade so both snapshots still compare all columns and codes.
+  snapshot_source:=format('public.%I',entry.tablename);
+  IF expect_cutover AND entry.tablename='linggan_ai_failure_code' THEN
+   snapshot_source:=$codes$(SELECT * FROM public.linggan_ai_failure_code UNION ALL VALUES
+    ('research_dispatch_scope_closed',false,false,'研究试点授权窗口已关闭，未派发','executor_v1'),
+    ('insights_research_withheld',true,false,'研究授权已变化，回执隔离','executor_v1'),
+    ('insights_research_truncated',true,true,'模型回包截断，保留原始调用回执','executor_v1'))$codes$;
+  END IF;
   RETURN QUERY EXECUTE format(
-   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
-   entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
+   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM %s row %s',
+   entry.tablename,snapshot_row,snapshot_row,snapshot_source,predicate);
  END LOOP;
 END $$;
 DO $$ BEGIN
