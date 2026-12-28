@@ -395,15 +395,24 @@ async fn unavailable_work_stops_retrying_without_affecting_pending_projections_o
 #[ignore = "requires isolated local PostgreSQL with PGVector"]
 async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
     let proof = setup("insights_d5_history").await;
-    let Proof {
-        db,
-        domain,
-        work,
-        profile,
-        actor,
-        ..
-    } = &proof;
-    let (domain, work, profile, actor) = (*domain, *work, *profile, *actor);
+    seed_historical_comments(&proof.db).await;
+    assert_historical(&proof).await;
+    assert_history_inventory(&proof.db, proof.domain, proof.work).await;
+    let before = research_counts(&proof.db).await;
+    let second = assert_history_replay(&proof).await;
+    assert_history_version_difference(&proof, &second).await;
+    assert_history_batch_tail(&proof).await;
+    let after = research_counts(&proof.db).await;
+    assert_eq!(
+        (after.1, after.2, after.3, before.1, before.2, before.3),
+        (0, 0, 0, 0, 0, 0)
+    );
+    assert_history_waiting_parent(&proof).await;
+    assert_history_approval_window(&proof).await;
+    assert_featured_history(&proof).await;
+}
+
+async fn seed_historical_comments(db: &Database) {
     for (key, body, speaker, parent) in [
         (
             "historical-root",
@@ -439,12 +448,9 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
     ] {
         comment(db, key, body, speaker, parent, TIME).await;
     }
-    assert_historical(&proof).await;
+}
 
-    let key = |target: &str| HistoricalCommentKey {
-        work_ref: work,
-        target_key: target.into(),
-    };
+async fn assert_history_inventory(db: &Database, domain: Uuid, work: Uuid) {
     let before = research_counts(db).await;
     let history = schedule::inventory_historical_comments(db, domain, work, None)
         .await
@@ -480,20 +486,36 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
             .all(|row| row.featured == Some(false) && row.work_has_comment_need == Some(false))
     );
     assert_eq!(research_counts(db).await, before);
+}
 
-    let approved = |rows: Vec<schedule::HistoricalCommentPreview>| {
-        rows.into_iter()
-            .map(|row| {
-                assert!(row.eligible_for_intake, "{row:?}");
-                HistoricalCommentApproval {
-                    key: row.key,
-                    version: row.version.unwrap(),
-                }
-            })
-            .collect::<Vec<_>>()
-    };
-    let keys = vec![key("historical-root"), key("historical-reply")];
-    let first = approved(
+fn history_key(work: Uuid, target: &str) -> HistoricalCommentKey {
+    HistoricalCommentKey {
+        work_ref: work,
+        target_key: target.into(),
+    }
+}
+
+fn approved_history(
+    rows: Vec<schedule::HistoricalCommentPreview>,
+) -> Vec<HistoricalCommentApproval> {
+    rows.into_iter()
+        .map(|row| {
+            assert!(row.eligible_for_intake, "{row:?}");
+            HistoricalCommentApproval {
+                key: row.key,
+                version: row.version.unwrap(),
+            }
+        })
+        .collect()
+}
+
+async fn assert_history_replay(proof: &Proof) -> Vec<HistoricalCommentApproval> {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let keys = vec![
+        history_key(work, "historical-root"),
+        history_key(work, "historical-reply"),
+    ];
+    let first = approved_history(
         schedule::preview_historical_comments(db, domain, &keys[..1])
             .await
             .unwrap(),
@@ -525,7 +547,7 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
     );
     assert_eq!(existing[0].coverage, "equivalent");
     assert_eq!(existing[1].coverage, "missing");
-    let second = approved(existing.into_iter().skip(1).collect());
+    let second = approved_history(existing.into_iter().skip(1).collect());
     assert!(
         schedule::intake_historical_comments(db, domain, batch, actor, false, &second)
             .await
@@ -553,6 +575,12 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         ["historical-reply", "historical-root"]
     );
 
+    second
+}
+
+async fn assert_history_version_difference(proof: &Proof, second: &[HistoricalCommentApproval]) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let reply = [history_key(work, "historical-reply")];
     let original_need = current(db, "historical-reply").await.0;
     comment(
         db,
@@ -563,7 +591,7 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         "2026-10-22T12:00:00Z",
     )
     .await;
-    let recapture = schedule::preview_historical_comments(db, domain, &keys[1..])
+    let recapture = schedule::preview_historical_comments(db, domain, &reply)
         .await
         .unwrap();
     assert_eq!(recapture[0].coverage, "equivalent");
@@ -577,12 +605,12 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         "2026-10-22T13:00:00Z",
     )
     .await;
-    let version_delta = schedule::preview_historical_comments(db, domain, &keys[1..])
+    let version_delta = schedule::preview_historical_comments(db, domain, &reply)
         .await
         .unwrap();
     assert_eq!(version_delta[0].coverage, "different");
     assert!(
-        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &second)
+        schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, second)
             .await
             .is_err()
     );
@@ -592,7 +620,7 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         Uuid::new_v4(),
         actor,
         false,
-        &approved(version_delta),
+        &approved_history(version_delta),
     )
     .await
     .unwrap();
@@ -604,7 +632,10 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
             .await
             .unwrap();
     assert_eq!(old, "superseded");
+}
 
+async fn assert_history_batch_tail(proof: &Proof) {
+    let (db, domain, work, profile) = (&proof.db, proof.domain, proof.work, proof.profile);
     // The last item in an explicit discovery batch cannot start archive discovery.
     comment(
         db,
@@ -643,13 +674,11 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
         "SELECT EXISTS(SELECT FROM insights_research_change WHERE source_kind='comment_discovered'
          AND work_ref=$1 AND target_key='archive-outside')",
     ).bind(work).fetch_one(db.pool()).await.unwrap());
-    let after = research_counts(db).await;
-    assert_eq!(
-        (after.1, after.2, after.3, before.1, before.2, before.3),
-        (0, 0, 0, 0, 0, 0)
-    );
+}
 
-    let waiting_key = key("historical-context");
+async fn assert_history_waiting_parent(proof: &Proof) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
+    let waiting_key = history_key(work, "historical-context");
     let waiting =
         schedule::preview_historical_comments(db, domain, std::slice::from_ref(&waiting_key))
             .await
@@ -692,20 +721,37 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
             .iter()
             .all(|key| key != "historical-outside")
     );
+}
 
-    let remaining = schedule::preview_historical_comments(db, domain, &[key("historical-outside")])
-        .await
-        .unwrap();
-    let remaining = approved(remaining);
+async fn assert_history_approval_window(proof: &Proof) {
+    let (db, domain, work, profile, actor) = (
+        &proof.db,
+        proof.domain,
+        proof.work,
+        proof.profile,
+        proof.actor,
+    );
+    let remaining = schedule::preview_historical_comments(
+        db,
+        domain,
+        &[history_key(work, "historical-outside")],
+    )
+    .await
+    .unwrap();
+    let remaining = approved_history(remaining);
     sqlx::query(
         "INSERT INTO insights_research_dispatch_approval(domain_ref,policy_revision,work_refs,approved_by,
              starts_at,ends_at,max_pico_usd,reason)
          VALUES($1,1,ARRAY[$2],$3,clock_timestamp()-interval '1 day',
               clock_timestamp()+interval '1 day',1,'合成审批窗口')",
     ).bind(domain).bind(work).bind(actor).execute(db.pool()).await.unwrap();
-    let held = schedule::preview_historical_comments(db, domain, &[key("historical-outside")])
-        .await
-        .unwrap();
+    let held = schedule::preview_historical_comments(
+        db,
+        domain,
+        &[history_key(work, "historical-outside")],
+    )
+    .await
+    .unwrap();
     assert_eq!(held[0].dispatch_window_open, Some(true));
     assert!(!held[0].eligible_for_intake);
     assert!(
@@ -759,18 +805,22 @@ async fn historical_intake_is_exact_versioned_bounded_and_replayable() {
     assert!(!resumed[0].newly_enqueued);
     assert!(resumed[0].resumed);
     assert_eq!(resumed[0].change_state.as_deref(), Some("applied"));
+}
 
+async fn assert_featured_history(proof: &Proof) {
+    let (db, domain, work, actor) = (&proof.db, proof.domain, proof.work, proof.actor);
     fixture::submit_package_at(db,"content_detail",json!({"contentExternalId":WORK}),json!({
         "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":WORK},
         "payload":{"title":"口述与写下来的差异","bodyText":"先口述，再写下第一行。","authorId":"creator",
                    "likes":700,"collects":1,"comments":1}
     }),"2026-10-23T10:00:00Z").await;
     advance(db, None).await.unwrap();
-    let featured = schedule::preview_historical_comments(db, domain, &[key("archive-outside")])
-        .await
-        .unwrap();
+    let featured =
+        schedule::preview_historical_comments(db, domain, &[history_key(work, "archive-outside")])
+            .await
+            .unwrap();
     assert_eq!(featured[0].featured, Some(true));
-    let featured = approved(featured);
+    let featured = approved_history(featured);
     assert!(
         schedule::intake_historical_comments(db, domain, Uuid::new_v4(), actor, false, &featured)
             .await

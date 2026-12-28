@@ -126,28 +126,7 @@ pub(crate) async fn text_packet(db: &Database, domain: Uuid, work: Uuid) -> (Sna
     let included_kinds: std::collections::BTreeSet<_> =
         texts.iter().map(|row| row.kind.clone()).collect();
     let mut coverage = dossier.coverage.clone();
-    let coverage_mode = if coverage["imageInventory"]["expectedPages"].as_u64() == Some(0)
-        && dossier
-            .materials
-            .iter()
-            .filter(|material| material["kind"] != "image")
-            .all(|material| {
-                let source_state = material["sourceState"].as_str();
-                if material["kind"] == "audio" {
-                    matches!(source_state, Some("not_applicable" | "known_empty"))
-                        || (source_state == Some("present")
-                            && material["currentRevisionRef"].is_string())
-                } else {
-                    !matches!(
-                        source_state,
-                        Some("not_acquired" | "restricted" | "unavailable")
-                    )
-                }
-            }) {
-        "complete"
-    } else {
-        "partial"
-    };
+    let coverage_mode = text_coverage_mode(&dossier);
     let identity = digest(
         &json!([
             "content-understanding.material.v1",
@@ -176,6 +155,34 @@ pub(crate) async fn text_packet(db: &Database, domain: Uuid, work: Uuid) -> (Sna
         coverage,
     };
     (packet.snapshot.clone(), json!(packet))
+}
+
+fn text_coverage_mode(
+    dossier: &linggan_evidence::research_dossier::ResearchDossier,
+) -> &'static str {
+    if dossier.coverage["imageInventory"]["expectedPages"].as_u64() == Some(0)
+        && dossier
+            .materials
+            .iter()
+            .filter(|material| material["kind"] != "image")
+            .all(|material| {
+                let source_state = material["sourceState"].as_str();
+                if material["kind"] == "audio" {
+                    matches!(source_state, Some("not_applicable" | "known_empty"))
+                        || (source_state == Some("present")
+                            && material["currentRevisionRef"].is_string())
+                } else {
+                    !matches!(
+                        source_state,
+                        Some("not_acquired" | "restricted" | "unavailable")
+                    )
+                }
+            })
+    {
+        "complete"
+    } else {
+        "partial"
+    }
 }
 
 pub(crate) struct Batch {
@@ -255,10 +262,10 @@ impl Batch {
         sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,
              model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,
              input_tokens,output_tokens,result,finished_at,task_key,task_config_ref,batch_ref,
-             budget_domain_ref,dispatch_state)
+             budget_domain_ref,dispatch_state,round_no)
             SELECT $1,m.connection_version_ref,m.model_ref,c.model_config_ref,'analyze',$2,
              'succeeded',512,160,128,32,'{\"syntheticHistoricalFixture\":true}',
-             scope_001_now(),c.task_key,c.task_config_ref,$3,$5,'started'
+             scope_001_now(),c.task_key,c.task_config_ref,$3,$5,'started',1
             FROM linggan_ai_task_config c JOIN linggan_model_config cfg ON cfg.config_ref=c.model_config_ref
             JOIN linggan_model_entry m ON m.model_ref=cfg.model_ref WHERE c.task_config_ref=$4")
             .bind(invocation).bind(digest(&self.reference.to_string())).bind(self.batch)

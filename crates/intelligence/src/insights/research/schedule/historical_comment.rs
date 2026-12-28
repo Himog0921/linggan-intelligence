@@ -314,118 +314,10 @@ pub async fn intake_historical_comments(
         ));
     }
     let mut tx = db.pool().begin().await?;
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM linggan_ops_member WHERE member_ref=$1 AND role='admin' AND state='active')",
-    )
-    .bind(actor)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !allowed {
-        return Err(sqlx::Error::Protocol(
-            "history_comment_actor_not_authorized".into(),
-        ));
-    }
-
-    let batch_key = batch.to_string();
-    let manifest =
-        json!({"actor_ref":actor,"domain_ref":domain,"featured":featured,"targets":approvals});
-    sqlx::query(
-        "INSERT INTO insights_research_checkpoint(source_kind,scope_key,position,gap)
-         VALUES($1,$2,$3::jsonb::text,'explicit_manifest') ON CONFLICT DO NOTHING",
-    )
-    .bind(CONTRACT)
-    .bind(&batch_key)
-    .bind(&manifest)
-    .execute(&mut *tx)
-    .await?;
-    let stored: Value = sqlx::query_scalar(
-        "SELECT position::jsonb FROM insights_research_checkpoint WHERE source_kind=$1 AND scope_key=$2",
-    )
-    .bind(CONTRACT)
-    .bind(&batch_key)
-    .fetch_one(&mut *tx)
-    .await?;
-    if stored != manifest {
-        return Err(sqlx::Error::Protocol(
-            "history_comment_manifest_changed".into(),
-        ));
-    }
-
+    record_manifest(&mut tx, domain, batch, actor, featured, approvals).await?;
     let mut results = Vec::with_capacity(approvals.len());
     for approval in approvals {
-        let change = as_change(domain, &approval.key);
-        let preview = preview_target(&mut tx, &change).await?;
-        if preview.version.as_deref() != Some(&approval.version)
-            || preview.featured != Some(featured)
-        {
-            return Err(sqlx::Error::Protocol(
-                "history_comment_manifest_changed".into(),
-            ));
-        }
-        if preview.dispatch_window_open != Some(false)
-            || (!preview.eligible_for_intake
-                && !preview.eligible_for_waiting_intake
-                && preview.coverage != "equivalent")
-        {
-            return Err(sqlx::Error::Protocol(
-                "history_comment_target_not_eligible".into(),
-            ));
-        }
-        let intake = preview.eligible_for_intake || preview.eligible_for_waiting_intake;
-        let inserted = if intake {
-            sqlx::query_scalar(
-                "INSERT INTO insights_research_change(source_kind,source_key,event_version,
-                    domain_ref,work_ref,profile_ref,target_key,occurred_at)
-                 VALUES('history_comment',$1,$2,$3,$4,$5,$6,$7::text::timestamptz)
-                 ON CONFLICT DO NOTHING RETURNING change_ref",
-            )
-            .bind(CONTRACT)
-            .bind(&approval.version)
-            .bind(domain)
-            .bind(change.work)
-            .bind(preview.profile_ref)
-            .bind(&change.target)
-            .bind(preview.source["occurred_at"].as_str())
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            None
-        };
-        let change_ref = match inserted {
-            Some(id) => Some(id),
-            None => sqlx::query_scalar(
-                "SELECT change_ref FROM insights_research_change WHERE source_kind='history_comment'
-                   AND source_key=$1 AND event_version=$2 AND domain_ref=$3 AND work_ref=$4 AND target_key=$5",
-            )
-            .bind(CONTRACT)
-            .bind(&approval.version)
-            .bind(domain)
-            .bind(change.work)
-            .bind(&change.target)
-            .fetch_optional(&mut *tx)
-            .await?,
-        };
-        let resumed = if intake && inserted.is_none() {
-            sqlx::query(
-                "UPDATE insights_research_change SET state='received',reason=NULL,next_check_at=NULL
-                 WHERE change_ref=$1 AND state='blocked'
-                   AND reason IN ('history_comment_outside_scope','history_comment_source_changed')",
-            )
-            .bind(change_ref)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected() != 0
-        } else {
-            false
-        };
-        results.push(HistoricalCommentIntake {
-            preview,
-            change_ref,
-            change_state: None,
-            change_reason: None,
-            newly_enqueued: inserted.is_some(),
-            resumed,
-        });
+        results.push(stage_target(&mut tx, domain, featured, approval).await?);
     }
     tx.commit().await?;
 
@@ -448,6 +340,133 @@ pub async fn intake_historical_comments(
     }
     tx.commit().await?;
     Ok(results)
+}
+
+async fn record_manifest(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    batch: Uuid,
+    actor: Uuid,
+    featured: bool,
+    approvals: &[HistoricalCommentApproval],
+) -> sqlx::Result<()> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM linggan_ops_member WHERE member_ref=$1 AND role='admin' AND state='active')",
+    )
+    .bind(actor)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !allowed {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_actor_not_authorized".into(),
+        ));
+    }
+
+    let batch_key = batch.to_string();
+    let manifest =
+        json!({"actor_ref":actor,"domain_ref":domain,"featured":featured,"targets":approvals});
+    sqlx::query(
+        "INSERT INTO insights_research_checkpoint(source_kind,scope_key,position,gap)
+         VALUES($1,$2,$3::jsonb::text,'explicit_manifest') ON CONFLICT DO NOTHING",
+    )
+    .bind(CONTRACT)
+    .bind(&batch_key)
+    .bind(&manifest)
+    .execute(&mut **tx)
+    .await?;
+    let stored: Value = sqlx::query_scalar(
+        "SELECT position::jsonb FROM insights_research_checkpoint WHERE source_kind=$1 AND scope_key=$2",
+    )
+    .bind(CONTRACT)
+    .bind(&batch_key)
+    .fetch_one(&mut **tx)
+    .await?;
+    if stored != manifest {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_manifest_changed".into(),
+        ));
+    }
+
+    Ok(())
+}
+
+async fn stage_target(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    featured: bool,
+    approval: &HistoricalCommentApproval,
+) -> sqlx::Result<HistoricalCommentIntake> {
+    let change = as_change(domain, &approval.key);
+    let preview = preview_target(tx, &change).await?;
+    if preview.version.as_deref() != Some(&approval.version) || preview.featured != Some(featured) {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_manifest_changed".into(),
+        ));
+    }
+    if preview.dispatch_window_open != Some(false)
+        || (!preview.eligible_for_intake
+            && !preview.eligible_for_waiting_intake
+            && preview.coverage != "equivalent")
+    {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_target_not_eligible".into(),
+        ));
+    }
+    let intake = preview.eligible_for_intake || preview.eligible_for_waiting_intake;
+    let inserted = if intake {
+        sqlx::query_scalar(
+            "INSERT INTO insights_research_change(source_kind,source_key,event_version,
+                    domain_ref,work_ref,profile_ref,target_key,occurred_at)
+                 VALUES('history_comment',$1,$2,$3,$4,$5,$6,$7::text::timestamptz)
+                 ON CONFLICT DO NOTHING RETURNING change_ref",
+        )
+        .bind(CONTRACT)
+        .bind(&approval.version)
+        .bind(domain)
+        .bind(change.work)
+        .bind(preview.profile_ref)
+        .bind(&change.target)
+        .bind(preview.source["occurred_at"].as_str())
+        .fetch_optional(&mut **tx)
+        .await?
+    } else {
+        None
+    };
+    let change_ref = match inserted {
+            Some(id) => Some(id),
+            None => sqlx::query_scalar(
+                "SELECT change_ref FROM insights_research_change WHERE source_kind='history_comment'
+                   AND source_key=$1 AND event_version=$2 AND domain_ref=$3 AND work_ref=$4 AND target_key=$5",
+            )
+            .bind(CONTRACT)
+            .bind(&approval.version)
+            .bind(domain)
+            .bind(change.work)
+            .bind(&change.target)
+            .fetch_optional(&mut **tx)
+            .await?,
+        };
+    let resumed = if intake && inserted.is_none() {
+        sqlx::query(
+                "UPDATE insights_research_change SET state='received',reason=NULL,next_check_at=NULL
+                 WHERE change_ref=$1 AND state='blocked'
+                   AND reason IN ('history_comment_outside_scope','history_comment_source_changed')",
+            )
+            .bind(change_ref)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected() != 0
+    } else {
+        false
+    };
+    Ok(HistoricalCommentIntake {
+        preview,
+        change_ref,
+        change_state: None,
+        change_reason: None,
+        newly_enqueued: inserted.is_some(),
+        resumed,
+    })
 }
 
 pub(super) async fn process(

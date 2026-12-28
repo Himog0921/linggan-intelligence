@@ -192,19 +192,7 @@ async fn process(db: &Database, change: &Change, discover: bool) -> sqlx::Result
     }
 
     if role.is_none() || !visible || enabled.is_none() {
-        let recheck = role.is_none() || !visible || change.kind == "policy";
-        if recheck {
-            let blocked = role.is_none() || !visible || sqlx::query_scalar::<_,bool>(
-                "SELECT NOT (read_enabled AND purpose<>'disabled') FROM insights_research_policy_revision
-                   WHERE domain_ref=$1 ORDER BY revision DESC LIMIT 1",
-            ).bind(change.domain).fetch_optional(&mut *tx).await?.unwrap_or(true);
-            if blocked {
-                revoke(&mut tx, profile, change.id, None).await?;
-            }
-            tx.commit().await?;
-            inspect(db, change).await?;
-        }
-        return Ok(Outcome::Blocked("scope_unavailable"));
+        return block_scope(db, tx, change, profile, role.is_none() || !visible).await;
     }
     let (Some(role), Some(revision), Some(purpose)) = (role, enabled, purpose) else {
         return Ok(Outcome::Blocked("scope_unavailable"));
@@ -255,6 +243,38 @@ async fn process(db: &Database, change: &Change, discover: bool) -> sqlx::Result
     };
     tx.commit().await?;
 
+    finish_current(db, change, profile, jobs, comment_only).await?;
+    Ok(Outcome::Applied("current_inputs_checked"))
+}
+
+async fn block_scope(
+    db: &Database,
+    mut tx: Transaction<'_, Postgres>,
+    change: &Change,
+    profile: Uuid,
+    source_unavailable: bool,
+) -> sqlx::Result<Outcome> {
+    if source_unavailable || change.kind == "policy" {
+        let blocked = source_unavailable || sqlx::query_scalar::<_, bool>(
+            "SELECT NOT (read_enabled AND purpose<>'disabled') FROM insights_research_policy_revision
+             WHERE domain_ref=$1 ORDER BY revision DESC LIMIT 1",
+        ).bind(change.domain).fetch_optional(&mut *tx).await?.unwrap_or(true);
+        if blocked {
+            revoke(&mut tx, profile, change.id, None).await?;
+        }
+        tx.commit().await?;
+        inspect(db, change).await?;
+    }
+    Ok(Outcome::Blocked("scope_unavailable"))
+}
+
+async fn finish_current(
+    db: &Database,
+    change: &Change,
+    profile: Uuid,
+    jobs: Vec<(Uuid, String)>,
+    comment_only: bool,
+) -> sqlx::Result<()> {
     if matches!(
         change.kind.as_str(),
         "restriction"
@@ -276,7 +296,7 @@ async fn process(db: &Database, change: &Change, discover: bool) -> sqlx::Result
     if !comment_only {
         write::fulfill_current(db, profile).await?;
     }
-    Ok(Outcome::Applied("current_inputs_checked"))
+    Ok(())
 }
 
 async fn missing_profile(conn: &mut PgConnection, work: Uuid) -> sqlx::Result<Outcome> {

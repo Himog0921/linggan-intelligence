@@ -132,18 +132,7 @@ fn prepare<'a>(row: &'a PgRow, change: &Change) -> sqlx::Result<(Target, Option<
         ));
     };
     let cleaned = clean(raw);
-    let raw_digest = content_hash(raw);
-    let research_digest = content_hash(&cleaned.text);
-    let speaker_key = speaker.map(|value| content_hash(&json!([change.work, value]).to_string()));
-    detail["source_version"] = json!(observation_version("comment", source, &raw_digest));
-    detail["raw_digest"] = json!(raw_digest);
-    detail["speaker_key"] = json!(speaker_key);
-    detail["work_author_known"] = json!(true);
-    detail["cleaner_version"] = json!(CLEANER_VERSION);
-    detail["clean_state"] = json!(cleaned.state);
-    detail["clean_reasons"] = json!(cleaned.reasons);
-    detail["research_text_digest"] = json!(research_digest);
-    detail["offsets"] = json!(cleaned.offsets);
+    add_cleaning_detail(&mut detail, change.work, source, speaker, raw, &cleaned);
     let (context, readable_parent) = context_requirement(
         row,
         &mut detail,
@@ -160,27 +149,7 @@ fn prepare<'a>(row: &'a PgRow, change: &Change) -> sqlx::Result<(Target, Option<
     } else {
         None
     };
-    let parent_relation: Value = if detail["context_requirement"] == "parent" {
-        row.try_get("parent_relation")?
-    } else {
-        Value::Null
-    };
-    let input = content_hash(
-        &json!([
-            TARGET_CONTRACT,
-            CLEANER_VERSION,
-            raw_digest,
-            research_digest,
-            speaker_key,
-            cleaned.state,
-            detail["root_key"],
-            is_reply,
-            detail["reported_parent_key"],
-            detail["parent_evidence"],
-            parent_relation,
-        ])
-        .to_string(),
-    );
+    let input = input_basis(row, &detail, is_reply)?;
     let (state, reason) = match cleaned.state.as_str() {
         "direct" => ("handed_off", "awaiting_p12"),
         "context" if readable_parent.is_some() => ("handed_off", "awaiting_p12"),
@@ -207,6 +176,52 @@ fn prepare<'a>(row: &'a PgRow, change: &Change) -> sqlx::Result<(Target, Option<
             parent_source,
             is_reply,
         }),
+    ))
+}
+
+fn add_cleaning_detail(
+    detail: &mut Value,
+    work: Uuid,
+    source: Uuid,
+    speaker: Option<&str>,
+    raw: &str,
+    cleaned: &CleanComment,
+) {
+    let raw_digest = content_hash(raw);
+    let research_digest = content_hash(&cleaned.text);
+    let speaker_key = speaker.map(|value| content_hash(&json!([work, value]).to_string()));
+    detail["source_version"] = json!(observation_version("comment", source, &raw_digest));
+    detail["raw_digest"] = json!(raw_digest);
+    detail["speaker_key"] = json!(speaker_key);
+    detail["work_author_known"] = json!(true);
+    detail["cleaner_version"] = json!(CLEANER_VERSION);
+    detail["clean_state"] = json!(cleaned.state);
+    detail["clean_reasons"] = json!(cleaned.reasons);
+    detail["research_text_digest"] = json!(research_digest);
+    detail["offsets"] = json!(cleaned.offsets);
+}
+
+fn input_basis(row: &PgRow, detail: &Value, is_reply: bool) -> sqlx::Result<String> {
+    let parent_relation: Value = if detail["context_requirement"] == "parent" {
+        row.try_get("parent_relation")?
+    } else {
+        Value::Null
+    };
+    Ok(content_hash(
+        &json!([
+            TARGET_CONTRACT,
+            CLEANER_VERSION,
+            detail["raw_digest"],
+            detail["research_text_digest"],
+            detail["speaker_key"],
+            detail["clean_state"],
+            detail["root_key"],
+            is_reply,
+            detail["reported_parent_key"],
+            detail["parent_evidence"],
+            parent_relation,
+        ])
+        .to_string(),
     ))
 }
 
