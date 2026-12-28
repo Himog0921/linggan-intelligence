@@ -1,3 +1,4 @@
+import { ReaderUses } from './ReaderUses';
 import { EvidenceCard } from './TopicEvidence';
 import { useContext, useId, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -73,6 +74,7 @@ function Sentences({ member, domain, profile }: { member: string; domain: string
   });
   const items = query.data?.pages.flatMap(page => page.items) ?? [];
   return <>
+    {!query.isError && !query.isRefetching && <ReaderUses profile={profile} items={items}/>}
     {items.map(item => item.quotes.map(quote => <div key={item.ref + quote.ref}>
       {quote.context && <p>{quote.context}</p>}
       <q>{quote.text}</q>{' '}
@@ -119,7 +121,7 @@ export function WorkActions({ summary, member, domain, title }: {
           <ActionButton size="compact" aria-expanded={proof} onClick={() => showProof(!proof)}>核对借法</ActionButton>
           <PickBorrow summary={summary} title={title} domain={domain}/>
         </>}
-        {!own && allowedUse === 'content' && <ActionButton size="compact" aria-expanded={quotes} onClick={() => showQuotes(!quotes)}>可取原话</ActionButton>}
+        {!own && allowedUse === 'content' && <ActionButton size="compact" aria-expanded={quotes} onClick={() => showQuotes(!quotes)}>看读者原话</ActionButton>}
       </div>
       {proof && preview && <OriginProof key={preview.revision + preview.fragment} summary={summary} domain={domain} member={member}/>}
       {quotes && !own && allowedUse === 'content' && <Sentences member={member} domain={domain} profile={profile}/>}

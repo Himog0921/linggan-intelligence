@@ -60,6 +60,17 @@ it('向当前篇放入同一作品的两条精确片段，再次访问直接定�
   expect(writes[1]?.document.materials.map(card => card.slot)).toEqual(['title', 'body']);
 });
 
+it('跨行业借法在放入前就说明只作表达参考，整篇原作保留单独入口', async () => {
+  const writes = server();
+  const item: Picked = { ...methods[0]!, domain: id(9), slot: null, expressionOnly: true };
+  renderEntry(<><PickWritingSource item={item}/><PickWritingSource item={{ ...item, pin: undefined }}/></>, true);
+  fireEvent.click(await screen.findByRole('button', { name: '放入表达参考 · 春游方案' }));
+  expect(await screen.findByRole('link', { name: '已放入表达参考' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '放入参考 · 春游方案' })).toBeVisible();
+  expect(writes[0]?.document.materials[0]?.usage).toBe('reference_only');
+  expect(writes[0]?.expression_pins?.[0]?.fragment_key).toBe('title');
+});
+
 it('取消新建不会保存，部分不可用的组合需明确确认剩余项目', async () => {
   const writes = server();
   renderEntry(<TakeWritingGroup items={methods} unavailableLabels={['旧读者引文']} title="春游方案"/>, false);

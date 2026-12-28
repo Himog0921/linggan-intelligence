@@ -19,7 +19,9 @@ import { useWritingEditor } from './useWritingEditor';
 import styles from './Writing.module.css';
 
 type Pane = 'write' | 'materials' | 'preview' | 'canvas';
-const slots = [{ value: '' as const, label: '待用' }, ...(Object.keys(slotLabel) as Slot[]).map(value => ({ value, label: slotLabel[value] }))];
+const positions = (Object.keys(slotLabel) as Slot[]).map(value => ({ value, label: slotLabel[value] }));
+const slots = [{ value: '' as const, label: '待用' }, ...positions];
+const referenceSlots = [{ value: '' as const, label: '表达参考' }, ...positions];
 const saveLabel = { saved: '已保存', dirty: '未保存', saving: '正在保存', failed: '保存未完成', conflict: '版本冲突' };
 
 function afterParagraph(paragraphs: Paragraph[], id: string, direction: -1 | 1) {
@@ -210,12 +212,12 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
       const latest = await editor.recheck();
       const checked = latest && combination({ ...draft, sources: recheckedSources(draft, latest) });
       if (!checked || checked.text !== arrangement.text || arrangement.materialIds.some(id => !checked.materialIds.includes(id))) {
-        setNotice('未能核对这则建议的全部依据，请查看素材后重试。');
+        setNotice('部分素材无法核对，请查看出处后重试。');
         return;
       }
       try {
         await navigator.clipboard.writeText(checked.text);
-        setNotice('已复制编排建议。');
+        setNotice('已复制对照方法。');
       } catch {
         setCopied({ text: checked.text, ids: checked.materialIds });
         setNotice('请选择下方建议并手工复制。');
@@ -337,23 +339,25 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
           </>}
           {pane === 'materials' && <>
             <div className={styles.rowHeader}><h2>这篇的素材</h2><Link {...discovery}>继续选材</Link></div>
-            {arrangement && <aside className={styles.card} aria-label="编排建议">
+            {arrangement && <details className={styles.card} key={arrangement.materialIds.join(',')}>
+              <summary>对照不同作品的素材</summary>
               <div className={styles.rowHeader}>
-                <h3>编排建议</h3>
+                <h3>逐条核对出处</h3>
                 <ActionButton size="compact" busy={copying} onClick={() => void copyArrangement()}>复制建议</ActionButton>
               </div>
               <p>{arrangement.text}</p>
-              <ul className={styles.materialList} aria-label="共同依据">{arrangement.materialIds.map(id => <li key={id}>
+              <ul className={styles.materialList} aria-label="各自出处">{arrangement.materialIds.map(id => <li key={id}>
                 <ActionButton size="compact" variant="quiet" onClick={() => source(id)}>
                   看出处 · {sources.get(id)?.title || '素材'} · {sources.get(id)?.text?.slice(0, 32) || '表达参考'}
                 </ActionButton>
               </li>)}</ul>
               {copied && !editor.checking && !editor.sourceFailed && copied.ids.every(id => sources.get(id)?.state === 'available') && <textarea className={styles.copied} value={copied.text} onFocus={event => event.target.select()} readOnly rows={3} aria-label="手工复制建议" />}
-            </aside>}
+            </details>}
             {doc.materials.length === 0 && <EmptyState kind="no_material" title="还没有素材">从发现选一条读者原话、作品或选题写法。</EmptyState>}
             {ordered.filter(material => !retired.includes(material.id)).map(material => <MaterialCard key={material.id}
               material={material} source={sources.get(material.id)} suggestion={suggestions.get(material.id)}
-              pending={!editor.checking && !editor.sourceFailed && !sources.has(material.id)}
+              pending={editor.checking ? '正在核对出处…'
+                : !editor.sourceFailed && !sources.has(material.id) ? '等待保存时核对来源' : undefined}
               linked={adopted.has(material.id)} supplemental={!!sources.get(material.id)?.profile_ref && !adopted.has(material.id) && usedProfiles.has(sources.get(material.id)!.profile_ref)}
               canAdd={doc.paragraphs.length < 256} onWrite={() => addParagraph(material)}
               onReplace={() => setReplacement(material)} onChange={change => changeMaterial(material.id, change)}
@@ -410,14 +414,14 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
 
 function MaterialCard({ material, source, suggestion, pending, linked, supplemental, canAdd,
   onWrite, onReplace, onChange, onSource, onHide, onRemove, onCompose }: {
-  material: Material; source?: Resolved; suggestion?: Suggestion; pending: boolean; linked: boolean; supplemental: boolean;
+  material: Material; source?: Resolved; suggestion?: Suggestion; pending: string | undefined; linked: boolean; supplemental: boolean;
   canAdd: boolean; onWrite: () => void; onReplace: () => void; onChange: (change: Partial<Material>) => void;
   onSource: () => void; onHide: () => void; onRemove: () => void; onCompose: (active: boolean) => void;
 }) {
   const available = source?.state === 'available';
   const reference = material.usage === 'reference_only' || source?.expression_only;
   const used = material.usage === 'adopted' || linked;
-  const title = available ? source.title || materialLabel(material) : pending ? '等待保存时核对来源' : '来源暂不可用';
+  const title = available ? source.title || materialLabel(material) : pending ?? '来源暂不可用';
   return <article className={styles.card} tabIndex={-1} data-writing-material={material.id} aria-label={title}>
     <div className={styles.rowHeader}>
       <span className={styles.status}>{reference ? '只作参考' : used ? '已采用' : supplemental ? '同篇补充' : '备选素材'} · {materialLabel(material)}</span>
@@ -431,7 +435,7 @@ function MaterialCard({ material, source, suggestion, pending, linked, supplemen
     {suggestion?.mode === 'duplicate' && <p className={styles.status}>{suggestion.title}，可作为替换项比较。</p>}
     {available && source.newer_expression_pin && <p className={styles.status}>有可核对的新修订。</p>}
     <div className={styles.slot}>
-      <SelectField compact label="移到" value={material.slot ?? ''} options={slots} onChange={value => onChange({ slot: value || null })} />
+      <SelectField compact label="移到" value={material.slot ?? ''} options={reference ? referenceSlots : slots} onChange={value => onChange({ slot: value || null })} />
     </div>
     {available && <label className={styles.formField}>材料思路
       <textarea rows={2} maxLength={2000} value={material.note ?? ''} onCompositionStart={() => onCompose(true)} onCompositionEnd={() => onCompose(false)}
@@ -443,7 +447,7 @@ function MaterialCard({ material, source, suggestion, pending, linked, supplemen
           onClick={() => onChange({ usage: used ? 'candidate' : 'adopted' })}>{used ? '放回备选' : '采用素材'}</ActionButton>}
         <ActionButton size="compact" variant="outline" disabled={!canAdd} onClick={onWrite}>关联后写一段</ActionButton>
       </>}
-      <ActionButton size="compact" variant="outline" disabled={pending} onClick={onReplace}>替换素材</ActionButton>
+      <ActionButton size="compact" variant="outline" disabled={!!pending} onClick={onReplace}>替换素材</ActionButton>
       {!linked && <ActionButton size="compact" variant="quiet" onClick={onRemove}>移出这篇</ActionButton>}
       <ActionButton size="compact" variant="quiet" onClick={onHide}>收起</ActionButton>
     </div>

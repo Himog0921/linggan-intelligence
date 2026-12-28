@@ -41,17 +41,30 @@ WITH image_versions AS (
  SELECT work_ref, package_ref, legacy_cutoff
  FROM jsonb_to_recordset($3) AS version(work_ref uuid, package_ref uuid, legacy_cutoff timestamptz)
 ), origins AS (
- SELECT DISTINCT ON (o.slot_key) o.*
+ SELECT DISTINCT ON (o.slot_key) o.*,d.disposition
  FROM linggan_material_media_origin o JOIN linggan_runtime_capture_package p USING(package_ref)
  JOIN linggan_runtime_record_disposition d ON d.package_ref=o.package_ref AND d.record_ordinal=o.record_ordinal
  LEFT JOIN image_versions v ON v.work_ref=o.content_public_ref AND o.purpose IN ('body_image','live_photo')
  WHERE o.content_public_ref=ANY($1) AND o.created_at<=$2::timestamptz AND p.accepted_at<=$2::timestamptz
  AND o.purpose NOT IN ('comment_image','author_avatar')
- AND d.disposition='accepted_for_media_identity'
+ AND (d.disposition='accepted_for_media_identity' OR (
+   o.purpose='cover' AND d.disposition='accepted_for_library_discovery' AND EXISTS (
+     SELECT 1 FROM linggan_discovery_cover_media_link link
+     JOIN linggan_material_discovery_finding finding USING(material_ref)
+     JOIN linggan_runtime_submission_receipt receipt ON receipt.attempt_id=p.attempt_id
+     WHERE link.observation_ref=o.observation_ref AND finding.content_public_ref=o.content_public_ref
+       AND finding.package_ref=o.package_ref AND finding.record_ordinal=o.record_ordinal
+       AND receipt.material_admission='ACCEPTED'
+   )
+ ))
  AND (v.work_ref IS NULL OR o.package_ref=v.package_ref OR p.accepted_at<v.legacy_cutoff)
- ORDER BY o.slot_key,o.source_generation DESC
+ ORDER BY o.slot_key,(d.disposition='accepted_for_media_identity') DESC,o.source_generation DESC
 )
-SELECT o.content_public_ref,o.slot_key,o.purpose,o.display_ordinal,o.producer_ordinal,o.display_order_state,component.kind AS component_kind,
+SELECT o.content_public_ref,o.slot_key,o.purpose,
+ CASE WHEN o.disposition='accepted_for_media_identity' THEN o.display_ordinal END AS display_ordinal,
+ o.producer_ordinal,o.disposition='accepted_for_library_discovery' AS discovery_cover,
+ CASE WHEN o.disposition='accepted_for_library_discovery' THEN 'UNKNOWN' ELSE o.display_order_state END AS display_order_state,
+ component.kind AS component_kind,
  o.package_ref,o.observation_ref,o.source_generation,m.materialization_ref,m.blob_sha256,m.storage_key,m.byte_size,
  (SELECT jsonb_build_object('state',CASE WHEN a.ended_at IS NULL OR a.ended_at>$2::timestamptz THEN 'running' ELSE a.terminal_reason END)
   FROM linggan_media_download_attempt a WHERE a.media_observation_ref=o.observation_ref AND a.started_at<=$2::timestamptz
@@ -105,6 +118,7 @@ ORDER BY o.content_public_ref,o.display_ordinal NULLS LAST,o.producer_ordinal NU
             "component":row.get::<String,_>("component_kind"),"processing":row.get::<Option<Value>,_>("processing"),
             "page":row.get::<Option<i32>,_>("display_ordinal"),
             "producerOrdinal":row.get::<Option<i32>,_>("producer_ordinal"),
+            "discoveryCover":row.get::<bool,_>("discovery_cover"),
             "displayOrderState":row.get::<String,_>("display_order_state"),
             "packageRef":row.get::<Uuid,_>("package_ref"),"observationRef":row.get::<Uuid,_>("observation_ref"),
             "sourceGeneration":row.get::<i32,_>("source_generation"),"sourceRef":source,

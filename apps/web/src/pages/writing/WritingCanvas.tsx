@@ -33,7 +33,7 @@ export function WritingCanvas({ plan, checking, onTitle, onWrite, ...actions }: 
     return {
       id: material.id, note: false, kind: materialLabel(material), dot: 'info',
       text: readable ? excerpt || source.title || '查看已采来源' : checking ? '正在核对出处…' : '来源暂不可用',
-      expression: '', group, role: material.slot ? slotLabel[material.slot] : '待用', memo: readable ? material.note ?? '' : '',
+      expression: '', group, role: material.slot ? slotLabel[material.slot] : reference ? '表达参考' : '待用', memo: readable ? material.note ?? '' : '',
       excerptId: null, readable, meta: '', x: 0, y: 0,
     };
   });

@@ -72,9 +72,12 @@ export function orderedMaterials(plan: Plan, suggestions: Suggestion[]) {
 
 export function combination(plan: Plan): { text: string; materialIds: string[] } | null {
   const sources = new Map(plan.sources.map(source => [source.material_id, source]));
+  // A saved candidate is an option. Only compare sources the writer chose to use.
+  const linked = new Set(readableParagraphs(plan).map(paragraph => paragraph.material_id));
   const ready = plan.document.materials.filter(material => {
+    if (material.usage !== 'adopted' && !linked.has(material.id)) return false;
     const source = sources.get(material.id);
-    return material.usage !== 'reference_only' && source?.state === 'available' && !source.expression_only && !!source.text?.trim();
+    return material.usage !== 'reference_only' && source?.state === 'available' && !!source.profile_ref && !source.expression_only && !!source.text?.trim();
   });
   if (new Set(ready.map(material => sources.get(material.id)?.profile_ref).filter(Boolean)).size < 2) return null;
   return { text: '分别写明每个来源说了什么，再比较相同点、差异和适用条件。', materialIds: ready.map(material => material.id) };

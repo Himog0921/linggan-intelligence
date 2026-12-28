@@ -16,6 +16,24 @@ impl Packet {
         )
     }
 }
+impl Packet {
+    // A collapsed image still has a separately attested cover position when
+    // the dossier proved that the two materializations have identical bytes.
+    pub fn cover_source(slot: &Value) -> Option<&Value> {
+        if slot["available"] != true {
+            return None;
+        }
+        if slot["purpose"] == "cover" && slot["sourceVersion"].is_string() {
+            return Some(slot);
+        }
+        slot["sameBytesSources"].as_array()?.iter().find(|source| {
+            source["purpose"] == "cover"
+                && source["available"] != false
+                && source["sourceVersion"].is_string()
+        })
+    }
+}
+
 pub(crate) async fn load(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -147,7 +165,11 @@ pub(super) fn from_dossier(
             .into(),
         })
         .collect();
-    let inventory: Vec<Value> = d.media_inventory.iter().map(|s| json!({
+    // A discovery locator without usable bytes gives the dossier a precise gap
+    // while leaving the already-acquired L1 input unchanged.
+    let inventory: Vec<Value> = d.media_inventory.iter().filter(|s| {
+        s["discoveryCover"] != true || (s["originalUrl"].is_string() && s["localReadable"] == true)
+    }).map(|s| json!({
         "slotKey":s["slotKey"],"purpose":s["purpose"],"component":s["component"],
         "page":s["page"],"producerOrdinal":s["producerOrdinal"],"displayOrderState":s["displayOrderState"],
         "sourceRef":s["sourceRef"],"sourceVersion":s["sourceVersion"],"blobSha256":s["blobSha256"],

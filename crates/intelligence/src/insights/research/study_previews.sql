@@ -41,7 +41,7 @@
  SELECT *, CASE WHEN part->>'claim_kind'='editorial_suggestion'
         THEN coalesce(nullif(btrim(asset->>'operation'),''),part->>'text') END AS action
  FROM preview_parts
-), published_previews AS (
+), published_previews AS MATERIALIZED (
  SELECT profile_ref,
     (array_agg(jsonb_strip_nulls(jsonb_build_object(
         'state',CASE WHEN action IS NULL THEN 'observation_only' ELSE 'available' END,
@@ -57,7 +57,7 @@
     array_agg(DISTINCT asset->>'method_ref') FILTER (WHERE asset->>'method_ref' IS NOT NULL) AS method_refs
  FROM preview_choices GROUP BY profile_ref
 ), study_previews AS (
- SELECT s.profile_ref,
+ SELECT s.*,
      coalesce(p.study_preview,jsonb_build_object('state',CASE
          WHEN s.source_kind='own_publication' OR policy.domain_ref IS NULL THEN 'restricted'
          WHEN EXISTS (SELECT FROM insights_research_brief_item i JOIN insights_research_revision r USING(revision_ref)

@@ -18,6 +18,8 @@ function EvidenceContents({ evidence, profile, openSource }: {
   evidence: Evidence; profile: string; openSource: (profile: string) => void;
 }) {
   const { text, image, sourceProfile, context, transcript } = evidence;
+  const imageLabel = image?.purpose === 'cover' ? '来源封面'
+    : image?.position != null ? `来源原作第 ${image.position} 张` : '来源原图';
   return <>
     <h5>{kinds[evidence.kind]}</h5>
     {text && <blockquote className={s.quote}>
@@ -27,9 +29,9 @@ function EvidenceContents({ evidence, profile, openSource }: {
       {transcript.startMs !== null && transcript.endMs !== null &&
         <> · {transcript.startMs / 1000} 秒至 {transcript.endMs / 1000} 秒</>}</p>}
     {image && sourceProfile && <div className={s.image}>
-      <Frame url={researchImageUrl(sourceProfile, image.ref)} alt={'来源原图第 ' + image.position + ' 张'}
+      <Frame url={researchImageUrl(sourceProfile, image.ref)} alt={imageLabel}
         failure="来源原图暂不可用"/>
-      <p className={s.secondary}>来源原作第 {image.position} 张</p>
+      <p className={s.secondary}>{imageLabel}</p>
     </div>}
     {evidence.kind === 'comment' && <p className={s.secondary}>{relations[context?.state ?? 'unknown']}
       {context?.speaker === 'different' && ' · 不同说话人'}

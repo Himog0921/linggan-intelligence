@@ -15,8 +15,9 @@ WITH detail AS (
  SELECT DISTINCT ON(o.slot_key) o.slot_key,o.purpose,o.producer_ordinal,
      o.display_ordinal,o.display_order_state,o.source_generation
  FROM linggan_material_media_origin o JOIN insights_accepted_record a USING(package_ref,record_ordinal)
+ JOIN linggan_runtime_record_disposition disposition USING(package_ref,record_ordinal)
  WHERE o.content_public_ref=$1 AND o.purpose IN ('cover','body_image','live_photo')
- ORDER BY o.slot_key,o.source_generation DESC
+ ORDER BY o.slot_key,(disposition.disposition='accepted_for_media_identity') DESC,o.source_generation DESC
 )
 SELECT coalesce((SELECT title FROM detail),(SELECT title FROM discovery)) AS title,
        (SELECT body FROM detail) AS body,

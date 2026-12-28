@@ -162,12 +162,16 @@ async fn reader_assets_publish_two_independent_tasks_and_an_experience_with_unkn
                 .iter()
                 .any(|item| item["quote"] == quote)
         );
-        assert!(
-            item["uses"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["decision"] == decision)
+        let usage = item["uses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["decision"] == decision)
+            .unwrap();
+        assert_eq!(usage["on_hold"], false);
+        assert_eq!(
+            usage["evidence"],
+            json!([{"evidence_ref":item["quotes"][0]["evidence_ref"],"role":"support"}])
         );
     }
 

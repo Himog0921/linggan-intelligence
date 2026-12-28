@@ -1,3 +1,4 @@
+import { ReaderUses } from './ReaderUses';
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -13,7 +14,7 @@ import { status } from './api';
 import { label, quantity } from './model';
 import { Moment } from './Notes';
 import {
-  bookmarkMaterial, materialCoverageKeys, materialCoverageLabels, materialSearchFields, readMaterial, readMaterialPage,
+  bookmarkMaterial, materialCoverageKeys, materialCoverageLabels, materialSearchFields, readMaterial, readMaterialPage, supportsQuote,
   type MaterialCoverage, type MaterialEpisode, type MaterialFilters, type MaterialScope, type MaterialSearchField, type ReaderMaterial,
 } from './materialsApi';
 import { ConfirmTopic } from './ConfirmTopic';
@@ -252,6 +253,7 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, collect
           : filters.counter ? '当前范围未找到可查看的相反情况。'
             : '当前范围未找到可查看的读者材料。'}
       </p>}
+      {profile && !active && <ReaderUses profile={profile} items={items.filter(item => item.ref !== blocked)}/>}
       <ul className={preview ? s.previewList : s.list}>
         {items.filter(item => item.ref !== blocked).map(item => <li key={item.ref}>
           <MaterialCard item={item} active={item === active} saving={bookmark.isPending}
@@ -298,7 +300,8 @@ function QuotePick({ item, quote }: { item: ReaderMaterial; quote: ReaderMateria
   return <PickWritingSource item={{
     source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
     expressionOnly: item.counter, label: Array.from(quote.text).slice(0, 45).join(''), domain: item.domain,
-    topicHints: item.uses.flatMap(use => use.topic && use.decision ? [{ ref: use.topic, decision: use.decision }] : []),
+    topicHints: item.uses.flatMap(use => use.topic && use.decision && supportsQuote(use, quote.ref)
+      ? [{ ref: use.topic, decision: use.decision }] : []),
   }} label="加入待用" selectedLabel="已加入待用"/>;
 }
 
@@ -315,6 +318,10 @@ function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialE
     </div>}
   </>;
 }
+
+const roleLabels: Readonly<Record<string, string>> = {
+  support: '支持', context: '语境补充', limit: '适用限制', counter: '反例',
+};
 
 function MaterialDetail({ item, member, unavailable, findUses, saving, canConfirm }: {
   canConfirm: boolean;
@@ -406,8 +413,13 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
           <summary>找其他用法</summary>
           {detail.uses.length === 0 ? <p className={s.muted}>当前没有可核对的用法记录。</p> : <ul className={s.evidenceList}>
             {detail.uses.map((use, i) => <li key={i}>
-              {use.decision && <p><strong>对应决定</strong> · {use.decision}</p>}
-              {use.editorialUse && <p><strong>可用在</strong> · {use.editorialUse}</p>}
+              {use.decision && <p><strong>对应决定</strong> · {use.decision}{use.onHold && ' · 待核'}</p>}
+              {use.evidence?.map(link => {
+                const index = detail.quotes.findIndex(quote => quote.ref === link.ref);
+                const role = roleLabels[link.role];
+                return index >= 0 && role ? <p key={link.ref + link.role}>原话 {index + 1} · {role}</p> : null;
+              })}
+              {use.editorialUse && <p><strong>选题的写法</strong> · {use.editorialUse}</p>}
               {use.limits && <p><strong>使用边界</strong> · {use.limits}</p>}
             </li>)}
           </ul>}

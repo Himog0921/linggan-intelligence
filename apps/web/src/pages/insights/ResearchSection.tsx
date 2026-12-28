@@ -99,10 +99,12 @@ function Changes({ brief }: { brief: ResearchBrief }) {
 
 function ExpressionDetail({ fragment }: { fragment: ResearchFragment }) {
   const { asset } = fragment;
+  const historical = asset?.origin === 'reuse_deep';
   return <>
+    {historical && <p className={s.secondary}>历史研究提炼 · 采用前核对原作</p>}
     <p>{asset?.operation ?? fragment.text}</p>
     {asset && <>
-      <p>原作做法 · {asset.observation}</p>
+      <p>{historical ? '归纳的原作做法' : '原作做法'} · {asset.observation}</p>
       {asset.steps.length > 0 && <ol className={s.list}>{asset.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
       {asset.preserve && <p>保留 · {asset.preserve}</p>}
       {asset.replace && <p>替换 · {asset.replace}</p>}
@@ -323,7 +325,7 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
       {lead && leadBlock && <section className={s.block}>
         <h4>{label(borrowKinds, lead.asset?.kind ?? leadBlock.slot, '借法')}</h4>
         <ExpressionDetail fragment={lead}/>
-        {renderEvidence(lead.refs, 'lead', '核对依据', true)}
+        {renderEvidence(lead.refs, 'lead', lead.asset?.origin === 'reuse_deep' ? '核对原作' : '核对依据', true)}
         {renderTake(leadBlock, lead)}
       </section>}
       {!expressionOnly && originalTask && <section className={s.originalTask}>
@@ -341,11 +343,13 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
         {block.state !== 'unavailable' && block.fragments?.map((fragment, i) => {
           if (fragment === lead) return null;
           const takeable = canTake(block, fragment);
+          const proofLabel = takeable && fragment.asset?.origin === 'reuse_deep' ? '核对原作'
+            : block.slot === 'readers' && fragment.kind === 'reader_report' ? '看读者原话' : '核对依据';
           return <div className={s.fragment} key={fragment.key}>
             {takeable && fragment.asset && <h5>{label(borrowKinds, fragment.asset.kind, '表达')}</h5>}
             {takeable ? <ExpressionDetail fragment={fragment}/> : <p>{fragment.text}</p>}
             <p className={s.secondary}>{label(claimLabels, fragment.kind, '研究表述')}{fragment.use && ' · ' + fragment.use}</p>
-            {renderEvidence(fragment.refs, block.slot + '-' + i, block.slot === 'readers' && fragment.kind === 'reader_report' ? '看读者原话' : '核对依据')}
+            {renderEvidence(fragment.refs, block.slot + '-' + i, proofLabel)}
             {takeable && renderTake(block, fragment)}
           </div>;
         })}

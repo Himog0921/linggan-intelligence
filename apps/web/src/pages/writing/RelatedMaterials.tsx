@@ -4,7 +4,7 @@ import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { page as readWorks, type Note } from '../insights/api';
 import { borrowPreview, queryOf } from '../insights/model';
-import { readMaterialPage, type ReaderMaterial } from '../insights/materialsApi';
+import { readMaterialPage, supportsQuote, type ReaderMaterial } from '../insights/materialsApi';
 import { pickKey, type ExpressionRef, type Material, type Plan, type Resolved } from './api';
 import { materialLabel, slotLabel } from './presentation';
 import styles from './Writing.module.css';
@@ -16,6 +16,8 @@ function candidateLabel(candidate: Candidate) {
 }
 
 function fromQuote(item: ReaderMaterial, quote: ReaderMaterial['quotes'][number]): Candidate {
+  const matches = item.uses.filter(use => supportsQuote(use, quote.ref));
+  const use = matches.find(value => value.editorialUse);
   const material: Material = {
     id: quote.ref,
     usage: item.counter ? 'reference_only' : 'candidate',
@@ -26,15 +28,16 @@ function fromQuote(item: ReaderMaterial, quote: ReaderMaterial['quotes'][number]
     source: {
       material_id: quote.ref, state: 'available', profile_ref: item.profile, title: item.workTitle,
       text: quote.text, context: quote.context, expression_only: item.counter,
-      editorial_use: item.uses.find(use => use.editorialUse)?.editorialUse,
-      limits: item.uses.find(use => use.limits)?.limits,
+      editorial_use: use?.editorialUse,
+      limits: use ? use.limits : matches.find(value => value.limits)?.limits,
     },
   };
 }
 
 function fromWork(note: Note, domain: string): Candidate | null {
   const summary = note.workSummary;
-  if (summary && summary.allowedUse !== 'content' && summary.allowedUse !== 'expression_only') return null;
+  if (summary && summary.allowedUse !== 'content' && summary.allowedUse !== 'expression_only'
+      && !(note.own && summary.allowedUse === 'review_only')) return null;
   const preview = borrowPreview(summary);
   const reference = note.own || note.domain !== domain || summary?.allowedUse === 'expression_only';
   return {
@@ -63,7 +66,7 @@ export function RelatedMaterials({ plan, onPick, replacing }: {
   plan: Plan; onPick: (candidate: Candidate) => void; replacing?: Material;
 }) {
   const [mode, setMode] = useState<'bookmarks' | 'all' | null>(replacing ? 'bookmarks' : null);
-  const [kind, setKind] = useState<'quotes' | 'works'>('quotes');
+  const [kind, setKind] = useState<'quotes' | 'works'>(replacing?.source.kind === 'work' ? 'works' : 'quotes');
   const bookmarks = mode === 'bookmarks';
   const query = useInfiniteQuery({
     queryKey: ['writing-related', plan.plan_ref, plan.domain_ref, mode, kind],
@@ -102,7 +105,11 @@ export function RelatedMaterials({ plan, onPick, replacing }: {
         if (query.isFetchNextPageError) void query.fetchNextPage();
         else void query.refetch();
       }}>重试</ActionButton>}>暂时无法读取材料。</InlineNotice>}
-      {query.isSuccess && available.length === 0 && !query.hasNextPage && <p>这里暂无可选材料。</p>}
+      {query.isSuccess && available.length === 0 && !query.hasNextPage && (bookmarks
+        ? <p>收藏中暂无可选{kind === 'quotes' ? '读者材料' : '作品与写法'}。
+          <ActionButton size="compact" onClick={() => setMode('all')}>浏览全部{kind === 'quotes' ? '读者材料' : '作品与写法'}</ActionButton>
+        </p>
+        : <p>这里暂无可选材料。</p>)}
       <ul className={styles.materialList}>{available.map(candidate => <li className={styles.card} key={candidate.material.id}>
         <CandidateSummary candidate={candidate}/>
         <ActionButton size="compact" onClick={() => onPick(candidate)}>{replacing ? '比较这项材料' : '加入备选'}</ActionButton>

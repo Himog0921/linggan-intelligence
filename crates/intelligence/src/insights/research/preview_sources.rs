@@ -1,6 +1,6 @@
 //! Resolve the same accepted observations as the single-proof reader, in one
 //! set query. Only static SQL fragments are substituted, never user input.
-use super::{scope, source};
+use super::source;
 use crate::research_text::content_hash;
 use serde_json::Value;
 use sqlx::{PgConnection, Row};
@@ -47,13 +47,10 @@ pub(crate) async fn verified_preview_sources(
     domains: &[Uuid],
     profile: Option<Uuid>,
 ) -> sqlx::Result<Vec<Uuid>> {
-    let allowed = scope::authorized_domains(conn, member, domains).await?;
-    if allowed.is_empty() {
-        return Ok(Vec::new());
-    }
     let rows = sqlx::query(VERIFIED.as_str())
-        .bind(allowed)
+        .bind(domains)
         .bind(profile)
+        .bind(member)
         .fetch_all(conn)
         .await?;
     let mut verified = Vec::new();

@@ -1,14 +1,13 @@
 -- Selection uses the same visible summary for search, counts and both pagination directions.
 , summary_filtered AS (
- SELECT s.*,preview.study_preview FROM scoped s
- LEFT JOIN study_previews preview USING(profile_ref)
- WHERE (s.q->>'study_state' IS NULL OR coalesce(preview.study_preview->>'state', 'missing')
+ SELECT s.* FROM study_previews s
+ WHERE (s.q->>'study_state' IS NULL OR coalesce(s.study_preview->>'state', 'missing')
           =ANY(string_to_array(s.q->>'study_state',',')))
    AND (s.q->>'study_kind' IS NULL OR
-          (preview.study_preview->>'kind')=ANY(string_to_array(s.q->>'study_kind',',')))
-   AND (s.q->>'method_ref' IS NULL OR (s.q->>'method_ref')=ANY(preview.method_refs))
+          (s.study_preview->>'kind')=ANY(string_to_array(s.q->>'study_kind',',')))
+   AND (s.q->>'method_ref' IS NULL OR (s.q->>'method_ref')=ANY(s.method_refs))
    AND (nullif(s.q->>'q','') IS NULL
-       OR strpos(lower(preview.study_search),lower(s.q->>'q'))>0
+       OR strpos(lower(s.study_search),lower(s.q->>'q'))>0
        OR EXISTS(SELECT FROM insights_reading r WHERE r.profile_ref=s.profile_ref AND strpos(lower(r.title),lower(s.q->>'q'))>0)
        OR EXISTS(
             SELECT FROM (VALUES

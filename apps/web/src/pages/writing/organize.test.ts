@@ -85,6 +85,10 @@ it('只用当前篇的可见来源给编排提示，撤回后收起建议', () =
   const picked = preparePicks(domain, [quote, shape], emptyDocument());
   const [first, second] = picked.added as [string, string];
   const plan: Plan = { ...head, document: picked.document, sources: [resolved(first, '河堤入口', id(11)), resolved(second, '山道补水点', id(12))] };
+  expect(combination(plan)).toBeNull();
+  plan.document.materials[0]!.usage = 'adopted';
+  expect(combination(plan)).toBeNull();
+  plan.document.paragraphs = [{ id: id(56), text: '山道补水点', material_id: second }];
   expect(combination(plan)).toMatchObject({ materialIds: [first, second] });
   expect(combination({ ...plan, sources: [plan.sources[0]!, { ...plan.sources[1]!, state: 'unavailable' }] })).toBeNull();
 });

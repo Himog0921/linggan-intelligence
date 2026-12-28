@@ -343,7 +343,7 @@ it('清单、表格和封面共用同次判定，切换时保留多选，研读�
   expect(screen.getByText('平台总评 140 · 可用样本 30 · 命中诱发特征 4')).toBeVisible();
   expect(screen.getByText(/命中 \/ 可用样本 4 \/ 30/)).toBeVisible();
   expect(kit.of('GET', '/api/insights/materials')).toHaveLength(0);
-  await view.user.click(screen.getByRole('button', { name: '可取原话' }));
+  await view.user.click(screen.getByRole('button', { name: '看读者原话' }));
   expect((await screen.findAllByText('提前一站才接到人'))[0]).toBeVisible();
   await view.user.click(screen.getByText('核对原发言'));
   expect(screen.getByText('下班是在哪里交接的？')).toBeVisible();

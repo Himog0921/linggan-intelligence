@@ -1,8 +1,3 @@
-, page AS MATERIALIZED (
- SELECT * FROM summary_filtered WHERE $8::uuid IS NULL OR
- (coalesce(position,'-Infinity'::numeric),profile_ref)<(coalesce($9::text::numeric,'-Infinity'::numeric),$8)
- ORDER BY position DESC NULLS LAST,profile_ref DESC LIMIT $10
-)
 SELECT (p.facts-'sample_refs'-'adoption_refs'-'manual_fields'-'detail_ref') ||
  jsonb_build_object('profile_ref',p.profile_ref,'domain_ref',p.domain_ref,'evaluation_ref',p.evaluation_ref,
  'source_kind',p.source_kind,'domain_name',p.domain_name,'domains',p.domains,'title',r.title,

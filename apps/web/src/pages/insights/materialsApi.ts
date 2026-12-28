@@ -60,10 +60,20 @@ function material(row: Json) {
     uses: list(row, 'uses', use => ({
       topic: use.topic_ref == null ? null : identity(use, 'topic_ref'),
       decision: str(use, 'decision'), editorialUse: optStr(use, 'editorial_use'), limits: optStr(use, 'limits'),
+      onHold: use.on_hold == null ? null : bool(use, 'on_hold'),
+      evidence: use.evidence == null ? null : list(use, 'evidence', link => ({
+        ref: identity(link, 'evidence_ref'), role: str(link, 'role'),
+      })),
     })),
   };
 }
 export type ReaderMaterial = ReturnType<typeof material>;
+
+export function supportsQuote(use: ReaderMaterial['uses'][number], ref: string) {
+  if (use.onHold !== false || !use.evidence) return false;
+  const links = use.evidence.filter(link => link.ref === ref);
+  return links.length > 0 && links.every(link => link.role === 'support');
+}
 
 function matchesScope(item: ReaderMaterial, scope: MaterialScope) {
   return item.domain === scope.domain && (scope.profile === undefined || item.profile === scope.profile);

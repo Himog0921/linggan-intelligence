@@ -402,7 +402,8 @@ async fn image(
         text: None,
         image: Some(json!({
             "materialization_ref":row.try_get::<Uuid,_>("materialization_ref")?,
-            "position":row.try_get::<i32,_>("position")?,
+            "position":row.try_get::<Option<i32>,_>("position")?,
+            "purpose":row.try_get::<&str,_>("purpose")?,
             "region":source.locator["region"],
         })),
         context: None,

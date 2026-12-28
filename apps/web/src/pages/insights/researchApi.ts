@@ -66,7 +66,7 @@ function fragment(row: Json) {
     key: str(row, 'fragment_key'), kind: str(row, 'claim_kind'), text: str(row, 'text'),
     refs: evidenceRefs(row), use: str(row, 'use_label'),
     asset: asset && {
-      kind: str(asset, 'asset_kind'), observation: str(asset, 'observation'),
+      kind: str(asset, 'asset_kind'), observation: str(asset, 'observation'), origin: optStr(asset, 'origin_kind'),
       operation: optStr(asset, 'operation'), steps: strings(asset, 'steps'), preserve: optStr(asset, 'preserve'),
       replace: optStr(asset, 'replace'), avoidWhen: optStr(asset, 'avoid_when'), useWhen: optStr(asset, 'when_to_use'),
       slots: strings(asset, 'slot_candidates'), limits: strings(asset, 'limitations'),
@@ -223,7 +223,11 @@ export function decodeResearchEvidence(value: unknown, profile: string, revision
     return {
       kind, sourceProfile, sourceVersion: version(row, 'source_version'),
       observedAt: date(row, 'observed_at'), occurredAt: date(row, 'occurred_at'), text: location, transcript,
-      image: image && { ref: id(image, 'materialization_ref'), position: natural(image, 'position') },
+      image: image && {
+        ref: id(image, 'materialization_ref'),
+        position: field(image, 'position') === null ? null : natural(image, 'position'),
+        purpose: optStr(image, 'purpose'),
+      },
       context: context && {
         state: choice(context, 'state', ['root', 'direct', 'thread_only', 'waiting', 'unknown']),
         speaker: choice(context, 'speaker_relation', ['same', 'different', 'unknown']),
