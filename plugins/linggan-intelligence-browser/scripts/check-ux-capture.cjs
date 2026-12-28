@@ -8,6 +8,7 @@ const dir = path.resolve(process.argv[2] || 'dist');
 const xhsUrl = 'https://www.xiaohongshu.com/search_result?keyword=fixture';
 const xhsProfileUrl = 'https://www.xiaohongshu.com/user/profile/' + 'd'.repeat(24);
 const xhsCommentUrl = 'https://www.xiaohongshu.com/explore/' + 'e'.repeat(24);
+const xhsPagedCommentUrl = 'https://www.xiaohongshu.com/explore/' + 'f'.repeat(24);
 const douyinUrl = 'https://www.douyin.com/search/fixture?type=general';
 const xhsIds = ['a', 'b', 'c'].map((value) => value.repeat(24));
 const douyinIds = ['1', '2', '3'].map((value) => '71234567890123456' + value);
@@ -26,6 +27,28 @@ const xhsComments = Array.from({ length: 12 }, (_, index) => `
     <div class="comment-inner-container"><span class="note-text">合成评论 ${index + 1}</span></div>
   </div>`).join('');
 
+const xhsPagedComment = (id, reply = false) => `
+  <div class="comment-item${reply ? ' comment-item-sub' : ''}" data-comment-id="${id}" style="min-height: 32px">
+    <div class="comment-inner-container"><span class="note-text">合成评论 ${id}</span></div>
+  </div>`;
+const xhsPagedThread = (index) => `<div class="parent-comment">
+  ${xhsPagedComment(`root-${index}`)}
+  ${index < 9 ? [1, 2].map(reply => xhsPagedComment(`reply-${index}-${reply}`, true)).join('') : ''}
+</div>`;
+const xhsPagedComments = `<div class="note-container" style="overflow-y: auto">
+  <div class="comments-container" style="height: 320px; overflow-y: auto">
+    共 166 条评论${Array.from({length: 10}, (_, i) => xhsPagedThread(i)).join('')}
+  </div>
+  <script>
+    const panel = document.querySelector('.comments-container');
+    panel.addEventListener('scroll', function nextPage() {
+      if (panel.scrollTop + panel.clientHeight < panel.scrollHeight - 2) return;
+      panel.removeEventListener('scroll', nextPage);
+      panel.insertAdjacentHTML('beforeend', ${JSON.stringify(xhsPagedThread(10) + xhsPagedThread(11))});
+    });
+  </script>
+</div>`;
+
 async function check() {
   const ctx = await chromium.launchPersistentContext('', {
     channel: 'chromium', headless: true, args: [
@@ -42,6 +65,7 @@ async function check() {
         <div class="comment-item" data-comment-id="hidden" hidden><span class="note-text">隐藏样本</span></div>
         <div class="end-container">- THE END -</div>
       </div></div>`],
+      [xhsPagedCommentUrl, xhsPagedComments],
       [douyinUrl, `<span>综合</span><div id="waterFallScrollContainer">${douyinCards}</div>`],
     ]);
     await ctx.route(/^https?:/, (route) => {
@@ -160,6 +184,28 @@ async function check() {
       Array.from({ length: 12 }, (_, index) => `合成评论 ${index + 1}`).sort());
     await libraryPopup.close();
     console.log('PASS 小红书实际页面采集识别无楼层包装的 12 条评论');
+
+    await site.goto(xhsPagedCommentUrl);
+    const pagedCommentResult = await sidePanel.evaluate(async (url) => {
+      const [tab] = await chrome.tabs.query({ url });
+      return chrome.tabs.sendMessage(tab.id, {
+        action: 'lingganCollectCurrentComments', maxTotal: 30, maxSubComments: 2, triggerSource: 'popup_manual',
+      });
+    }, xhsPagedCommentUrl);
+    assert.equal(pagedCommentResult.success, true, JSON.stringify(pagedCommentResult));
+    assert.equal(pagedCommentResult.collectionState, 'complete');
+    await site.locator('[data-comment-id="root-11"]').waitFor({ state: 'attached' });
+    const pagedLibraryPopup = await ctx.newPage();
+    await pagedLibraryPopup.goto(extension + '/popup.html');
+    const [exportedPagedLibrary] = await Promise.all([
+      pagedLibraryPopup.waitForEvent('download'), pagedLibraryPopup.locator('#btnExport').click(),
+    ]);
+    const pagedLibrary = JSON.parse(await readFile(await exportedPagedLibrary.path(), 'utf8'));
+    const sample = pagedLibrary.comments.filter(({ noteId }) => noteId === 'f'.repeat(24));
+    assert.equal(sample.filter(({ level }) => level === 1).length, 12);
+    assert.equal(sample.filter(({ level }) => level === 2).length, 18);
+    await pagedLibraryPopup.close();
+    console.log('PASS 小红书评论区独立滚动，主评与回复合计完成 30 条采样');
 
     await site.close();
     site = await ctx.newPage();
