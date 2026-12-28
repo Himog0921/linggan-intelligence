@@ -151,17 +151,7 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
          FOR UPDATE OF p",
     ).bind(change.domain).bind(change.work).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
-        let unavailable: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM insights_unavailable_content WHERE content_public_ref=$1)",
-        )
-        .bind(change.work)
-        .fetch_one(&mut *tx)
-        .await?;
-        return Ok(if unavailable {
-            Outcome::Blocked("scope_unavailable")
-        } else {
-            Outcome::Retry("profile_not_projected")
-        });
+        return missing_profile(&mut tx, change.work).await;
     };
     let profile: Uuid = row.try_get("profile_ref")?;
     let enabled: Option<i32> = row.try_get("policy_revision")?;
@@ -261,6 +251,20 @@ async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
         write::fulfill_current(db, profile).await?;
     }
     Ok(Outcome::Applied("current_inputs_checked"))
+}
+
+async fn missing_profile(conn: &mut PgConnection, work: Uuid) -> sqlx::Result<Outcome> {
+    let unavailable: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_unavailable_content WHERE content_public_ref=$1)",
+    )
+    .bind(work)
+    .fetch_one(conn)
+    .await?;
+    Ok(if unavailable {
+        Outcome::Blocked("scope_unavailable")
+    } else {
+        Outcome::Retry("profile_not_projected")
+    })
 }
 
 async fn process_comments(
