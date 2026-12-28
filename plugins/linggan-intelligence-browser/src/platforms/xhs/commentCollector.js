@@ -137,7 +137,7 @@ async function loadMoreCommentSurface(container, distance = DEFAULT_COMMENT_SCRO
   shouldStop = () => false,
   waitIfPaused = async () => {},
 } = {}) {
-  const scrollParent = findScrollParent(container);
+  const scrollParent = findScrollContainer(container);
   if (!scrollParent || typeof scrollParent.scrollBy !== 'function') return false;
   await waitIfPaused();
   if (shouldStop() || !await actionGate.before({ kind: 'dom_scroll' })) return false;
@@ -204,7 +204,7 @@ function createCommentDiagnostics(budgetState, enabled) {
     lastAt = now;
     lastPhase = phase;
     const container = getActiveCommentsContext().container;
-    const scrollParent = container && findScrollParent(container);
+    const scrollParent = container && findScrollContainer(container);
     console.debug('[Linggan comments]', JSON.stringify({ phase,
       roots: container?.querySelectorAll?.('.parent-comment')?.length || 0,
       replies: container?.querySelectorAll?.('.comment-item.comment-item-sub')?.length || 0,
@@ -245,7 +245,7 @@ async function nudgeCommentSurfaceFromBottom(container, {
   shouldStop = () => false,
   waitIfPaused = async () => {},
 } = {}) {
-  const scrollParent = findScrollParent(container);
+  const scrollParent = findScrollContainer(container);
   if (!scrollParent || typeof scrollParent.scrollBy !== 'function') return false;
   const beforeScrollTop = Number(scrollParent.scrollTop || 0);
   const distance = Math.max(
@@ -270,7 +270,7 @@ export async function rewindCommentSurface(container, {
   shouldStop = () => false,
   waitIfPaused = async () => {},
 } = {}) {
-  const scrollParent = findScrollParent(container);
+  const scrollParent = findScrollContainer(container);
   if (!scrollParent || Number(scrollParent.scrollTop || 0) <= 0) return false;
   await waitIfPaused();
   if (shouldStop() || !await actionGate.before({ kind: 'dom_rewind' })) return false;
@@ -1460,7 +1460,7 @@ async function collectCommentsFromDom({
       const current = resolveContainer() || container;
       const currentSignals = readCommentSignalsSafe(current);
       const currentContext = getActiveCommentsContext();
-      const scrollParent = findScrollParent(current);
+      const scrollParent = findScrollContainer(current);
       if (shouldNudgeCommentSurfaceFromBottom({
         scrollTop: scrollParent?.scrollTop,
         clientHeight: scrollParent?.clientHeight,
@@ -2036,7 +2036,7 @@ export function findNextExpandableReplyTarget(container, {
 function replyControlIsVisible(button) {
   if (typeof button?.getBoundingClientRect !== 'function') return true;
   const rect = button.getBoundingClientRect();
-  const scrollParent = findScrollParent(button);
+  const scrollParent = findScrollContainer(button);
   const parentRect = typeof scrollParent?.getBoundingClientRect === 'function'
     ? scrollParent.getBoundingClientRect()
     : { top: 0, bottom: globalThis.innerHeight || 0 };
@@ -2117,15 +2117,13 @@ export async function expandAllReplies(parentCommentEl, maxAttempts = 10, contro
   }
 }
 
-function findScrollParent(el) {
-  let parent = el.parentElement;
-  while (parent) {
-    const style = window.getComputedStyle(parent);
-    if (style.overflow === 'auto' || style.overflow === 'scroll' ||
-        style.overflowY === 'auto' || style.overflowY === 'scroll') {
-      return parent;
-    }
-    parent = parent.parentElement;
+function findScrollContainer(element) {
+  // Some note layouts scroll the comment panel itself. A wrapper can have
+  // overflow-y: auto without any vertical range to load the next comment page.
+  for (let candidate = element; candidate; candidate = candidate.parentElement) {
+    if (!(candidate.scrollHeight > candidate.clientHeight)) continue;
+    const overflowY = window.getComputedStyle(candidate).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll') return candidate;
   }
   return document.documentElement;
 }
