@@ -26,7 +26,7 @@ export function ProblemDrawer({ domain, problemRef, nav, close, back, showCommen
         {summary ? <p className={c('detail-desc')}>{summary}</p> : null}
         <div className={c('detail-metrics')}><div><b>{num(data.authors)}</b><span>独立作者</span></div><div><b>{num(data.comments)}</b><span>评论证据</span></div><div><b>{num(data.works)}</b><span>相关作品</span></div></div>
         <p className={c('threshold-note')}>{formal ? `已有 ${data.authors} 位独立作者支持，达到正式门槛（2 位）。`
-          : `目前 ${data.authors} 位独立作者支持；再有 ${Math.max(1, 2 - data.authors)} 位不同作者提到，就成为正式问题。`}</p>
+          : `已有 ${data.authors} 位独立作者支持，未达到正式门槛（2 位）。`}</p>
         {data.redirectedFrom ? <p className={c('threshold-note')}>原问题已归并到此问题。</p> : null}
       </section>
       <section className={c('drawer-section')}><h3>问题定义</h3>

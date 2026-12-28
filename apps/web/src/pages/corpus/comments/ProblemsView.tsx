@@ -82,7 +82,7 @@ export function ProblemsView({ domain, nav }: { domain: string; nav: StudyNaviga
       : problems.isError ? <p className={c('view-status')} role="alert">用户问题读取失败：{errorText(problems.error)} <button type="button" className={c('text-action')} onClick={() => void problems.refetch()}>重试读取</button></p>
       : <div className={c('pa-grid')}>{rows.length ? rows.map(problem => <Card key={problem.problemRef} problem={problem} open={() => nav.problem(problem.problemRef)} />)
         : <div className={c('pa-empty')}><strong>{all.length ? '没有找到匹配的问题' : '还没有来源支持的用户问题'}</strong>
-          <p>{all.length ? '调整搜索词或筛选条件。' : '研究评论后，至少两位独立作者提到同一问题才会成为正式问题。'}</p>
+          <p>{all.length ? '调整搜索词或筛选条件。' : '当前领域暂无可读取的问题记录。'}</p>
           {all.length ? <ActionButton className={c('small')} onClick={() => { setQuery(''); route({ q: null, state: null }); }}>清除筛选</ActionButton> : null}</div>}</div>}
   </div>;
 }

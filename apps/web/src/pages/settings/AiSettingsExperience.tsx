@@ -30,7 +30,7 @@ const COPY: Record<string, { group: string; description: string }> = {
   content_understanding_deep: { group: '洞察研究', description: '从授权的原作材料提炼面向读者的决策问题与写作材料。' },
   topic_research: { group: '洞察研究', description: '使用已核的评论信号及必要作品语境，独立发现读者决策问题。' },
   author_org_identity: { group: '创作者研究', description: '辅助判断公开作者简介与账号定位，结论需要保留来源证据。' },
-  direction_list_draft: { group: '主题研究', description: '从已有证据中整理候选研究方向，供人工审查。' },
+  direction_list_draft: { group: '经营方向', description: '从已有证据中整理候选研究方向，供人工审查。' },
   direction_proposal: { group: '市场洞察', description: '辅助提出值得验证的新切入点，而非自动立项。' },
   writing_assistant: { group: '内容工作台', description: '为内容工作台提供辅助写作支持。' },
   comment_understanding: { group: '洞察研究', description: '按作品和直接对话语境理解评论，生成可回查原话的读者信号。' },

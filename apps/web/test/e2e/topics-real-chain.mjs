@@ -35,7 +35,6 @@ await context.addCookies([{
 const commandPaths = new Set([
   "/api/local/topic-map/commands",
   "/api/local/topic-map/alternatives/handoff",
-  "/api/local/topic-research/automation",
   "/ops/api/creation/sources/resolve",
   "/ops/api/creation/sources/validate",
   "/ops/api/creation/checks",

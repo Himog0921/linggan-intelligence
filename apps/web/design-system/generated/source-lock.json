@@ -1,5 +1,5 @@
 {
-  "fingerprint": "fc1b139763190a027bcd8e72b745fbac101d6ffa8e0015c0735b21849b267315",
+  "fingerprint": "3b147818272a6475fab5a2396e781e39cbfbbe84e44c282fe55422df60efb749",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -315,7 +315,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsView.tsx",
-      "sha256": "e758264977a1dfc2d1e27bbd8e753eaad7ba06cb732fc3171c2168172a4f3d9e"
+      "sha256": "4364fd10c0e5ef19c4649d54940e0ad1ec427daf1875adc92c4664870fc3b89c"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/ObservationSeries.tsx",
@@ -447,7 +447,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "e2378d576c26a398e86abe4fb982c4f0c5dd1ae6d4f0619bb51983f987172663"
+      "sha256": "b5f2f4b80377c34b16b2a3acf92b7b5bde846f32c226e2124daaef0fae14bf11"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
@@ -479,7 +479,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "4b76b4dae7b1e1a737b0f7f214b0ae38378a0d88db778cc2e856038a232cf8d0"
+      "sha256": "feb3be4ad4437c3f3a7e6b98c6b704b4497bbcfcab83e87b35466675e5f9a203"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",

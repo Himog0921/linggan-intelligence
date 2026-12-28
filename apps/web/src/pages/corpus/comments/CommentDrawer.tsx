@@ -63,7 +63,7 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
       </Section>
       <Section title="所属作品 · 作品语境">
         <div className={c('work-context')}><strong>{workTitle || '未命名作品'}</strong>
-          <p>{result?.summary || `${workTitleSourceLabel[work?.displayTitleSource || ''] || '标题来源未记录'}；作品语境会随研究结果一并显示。`}</p></div>
+          <p>{result?.summary || `${workTitleSourceLabel[work?.displayTitleSource || ''] || '标题来源未记录'} · 当前记录暂无作品语境。`}</p></div>
         <button type="button" className={c('text-action')} data-detail-work={commentKey.workRef} onClick={() => filterWork(commentKey.workRef, workTitle)}>查看该作品的评论 <IntelligenceIcon name="forward" size={16} /></button>
       </Section>
       {researchable ? <Section title="既有研究结果">

@@ -157,7 +157,7 @@ export function CommentsView({ domain, nav, requestRefs }: Props) {
     {workError ? <p className={c('inline-alert')} role="status">{workError}</p> : null}
     <div className={c('result-line')}>
       <span role="status" aria-live="polite" title={coverage ? `已索引 ${num(coverage.indexedCount)} 条；待索引 ${num(coverage.pendingCount)} 条` : undefined}>
-        {stats?.displayableCommentCount == null ? '评论范围待读取' : <>当前筛选 <b>{num(stats.displayableCommentCount)}</b> 条评论 · 可研究 {num(stats.eligibleCommentCount)} 条</>}
+        {stats?.displayableCommentCount == null ? '评论范围待读取' : <>当前筛选 <b>{num(stats.displayableCommentCount)}</b> 条评论 · 符合材料条件 {num(stats.eligibleCommentCount)} 条</>}
       </span>
       <span>
         {supportMode ? <span className={c('filter-chip')}><span>支持问题：{supportLabel}</span> <button type="button" className={c('text-action')} aria-label="取消问题筛选" onClick={() => apply({ supportOf: null })}>移除</button></span> : null}
