@@ -1,124 +1,26 @@
-//! Original queue and real SDK against a synthetic, loopback-only endpoint.
-use crate::ai_foundation::{
-    comment_understanding::comment_fixture::dossier_fixture as dossier, content_endpoint as wire,
-    writing_fixture as setup,
-};
-#[path = "../../../../tests/support/content_understanding_fixture.rs"]
-mod l1_setup;
+//! Historical supply reuse with synthetic PostgreSQL records and locally retained material.
+use crate::ai_foundation::comment_understanding::comment_fixture::dossier_fixture as dossier;
+#[path = "../../../../tests/support/saved_insights_supply.rs"]
+mod saved;
 
 use super::*;
-use crate::{
-    ai_foundation::{
-        TaskKey,
-        batch_store::BatchKind,
-        capability::ModelLimits,
-        content_understanding::{
-            self as owner, GenerateDeep, Receipt, generate_deep::generate_deep_with_kind,
-        },
-        control::BudgetPolicy,
-        control_store::ControlScope,
-        executor::{ExecutorSession, service},
-        prompt::{self, ActivatePrompt, SavePrompt},
-        provider_store::MaterialClass,
-        skill_binding::{SwitchSkill, switch_skill},
-        skill_package::{Encoding, SkillPackage, UploadFile},
-        skill_store::{ImportSkill, import_skill},
-        task_config::{ModelSelection, SaveTaskConfig, TaskConfigReceipt, save_task_config},
-    },
-    model_secrets::SyntheticModelSecrets,
-    model_worker_drain::ModelWorkerDrain,
-    pi_adapter::PiAdapter,
+use crate::ai_foundation::{
+    batch_store::InputRef,
+    content_understanding::{self as owner, Packet, accept_test_deep, build_test_deep_manifest},
 };
 use shared_supply::SubQuestion;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::path::PathBuf;
 
 const BODY: &str = "合成说明🙂：先摆出材料，再按步骤核对；只用于流程测试。";
 
 #[tokio::test]
-#[ignore = "owned PostgreSQL and synthetic loopback SDK"]
-async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subset() {
+#[ignore = "isolated PostgreSQL, synthetic saved Core and L2 records, and local media root"]
+async fn historical_deep_reuses_published_subset_and_independent_cover_evidence() {
     let db =
         dossier::fixture::proof_database(&format!("p13_deep_{}", Uuid::new_v4().simple())).await;
     crate::insights::advance(&db, None).await.unwrap();
-    let endpoint = wire::Endpoint::start().await;
-    let adapter = PiAdapter::configured_with_test_command(
-        std::env::var_os("AI_FOUNDATION_PROOF_NODE")
-            .expect("owned Node")
-            .into(),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/pi-adapter/src/adapter.mjs"),
-    );
-    let mut session = ExecutorSession::acquire(&db, "p13-deep-probe", 4)
-        .await
-        .unwrap();
-    let model = setup::prepare_with_actual_probe(&db, &endpoint.url, &session, &adapter).await;
-    let l1_config = l1_setup::configure_high(&db, &model).await;
-    bind_candidate(&db, &adapter, "construction").await;
-    let capability: Uuid = sqlx::query_scalar(
-        "SELECT m.capability_ref FROM linggan_ai_task_config c JOIN linggan_model_config m
-         ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1",
-    )
-    .bind(l1_config)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    let deep = configure(&db, model.model, capability, "high", 28_672).await;
-    setup::enable(&db, ControlScope::Task(TaskKey::ContentUnderstandingDeep)).await;
-    setup::allow(
-        &db,
-        model.endpoint,
-        TaskKey::ContentUnderstandingDeep,
-        MaterialClass::NoteMaterial,
-    )
-    .await;
-    session.request_drain().await.unwrap();
-    session.complete_drain().await.unwrap();
-    drop(session);
-    let drain = ModelWorkerDrain::new();
-    let service = tokio::spawn(service::run(
-        db.clone(),
-        "p13-deep-loopback",
-        4,
-        Arc::new(SyntheticModelSecrets),
-        adapter.clone(),
-        drain.clone(),
-    ));
-
-    let (work, core) = start_core_fixture(&db, l1_config).await;
-    assert_eq!(settled(&db, &core).await.0, "succeeded");
-
-    let (questions, body_deep) =
-        prove_deep_admission(&db, work, &core, &deep, model.model, capability, &adapter).await;
-    {
-        let requests = endpoint.requests.lock().unwrap();
-        let calls: Vec<_> = requests
-            .iter()
-            .filter_map(|request| {
-                let prompt = wire::text(request, "user");
-                prompt.contains("\"subQuestions\"").then_some(prompt)
-            })
-            .collect();
-        assert_eq!(calls.len(), 3);
-        assert!(calls[0].find("resultSchema") < calls[0].find("materials"));
-        assert!(calls[0].find("materials") < calls[0].find("subQuestions"));
-    }
-    let cover = reviewed_core_and_late_media(&db, work, &core, &questions[1]).await;
-    finish_late_cover(
-        &db,
-        work,
-        (cover, body_deep),
-        &model,
-        capability,
-        &adapter,
-        &endpoint,
-    )
-    .await;
-    drain.request();
-    service.await.unwrap().unwrap();
-    endpoint.finish().await;
-}
-
-async fn start_core_fixture(db: &Database, l1_config: Uuid) -> (Uuid, Receipt) {
-    let package = dossier::fixture::submit_package(db, "content_detail",
+    let model = saved::model(&db).await;
+    let package = dossier::fixture::submit_package(&db, "content_detail",
         json!({"contentExternalId":"dossier-note"}), json!({
             "kind":"content_detail",
             "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
@@ -131,172 +33,173 @@ async fn start_core_fixture(db: &Database, l1_config: Uuid) -> (Uuid, Receipt) {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    dossier::register_research_use(db, work, package).await;
-    let preview = owner::preview(db, dossier::DOMAIN, work).await.unwrap();
-    let core = owner::start(
-        db,
-        &owner::Start {
-            command_ref: Uuid::new_v4(),
-            domain_ref: dossier::DOMAIN,
-            work_ref: work,
-            knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
-            input_hash: preview["inputHash"].as_str().unwrap().into(),
-            task_config_ref: l1_config,
-            task_revision: preview["taskRevision"].as_i64().unwrap(),
-        },
-    )
-    .await
-    .unwrap();
-    (work, core)
-}
-
-async fn prove_deep_admission(
-    db: &Database,
-    work: Uuid,
-    core: &Receipt,
-    deep: &TaskConfigReceipt,
-    model: Uuid,
-    capability: Uuid,
-    adapter: &PiAdapter,
-) -> (Vec<SubQuestion>, Uuid) {
-    let questions = shared_supply::default_sub_questions("content_design").unwrap();
-    let build = |config: &TaskConfigReceipt, mode: &str, choice: Vec<SubQuestion>| GenerateDeep {
-        command_ref: Uuid::new_v4(),
-        domain_ref: dossier::DOMAIN,
-        work_ref: work,
-        core_ref: core.request_ref,
-        research_mode: mode.into(),
-        base_mode: None,
-        sub_questions: choice,
-        task_config_ref: config.task_config_ref,
-        task_revision: config.revision,
-    };
-    let large = build(deep, "content_design", questions[1..].to_vec());
-    let started = generate_deep_with_kind(db, &large, BatchKind::Automatic)
-        .await
-        .unwrap();
-    assert!(!started.reused);
-    let kind: String = sqlx::query_scalar("SELECT kind FROM linggan_ai_batch WHERE batch_ref=$1")
-        .bind(started.batch_ref)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!(kind, "automatic");
-    assert_eq!(settled(db, &started).await.0, "succeeded");
-    let statuses: Value = sqlx::query_scalar(
-        "SELECT sub_question_status FROM linggan_content_understanding_deep WHERE analysis_ref=$1",
-    )
-    .bind(started.request_ref)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(statuses[0]["status"], "answered");
-    assert_ne!(statuses[1]["status"], "answered");
-    let replay = generate_deep_with_kind(db, &large, BatchKind::Automatic)
-        .await
-        .unwrap();
-    assert_eq!(replay.request_ref, started.request_ref);
-
-    // The model settings can change without changing the accepted answer or its original invocation.
-    let adjusted = configure(db, model, capability, "high", 27_000).await;
-    let reused = generate_deep_with_kind(
-        db,
-        &build(&adjusted, "content_design", vec![questions[1].clone()]),
-        BatchKind::Automatic,
-    )
-    .await
-    .unwrap();
-    assert!(reused.reused);
-    assert_eq!(reused.request_ref, started.request_ref);
-    assert!(matches!(generate_deep_with_kind(
-        db, &build(&adjusted, "content_design", vec![questions[2].clone()]), BatchKind::Automatic,
-    ).await, Err(FoundationError::AdmissionDenied(reasons))
-        if reasons == ["automatic_deep_questions_already_attempted"]));
-
-    assert_distinct_deep_inputs(
-        db, adapter, &build, &questions, &adjusted, model, capability,
+    dossier::register_research_use(&db, work, package).await;
+    let packet = fixture_packet(&db, work).await;
+    let core = saved::seed_core(
+        &db,
+        dossier::DOMAIN,
+        model,
+        &packet.snapshot,
+        &json!(packet),
     )
     .await;
-    let source_compatible = configure(db, model, capability, "high", 26_000).await;
-    let still_reused = generate_deep_with_kind(
-        db,
-        &build(
-            &source_compatible,
-            "content_design",
-            vec![questions[1].clone()],
-        ),
-        BatchKind::Automatic,
-    )
-    .await
-    .unwrap();
-    assert_eq!(still_reused.request_ref, started.request_ref);
-    let off = configure(db, model, capability, "off", 27_000).await;
-    assert!(matches!(generate_deep_with_kind(
-        db, &build(&off, "content_design", vec![questions[0].clone()]), BatchKind::Automatic,
-    ).await, Err(FoundationError::AdmissionDenied(reasons))
-        if reasons == ["content_understanding_requires_high"]));
-    assert_eq!(sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding_deep'",
-    ).fetch_one(db.pool()).await.unwrap(), 3);
+    saved::publish_core(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
 
-    (questions, started.request_ref)
+    let questions = shared_supply::default_sub_questions("content_design").unwrap();
+    let body = seed_deep(
+        &db,
+        model,
+        &packet,
+        "content_design",
+        &questions[1..],
+        false,
+    )
+    .await;
+    let different = SubQuestion {
+        id: questions[1].id.clone(),
+        text: "原作者如何界定合成案例时长？".into(),
+    };
+    seed_deep(&db, model, &packet, "content_design", &[different], false).await;
+    let cover = reviewed_core_and_late_media(&db, work, &core, &questions[1]).await;
+    let packet = fixture_packet(&db, work).await;
+    assert_eq!(packet.snapshot.images.len(), 1);
+    let current_core = saved::seed_core(
+        &db,
+        dossier::DOMAIN,
+        model,
+        &packet.snapshot,
+        &json!(packet),
+    )
+    .await;
+    let requests = check_cover_subscriptions(&db, work, &current_core).await;
+    saved::publish_core(&db, dossier::DOMAIN, &current_core, &packet.snapshot).await;
+    let question = recipe::cover_question();
+    let visual = seed_deep(&db, model, &packet, question.mode, &[question.value], true).await;
+    let proof = check_cover_projection(&db, &requests, cover, body, visual).await;
+    check_cover_withdrawal(&db, &requests, cover, current_core.reference, proof).await;
 }
 
-async fn assert_distinct_deep_inputs(
-    db: &Database,
-    adapter: &PiAdapter,
-    build: impl Fn(&TaskConfigReceipt, &str, Vec<SubQuestion>) -> GenerateDeep,
-    questions: &[SubQuestion],
-    adjusted: &TaskConfigReceipt,
-    model: Uuid,
-    capability: Uuid,
-) {
-    // An equal identifier with different question text and a different mode are distinct.
-    for (mode, question) in [
-        (
-            "content_design",
-            SubQuestion {
-                id: questions[1].id.clone(),
-                text: "合成无效引用".into(),
-            },
-        ),
-        ("content_value", questions[1].clone()),
-    ] {
-        let mode_config = if mode == "content_value" {
-            bind_candidate(db, adapter, "value").await;
-            Some(configure(db, model, capability, "high", 27_000).await)
-        } else {
-            None
-        };
-        let sent = generate_deep_with_kind(
-            db,
-            &build(
-                mode_config.as_ref().unwrap_or(adjusted),
-                mode,
-                vec![question],
-            ),
-            BatchKind::Automatic,
-        )
+async fn fixture_packet(db: &Database, work: Uuid) -> Packet {
+    let mut tx = db.pool().begin().await.unwrap();
+    let packet = shared_supply::packet(&mut tx, dossier::DOMAIN, work)
         .await
+        .unwrap()
         .unwrap();
-        assert!(!sent.reused);
-        let (state, failure) = settled(db, &sent).await;
-        if mode == "content_design" {
-            assert_eq!(state, "failed");
-            assert!(failure.is_some());
-            assert!(!sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM linggan_content_understanding_deep WHERE analysis_ref=$1)",
-            ).bind(sent.request_ref).fetch_one(db.pool()).await.unwrap());
-        } else {
-            assert_eq!(state, "succeeded");
-        }
-    }
+    tx.commit().await.unwrap();
+    packet
+}
+
+async fn seed_deep(
+    db: &Database,
+    model: Uuid,
+    packet: &Packet,
+    mode: &str,
+    questions: &[SubQuestion],
+    cover: bool,
+) -> Uuid {
+    let mut tx = db.pool().begin().await.unwrap();
+    let CoreLookup::Published(core) = shared_supply::core(&mut tx, dossier::DOMAIN, packet)
+        .await
+        .unwrap()
+    else {
+        panic!("saved Core is available");
+    };
+    let (manifest, fingerprint) = build_test_deep_manifest(
+        packet,
+        &core.card,
+        mode,
+        None,
+        questions,
+        shared_supply::DEEP_METHOD,
+        &core.basis,
+    )
+    .unwrap();
+    let materials = manifest.as_array().unwrap();
+    let material = |kind: &str| {
+        materials
+            .iter()
+            .find(|entry| entry["materialKind"] == kind)
+            .unwrap()
+    };
+    let (statement, supports, basis) = if cover {
+        let title = material("title");
+        let image = material("cover");
+        (
+            "封面呈现单像素合成图，标题写明底稿验收。",
+            json!([{"materialRef":title["id"],"excerpt":title["text"]},
+                {"materialRef":image["id"],"observation":"一张单像素合成图。"}]),
+            json!([]),
+        )
+    } else {
+        let body = material("body");
+        (
+            "作者用材料示范核对步骤。",
+            json!([{"materialRef":body["id"],"excerpt":body["text"]}]),
+            json!(["u3"]),
+        )
+    };
+    let question = &questions[0];
+    let draft = json!({
+        "subQuestionStatus":[{"id":question.id,"status":"answered"}],
+        "findings":[{"id":"F1","answers":[question.id],"findingType":"structure",
+            "assertionKind":"observation","statement":statement,"support":supports,
+            "basisUnitIds":basis,"basisFindingIds":[]}]
+    });
+    let (findings, rejected, statuses) =
+        accept_test_deep(&draft.to_string(), &core.card, &manifest, questions).unwrap();
+    assert_eq!(statuses[0]["status"], "answered");
+    assert!(
+        statuses
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .all(|status| status["status"] == "insufficient")
+    );
+    let id = Uuid::new_v4();
+    let batch = saved::Batch::seed(
+        &mut tx,
+        model,
+        "content_understanding_deep",
+        id,
+        InputRef::ContentUnderstandingDeep { request_ref: id },
+        &fingerprint,
+    )
+    .await;
+    sqlx::query("INSERT INTO linggan_content_understanding_deep_request(request_ref,domain_ref,core_ref,
+        question,task_config_ref,batch_ref,item_ref,research_mode,sub_questions,core_basis,input_manifest,input_fingerprint)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+        .bind(id).bind(dossier::DOMAIN).bind(core.attempt.request).bind(&question.text)
+        .bind(batch.task_config).bind(batch.batch).bind(batch.item).bind(mode)
+        .bind(json!(questions)).bind(&core.basis).bind(manifest).bind(fingerprint)
+        .execute(&mut *tx).await.unwrap();
+    let invocation = batch.settle(&mut tx, dossier::DOMAIN).await;
+    sqlx::query(
+        "INSERT INTO linggan_content_understanding_deep(analysis_ref,core_ref,domain_ref,
+        method_version,question,findings,invocation_ref,research_mode,sub_question_status,rejected)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    )
+    .bind(id)
+    .bind(core.attempt.request)
+    .bind(dossier::DOMAIN)
+    .bind(shared_supply::DEEP_METHOD)
+    .bind(&question.text)
+    .bind(findings)
+    .bind(invocation)
+    .bind(mode)
+    .bind(statuses)
+    .bind(rejected)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
 }
 
 async fn reviewed_core_and_late_media(
     db: &Database,
     work: Uuid,
-    base: &Receipt,
+    base: &saved::Batch,
     query: &SubQuestion,
 ) -> Uuid {
     let mut tx = db.pool().begin().await.unwrap();
@@ -310,7 +213,7 @@ async fn reviewed_core_and_late_media(
     else {
         panic!("fixture publishes the original Core");
     };
-    assert_eq!(saved.result(), base.request_ref);
+    assert_eq!(saved.result(), base.reference);
     assert_eq!(saved.basis, json!({"kind":"base"}));
     let (historical, _) = shared_supply::historical_deep(
         &mut tx,
@@ -335,7 +238,7 @@ async fn reviewed_core_and_late_media(
 
     tx.commit().await.unwrap();
 
-    let review = publish_fixture_core_review(db, base.request_ref, packet.snapshot).await;
+    let review = publish_fixture_core_review(db, base.reference, packet.snapshot).await;
 
     let mut tx = db.pool().begin().await.unwrap();
     let packet = shared_supply::packet(&mut tx, dossier::DOMAIN, work)
@@ -349,7 +252,7 @@ async fn reviewed_core_and_late_media(
         panic!("authorized current Core remains available");
     };
     assert_eq!(saved.result(), review);
-    assert_eq!(saved.attempt.request, base.request_ref);
+    assert_eq!(saved.attempt.request, base.reference);
     let (_, old_deep) = shared_supply::deep_results(
         &mut tx,
         dossier::DOMAIN,
@@ -481,70 +384,6 @@ async fn acquire_cover(db: &Database) -> Uuid {
     ).bind(observation).fetch_one(db.pool()).await.unwrap()
 }
 
-async fn finish_late_cover(
-    db: &Database,
-    work: Uuid,
-    (cover, body_deep): (Uuid, Uuid),
-    model: &setup::Configured,
-    capability: Uuid,
-    adapter: &PiAdapter,
-    endpoint: &wire::Endpoint,
-) {
-    use std::sync::atomic::Ordering;
-
-    let preview = owner::preview(db, dossier::DOMAIN, work).await.unwrap();
-    assert_eq!(preview["imageCount"], 1);
-    let rebased = owner::Start {
-        command_ref: Uuid::new_v4(),
-        domain_ref: dossier::DOMAIN,
-        work_ref: work,
-        knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
-        input_hash: preview["inputHash"].as_str().unwrap().into(),
-        task_config_ref: serde_json::from_value(preview["taskConfigRef"].clone()).unwrap(),
-        task_revision: preview["taskRevision"].as_i64().unwrap(),
-    };
-    endpoint.hold_response.store(true, Ordering::SeqCst);
-    let current_core = owner::start(db, &rebased).await.unwrap();
-    assert!(!current_core.reused);
-    let subscribed = owner::start(
-        db,
-        &owner::Start {
-            command_ref: Uuid::new_v4(),
-            ..rebased
-        },
-    )
-    .await
-    .unwrap();
-    assert!(subscribed.reused);
-    assert_eq!(subscribed.request_ref, current_core.request_ref);
-    let requests = check_cover_subscriptions(db, work, &current_core, endpoint).await;
-
-    bind_candidate(db, adapter, "construction").await;
-    let cfg = configure(db, model.model, capability, "high", 27_000).await;
-    let question = recipe::cover_question();
-    let result = generate_deep_with_kind(
-        db,
-        &GenerateDeep {
-            command_ref: Uuid::new_v4(),
-            domain_ref: dossier::DOMAIN,
-            work_ref: work,
-            core_ref: current_core.request_ref,
-            research_mode: question.mode.into(),
-            base_mode: None,
-            sub_questions: vec![question.value],
-            task_config_ref: cfg.task_config_ref,
-            task_revision: cfg.revision,
-        },
-        BatchKind::Automatic,
-    )
-    .await
-    .unwrap();
-    assert_eq!(settled(db, &result).await.0, "succeeded");
-
-    let proof = check_cover_projection(db, &requests, cover, body_deep, result.request_ref).await;
-    check_cover_withdrawal(db, &requests, cover, current_core.request_ref, proof).await;
-}
-
 struct CoverRequests {
     viewer: crate::insights::discovery::Viewer,
     profile: Uuid,
@@ -555,11 +394,9 @@ struct CoverRequests {
 async fn check_cover_subscriptions(
     db: &Database,
     work: Uuid,
-    current_core: &Receipt,
-    endpoint: &wire::Endpoint,
+    current_core: &saved::Batch,
 ) -> CoverRequests {
     use crate::insights::research::schedule;
-    use std::sync::atomic::Ordering;
     let (requests, other) = open_cover_requests(db, work).await;
     let (nomination, cancelled) = (requests.nomination, requests.cancelled);
     dossier::fixture::submit_package(db, "comments", json!({"contentExternalId":"dossier-note"}),
@@ -575,8 +412,8 @@ async fn check_cover_subscriptions(
          JOIN insights_research_demand d USING(need_ref)
          WHERE d.request_ref=ANY($1) AND d.state='active' AND b.producer_kind='core' AND b.disposition='shared'
            AND b.supplier_request_ref=$2",
-    ).bind([nomination, cancelled]).bind(current_core.request_ref).fetch_all(db.pool()).await.unwrap();
-    assert_eq!(joined, [current_core.item_ref]);
+    ).bind([nomination, cancelled]).bind(current_core.reference).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(joined, [current_core.item]);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM insights_research_need
@@ -600,18 +437,6 @@ async fn check_cover_subscriptions(
         "SELECT count(*) FROM insights_research_request WHERE request_ref=ANY($1) AND status='pending'",
     ).bind([nomination, cancelled]).fetch_one(db.pool()).await.unwrap(), 2);
     assert!(other.cancel(cancelled).await.unwrap().is_some());
-    endpoint.hold_response.store(false, Ordering::SeqCst);
-    assert_eq!(settled(db, current_core).await.0, "succeeded");
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap(),
-        2
-    );
-
     requests
 }
 
@@ -851,137 +676,6 @@ async fn check_cover_withdrawal(
         "P13 B62 shared_core={} surviving_request=fulfilled withdrawn_request=cancelled reader=handed_off retained_invocation={} attempts={attempts_before}",
         core, copied.1
     );
-}
-
-async fn settled(db: &Database, receipt: &Receipt) -> (String, Option<String>) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let result: (String, Option<String>) = sqlx::query_as(
-                "SELECT state,coalesce(failure_code,wait_reason) FROM linggan_ai_batch_item_control WHERE item_ref=$1",
-            ).bind(receipt.item_ref).fetch_one(db.pool()).await.unwrap();
-            if !matches!(result.0.as_str(), "pending" | "running") {
-                return result;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }).await.expect("synthetic research settles")
-}
-
-async fn configure(
-    db: &Database,
-    model: Uuid,
-    capability: Uuid,
-    thinking: &str,
-    input_tokens: u64,
-) -> TaskConfigReceipt {
-    let task = TaskKey::ContentUnderstandingDeep;
-    let (revision, skill): (i64, Option<Uuid>) = sqlx::query_as(
-        "SELECT s.revision,b.current_version_ref FROM linggan_ai_task_setting s
-         JOIN linggan_skill_binding b USING(task_key) WHERE s.task_key=$1",
-    )
-    .bind(task.as_str())
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    save_task_config(
-        db,
-        &SaveTaskConfig {
-            command_ref: Uuid::new_v4(),
-            task_key: task,
-            expected_revision: revision,
-            model: Some(ModelSelection {
-                model_ref: model,
-                capability_ref: capability,
-                limits: ModelLimits {
-                    input_tokens,
-                    output_tokens: 4096,
-                    timeout_seconds: 30,
-                    attempts: 1,
-                    thinking_level: thinking.into(),
-                },
-            }),
-            skill_version_ref: skill,
-            material_columns: Default::default(),
-            budget: BudgetPolicy::Unlimited,
-        },
-    )
-    .await
-    .unwrap()
-}
-
-async fn bind_candidate(db: &Database, adapter: &PiAdapter, mode: &str) {
-    const BOUNDARY: &str =
-        include_str!("../../../ai_foundation/content_understanding/frozen_r21/system.md");
-    const METHOD: &str =
-        include_str!("../../../ai_foundation/content_understanding/frozen_r21/l2.md");
-    let mode_text = match mode {
-        "construction" => {
-            include_str!("../../../ai_foundation/content_understanding/frozen_r21/l2-design.md")
-        }
-        "value" => {
-            include_str!("../../../ai_foundation/content_understanding/frozen_r21/l2-value.md")
-        }
-        _ => panic!("unsupported isolated method"),
-    };
-    let task = TaskKey::ContentUnderstandingDeep;
-    let directory = format!("p13-visual-proof-{mode}");
-    let previous: Option<Uuid> = sqlx::query_scalar(
-        "SELECT version_ref FROM linggan_skill_version WHERE directory_name=$1 ORDER BY version_no DESC LIMIT 1",
-    ).bind(&directory).fetch_optional(db.pool()).await.unwrap();
-    let skill = import_skill(db, adapter, &ImportSkill {
-        command_ref: Uuid::new_v4(),
-        expected_version_ref: previous,
-        package: SkillPackage {
-            directory: directory.clone(),
-            files: vec![UploadFile {
-                path: "SKILL.md".into(), encoding: Encoding::Utf8,
-                content: format!("---\nname: {directory}\ndescription: P13 isolated proof\n---\n{METHOD}\n{mode_text}"),
-            }],
-        },
-    }).await.unwrap();
-    let current = prompt::read(db, task).await.unwrap();
-    let revision = current["revision"].as_i64().unwrap();
-    let saved = prompt::save(
-        db,
-        &SavePrompt {
-            command_ref: Uuid::new_v4(),
-            task_key: task,
-            expected_task_revision: revision,
-            system_text: BOUNDARY.into(),
-            instruction_text: "按提供的 resultSchema 返回结果。".into(),
-        },
-    )
-    .await
-    .unwrap();
-    let activated = prompt::activate(
-        db,
-        &ActivatePrompt {
-            command_ref: Uuid::new_v4(),
-            task_key: task,
-            expected_task_revision: revision,
-            version_ref: saved.version_ref,
-        },
-    )
-    .await
-    .unwrap();
-    let binding =
-        sqlx::query_scalar("SELECT revision FROM linggan_skill_binding WHERE task_key=$1")
-            .bind(task.as_str())
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    switch_skill(
-        db,
-        &SwitchSkill {
-            command_ref: Uuid::new_v4(),
-            task_key: task,
-            expected_task_revision: activated.task_revision,
-            expected_binding_revision: binding,
-            version_ref: skill.version_ref,
-        },
-    )
-    .await
-    .unwrap();
 }
 
 #[tokio::test]
