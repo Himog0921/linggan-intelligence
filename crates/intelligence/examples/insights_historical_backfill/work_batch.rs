@@ -149,6 +149,16 @@ fn plan_batches(rows: &[Candidate]) -> Vec<WorkBatch> {
         .collect()
 }
 
+pub(super) fn check_media_root() -> Result<()> {
+    let root = std::env::var_os("LINGGAN_LOCAL_MEDIA_ROOT")
+        .map(std::path::PathBuf::from)
+        .ok_or("请配置 LINGGAN_LOCAL_MEDIA_ROOT 后再复核原作材料")?;
+    if !root.is_absolute() || std::fs::read_dir(root).is_err() {
+        return Err("LINGGAN_LOCAL_MEDIA_ROOT 须为可读的本机绝对目录".into());
+    }
+    Ok(())
+}
+
 pub(super) async fn preview(db: &Database, manifest: &WorkBatch) -> Result<Value> {
     let works: Vec<_> = manifest.works.iter().map(|work| work.work_ref).collect();
     Ok(json!({

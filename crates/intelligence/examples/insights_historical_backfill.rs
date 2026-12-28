@@ -37,6 +37,12 @@ async fn main() -> Result<()> {
     {
         return Err("请使用本机日常库或恢复的 proof 副本".into());
     }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--work-preview" | "--work-apply")
+    ) {
+        work_batch::check_media_root()?;
+    }
     let db = Database::connect(&url).await?;
     let output = match args.as_slice() {
         [mode] if mode == "--work-inventory" => work_batch::inventory(&db).await?,
