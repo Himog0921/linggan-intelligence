@@ -54,7 +54,7 @@ proof_exit=0
 cargo_proof -p linggan-intelligence --test topic_map_postgres --test topic_research_executor_postgres --test topic_map_search_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::parent_chain_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
-cargo_proof -p linggan-intelligence --lib topic_map_core::acceptance::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
+cargo_proof -p linggan-intelligence --lib topic_map_core::saved_parent_tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map::operations::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map::directions::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map::direction_history::manual::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
