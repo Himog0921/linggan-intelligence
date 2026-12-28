@@ -80,8 +80,8 @@ struct Proof {
     older: Uuid,
 }
 
-async fn setup() -> Proof {
-    let db = fixture::proof_database("insights_p11_schedule").await;
+async fn setup(schema: &str) -> Proof {
+    let db = fixture::proof_database(schema).await;
     advance(&db, None).await.unwrap();
     let domain: Uuid = sqlx::query_scalar(
         "INSERT INTO observation_domain(domain_ref,name,status)
@@ -358,7 +358,7 @@ async fn assert_shared_demands(proof: &Proof) {
 #[tokio::test]
 #[ignore = "requires isolated local PostgreSQL with PGVector"]
 async fn independent_comments_and_nomination_demands_use_committed_changes() {
-    let proof = setup().await;
+    let proof = setup("insights_p11_schedule").await;
     assert_historical(&proof).await;
     assert_comment_handoff(&proof).await;
     assert_shared_demands(&proof).await;
@@ -367,4 +367,14 @@ async fn independent_comments_and_nomination_demands_use_committed_changes() {
     cases::assert_row_error_replay(&proof).await;
     cases::assert_auto_requalification_and_reconcile(&proof).await;
     cases::assert_roles_and_member_revocation(&proof).await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated local PostgreSQL with PGVector"]
+async fn unavailable_work_stops_retrying_without_affecting_pending_projections_or_revocation() {
+    let proof = setup("insights_schedule_unavailable").await;
+    assert_historical(&proof).await;
+    cases::assert_unavailable_without_profile(&proof).await;
+    cases::assert_retry_and_unknown_author(&proof).await;
+    cases::assert_unavailable_with_profile(&proof).await;
 }

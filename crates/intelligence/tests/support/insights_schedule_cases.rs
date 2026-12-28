@@ -410,3 +410,132 @@ pub(super) async fn assert_row_error_replay(proof: &Proof) {
         [("proof-row-error".into(), 2), ("proof-row-good".into(), 1)]
     );
 }
+
+async fn confirm_ownership(db: &Database, native_id: &str) {
+    sqlx::query(
+        "INSERT INTO insights_ownership_history(platform,native_id,publication_ref)
+         VALUES('xhs',$1,gen_random_uuid())",
+    )
+    .bind(native_id)
+    .execute(db.pool())
+    .await
+    .unwrap();
+}
+
+pub(super) async fn assert_unavailable_without_profile(proof: &Proof) {
+    const NATIVE_ID: &str = "00000000000000000b110003";
+    let Proof { db, domain, .. } = proof;
+    let work = detail(db, NATIVE_ID, Some("own-creator"), 2, "我方记录。", TIME).await;
+    grant(db, work, *domain, "primary").await;
+    confirm_ownership(db, NATIVE_ID).await;
+    advance(db, None).await.unwrap();
+
+    let target = json!({"contentExternalId":NATIVE_ID});
+    let records = (1..=29)
+        .map(|index| {
+            json!({
+                "kind":"comment",
+                "sourceObject":{"platform":"xhs","type":"content","externalId":NATIVE_ID},
+                "payload":{"commentId":format!("owned-{index}"),"noteId":NATIVE_ID,
+                    "text":"合成留言。","authorId":"reader"},
+            })
+        })
+        .collect();
+    fixture::submit_custom_package(
+        db,
+        "xhs",
+        &["comments"],
+        target.clone(),
+        "comments",
+        "xhs",
+        json!({"target":target,"layers":[fixture::coverage_layer("comments",29)]}),
+        records,
+    )
+    .await;
+    let mut changes: Vec<(Uuid, String)> = sqlx::query_as(
+        "UPDATE insights_research_change SET state='retry',reason='profile_not_projected',
+             attempts=34,next_check_at=scope_001_now()
+         WHERE work_ref=$1 AND source_kind='comment' AND profile_ref IS NULL
+         RETURNING change_ref,target_key",
+    )
+    .bind(work)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    changes.sort_unstable();
+    assert_eq!(changes.len(), 29);
+
+    for _ in 0..2 {
+        schedule::tick(db, Some(*domain)).await.unwrap();
+        let blocked: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT change_ref,target_key FROM insights_research_change
+             WHERE work_ref=$1 AND source_kind='comment' AND attempts=35
+               AND state='blocked' AND reason='scope_unavailable' AND next_check_at IS NULL
+             ORDER BY change_ref",
+        )
+        .bind(work)
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(blocked, changes);
+    }
+    let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linggan_material_comment WHERE content_public_ref=$1),
+                (SELECT count(*) FROM insights_research_need WHERE work_ref=$1),
+                (SELECT count(*) FROM insights_research_dispatch_job),
+                (SELECT count(*) FROM linggan_ai_batch),
+                (SELECT count(*) FROM linggan_model_invocation)",
+    )
+    .bind(work)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(counts, (29, 0, 0, 0, 0));
+}
+
+pub(super) async fn assert_unavailable_with_profile(proof: &Proof) {
+    let Proof {
+        db,
+        domain,
+        profile,
+        actor,
+        ..
+    } = proof;
+    let request = register(db, *profile, *actor).await;
+    schedule::tick(db, Some(*domain)).await.unwrap();
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM insights_research_demand WHERE request_ref=$1 AND state='active'",
+    )
+    .bind(request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(active, 2);
+
+    confirm_ownership(db, WORK).await;
+    comment(
+        db,
+        "scope-withdrawal",
+        "作品失去合法用途后的合成留言。",
+        Some("reader"),
+        None,
+        TIME,
+    )
+    .await;
+    schedule::tick(db, Some(*domain)).await.unwrap();
+    let (status, reason, ended_demands): (String, String, i64) = sqlx::query_as(
+        "SELECT q.status,q.reason,(SELECT count(*) FROM insights_research_demand d
+          JOIN insights_research_need n USING(need_ref)
+          WHERE d.request_ref=q.request_ref AND d.state='ended' AND d.ended_at IS NOT NULL
+            AND n.state='blocked' AND n.reason='scope_unavailable')
+         FROM insights_research_request q WHERE q.request_ref=$1",
+    )
+    .bind(request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (status, reason, ended_demands),
+        ("blocked".into(), "scope_changed".into(), 2)
+    );
+}
