@@ -163,6 +163,8 @@ test('DOM fallback rewinds the comment surface before reading a new Attempt', as
   const scrollParent = {
     parentElement: null,
     scrollTop: 640,
+    clientHeight: 300,
+    scrollHeight: 1000,
     scrollTo({ top }) {
       events.push(`scroll:${top}`);
       this.scrollTop = top;
@@ -537,6 +539,70 @@ test('standard detail collects twelve identified rows when the page omits thread
   assert.deepEqual(result.comments.map(({ commentId }) => commentId), rows.map(({ dataset }) => dataset.commentId));
   assert.equal(result.collectionReceipt.expectedCount, 12);
   assert.equal(result.collectionReceipt.state, 'complete');
+});
+
+test('standard detail paginates a scrollable comment panel after ten roots and eighteen replies', async (t) => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const row = (id) => ({
+    dataset: { commentId: id }, innerText: `合成评论 ${id}`,
+    querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
+  });
+  const thread = (index, withReplies = false) => {
+    const root = row(`root-${index}`);
+    const replies = withReplies ? [row(`reply-${index}-1`), row(`reply-${index}-2`)] : [];
+    return {
+      querySelector: () => root,
+      querySelectorAll: (selector) => selector === '.comment-item.comment-item-sub' ? replies : [],
+    };
+  };
+  const threads = Array.from({ length: 10 }, (_, index) => thread(index, index < 9));
+  const frame = { tagName: 'DIV', scrollTop: 0, clientHeight: 540, scrollHeight: 540, scrollBy() {} };
+  const panel = {
+    parentElement: frame,
+    innerText: '共 166 条评论',
+    scrollTop: 0, clientHeight: 300, scrollHeight: 560,
+    getBoundingClientRect: () => ({ top: 50, bottom: 350, width: 360, height: 300 }),
+    scrollBy({ top }) {
+      this.scrollTop = Math.min(this.scrollHeight - this.clientHeight, this.scrollTop + top);
+      if (this.scrollTop === 260 && threads.length === 10) threads.push(thread(10), thread(11));
+    },
+    querySelector: (selector) => selector === '.parent-comment, .comment-item' ? threads[0] : null,
+    querySelectorAll: (selector) => ['.parent-comment', '.parent-comment, .comment-item'].includes(selector) ? [...threads] : [],
+  };
+  globalThis.window = {
+    location: { href: 'https://www.xiaohongshu.com/explore/sampled166', pathname: '/explore/sampled166' },
+    innerHeight: 800,
+    getComputedStyle: (element) => ({ display: 'block', visibility: 'visible', opacity: '1',
+      overflowY: element === panel || element === frame ? 'auto' : 'visible' }),
+  };
+  globalThis.document = {
+    body: { innerText: '' }, documentElement: {}, querySelector: () => null,
+    querySelectorAll: (selector) => selector === '.comments-container' ? [panel] : [],
+  };
+  globalThis.chrome = { runtime: { getURL: () => '' } };
+
+  const result = await collectComments({
+    noteId: 'sampled166', observedNoteId: 'sampled166', publicCommentCount: 166,
+    maxTotal: 30, maxSubComments: 2, expandSampledReplies: true,
+    persist: false, emitReceipt: false, taskSpec: { commentMode: 'sample_30' },
+    executionPolicy: { minimumCooldownMs: 0 },
+  });
+
+  const comments = packageComments({ platform: 'xhs', noteId: 'sampled166', result }).records;
+  const replies = packageReplies({ platform: 'xhs', noteId: 'sampled166', result }).records;
+  assert.deepEqual({
+    pageCount: result.collectionReceipt.pageCommentCount,
+    expected: result.collectionReceipt.expectedCount,
+    sampled: result.collectionReceipt.uniqueCollectedCount,
+    state: result.collectionReceipt.state,
+    reason: result.collectionReceipt.stopReason,
+    rootRows: comments.length,
+    replyRows: replies.length,
+  }, {
+    pageCount: 166, expected: 30, sampled: 30, state: 'complete', reason: 'comment_cap_reached',
+    rootRows: 12, replyRows: 18,
+  });
 });
 
 test('standard detail unfolds replies on this page and applies the limit to unique comment IDs', async (t) => {
