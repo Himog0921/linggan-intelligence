@@ -32,19 +32,22 @@ export function ConnectionForm({ connection, data, action }: { connection: Conne
     <SaveBar busy={action.busy !== null}>保存连接</SaveBar>
   </form>;
 }
-const PERMISSIONS: Record<string, string[]> = { ops_title_label: ['own_published_title'], ocr_recognition: ['manual_ocr_image'], model_probe: ['synthetic_probe', 'model_catalog'], note_interpretation: ['note_material', 'comment_material'], work_comparison: ['note_material'], creator_research: ['note_material'], creator_account_research: ['note_material', 'public_author_bio'], topic_work_research_points: ['note_material'], topic_research: ['note_material', 'comment_material'], comment_understanding: ['note_material', 'comment_material'], comment_problem_consolidation: ['comment_material'], direction_list_draft: ['note_material'], direction_proposal: ['note_material'], author_org_identity: ['public_author_bio'], writing_assistant: ['selected_writing_material'], writing_legacy: ['selected_writing_material'], creation_title: ['selected_writing_material'] };
+const PERMISSIONS: Record<string, string[]> = { ops_title_label: ['own_published_title'], ocr_recognition: ['manual_ocr_image'], model_probe: ['synthetic_probe', 'model_catalog'], note_interpretation: ['note_material', 'comment_material'], work_comparison: ['note_material'], creator_research: ['note_material'], creator_account_research: ['note_material', 'public_author_bio'], content_understanding_deep: ['note_material'], topic_research: ['note_material', 'comment_material'], comment_understanding: ['note_material', 'comment_material'], direction_list_draft: ['note_material'], direction_proposal: ['note_material'], author_org_identity: ['public_author_bio'], writing_assistant: ['selected_writing_material'], writing_legacy: ['selected_writing_material'], creation_title: ['selected_writing_material'] };
 export function EgressForm({ data, connection, action }: { data: AiSettings; connection: Connection; action: AiAction }) {
   const [selection, setSelection] = useState('model_probe:synthetic_probe');
   const [taskKey = '', materialClass = ''] = selection.split(':');
+  const tasks = data.tasks.filter(task => task.lifecycle !== 'retired');
+  const canChange = tasks.some(task => task.taskKey === taskKey && PERMISSIONS[task.taskKey]?.includes(materialClass));
   const current = data.egress.find(e => e.endpointRef === connection.endpointRef && e.taskKey === taskKey && e.materialClass === materialClass);
   const [reason, setReason] = useState('');
   const allowed = current?.allowed !== true;
   function change() {
+    if (!canChange) return;
     const payload = { endpointRef: connection.endpointRef, taskKey, materialClass, expectedEventRef: current?.eventRef ?? null, allowed, reason };
     void action.run(`egress:${connection.endpointRef}:${selection}`, payload, commandRef => command('egress', { ...payload, commandRef }), allowed ? '当前地址的该项材料许可已批准，未创建任务。' : '该项材料许可已撤回，后续派发会重新核对。');
   }
-  return <div className={styles.group}><h3>当前地址的材料外发许可</h3><Field label="工作与材料"><select value={selection} onChange={event => setSelection(event.target.value)}>{data.tasks.flatMap(t => (PERMISSIONS[t.taskKey] ?? []).map(material => <option key={`${t.taskKey}:${material}`} value={`${t.taskKey}:${material}`}>{t.label} · {MATERIAL[material]}</option>))}</select></Field>
-    <Impact title={current?.allowed ? '已批准' : current ? '已撤回' : '尚未批准'} label={allowed ? '批准这项材料外发' : '撤回这项材料外发'} action={change} disabled={action.busy !== null || !reason.trim()}>
+  return <div className={styles.group}><h3>当前地址的材料外发许可</h3><Field label="工作与材料"><select value={selection} onChange={event => setSelection(event.target.value)}>{tasks.flatMap(t => (PERMISSIONS[t.taskKey] ?? []).map(material => <option key={`${t.taskKey}:${material}`} value={`${t.taskKey}:${material}`}>{t.label} · {MATERIAL[material]}</option>))}</select></Field>
+    <Impact title={current?.allowed ? '已批准' : current ? '已撤回' : '尚未批准'} label={allowed ? '批准这项材料外发' : '撤回这项材料外发'} action={change} disabled={!canChange || action.busy !== null || !reason.trim()}>
       <p>{connection.name} · {connection.baseUrl}</p><p>仅授权所选工作与材料类别。测试也需要单独批准“合成测试内容”；保存与批准不自动发起请求。</p>
       <Field label="外发许可原因"><input value={reason} maxLength={300} onChange={e => setReason(e.target.value)} /></Field>
       {current ? <small>上次原因：{current.reason} · <Moment value={current.createdAt} /></small> : null}

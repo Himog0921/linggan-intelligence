@@ -81,12 +81,8 @@ export async function readContentUnderstanding(domain: string, work: string, asO
   return { analysis: analysis as Understanding['analysis'], materialReadiness, currentRequest, deepAnalyses, deepEvidence };
 }
 
-export type DeepResearchWatch = { count: number; submittedAt: number };
 export const contentUnderstandingQueryKey = (domain: string, work: string, revision: string, asOf: string) =>
   ['content-understanding', domain, work, revision, asOf] as const;
-export const deepResearchWatchKey = (domain: string, work: string) =>
-  ['content-understanding-deep-watch', domain, work] as const;
-
 export function useContentUnderstanding(domain: string, work: string, revision: string, asOf: string, active: boolean) {
   return useQuery({
     queryKey: contentUnderstandingQueryKey(domain, work, revision, asOf),

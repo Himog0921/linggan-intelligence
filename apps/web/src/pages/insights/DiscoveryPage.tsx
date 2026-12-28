@@ -87,7 +87,7 @@ export function DiscoveryPage({ memberRef }: { memberRef?: string } = {}) {
         }}>{d.name}</button>)}
     </nav>
   </DomainScopePicker>;
-  return <AppShell active="insights" restrictedOps={!options.admin} boundaryLabel="小红书"
+  return <AppShell active="insights" corpusDomain={option?.ref} restrictedOps={!options.admin} boundaryLabel="小红书"
     contextBar={{ breadcrumb: <ContextBreadcrumb items={['洞察', picker]}/> }}>
     {option ? <WritingEntryScope key={accessKey(options)} member={memberRef} domain={option.ref}
       origin={() => origin.current?.() ?? { search: params.toString(), contentTop: 0, documentTop: 0, originalTop: 0, pages: 0 }}>

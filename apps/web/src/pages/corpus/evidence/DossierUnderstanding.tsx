@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { ActionButton } from '../../../shared/ActionButton';
 import { materialReadinessCopy } from './evidencePresent';
-import { deepResearchWatchKey, useContentUnderstanding, type DeepResearchWatch } from './contentUnderstandingApi';
+import { useContentUnderstanding } from './contentUnderstandingApi';
 import styles from './DossierDocument.module.css';
 
 const GROUPS = [
@@ -11,26 +9,6 @@ const GROUPS = [
   ['expression', '表达方式'], ['participation', '参与方式'],
 ] as const;
 export function DossierUnderstanding({ domain, work, revision, asOf, active }: { domain: string; work: string; revision: string; asOf: string; active: boolean }) {
-  // The header owns the L2 launch action. This shared cache signal lets the dossier
-  // poll for the published finding even when the launch happened from another tab.
-  const watchQuery = useQuery<DeepResearchWatch | null>({
-    queryKey: deepResearchWatchKey(domain, work),
-    queryFn: async () => null,
-    enabled: false,
-    initialData: null,
-    gcTime: 10 * 60 * 1000,
-  });
-  const waiting = watchQuery.data;
-  const [expiredAt, setExpiredAt] = useState<number | null>(null);
-  const submittedAt = waiting?.submittedAt;
-  useEffect(() => {
-    if (submittedAt === undefined) return;
-    const remaining = Math.max(0, 10 * 60 * 1000 - (Date.now() - submittedAt));
-    const timer = window.setTimeout(() => setExpiredAt(submittedAt), remaining);
-    return () => window.clearTimeout(timer);
-  }, [submittedAt]);
-  const watchExpired = waiting !== null && expiredAt === waiting.submittedAt;
-  const watching = waiting !== null && !watchExpired;
   const query = useContentUnderstanding(domain, work, revision, asOf, active);
   const analysis = query.isError ? null : query.data?.analysis;
   const currentRequest = query.data?.currentRequest;
@@ -39,7 +17,6 @@ export function DossierUnderstanding({ domain, work, revision, asOf, active }: {
   const deepEvidence = query.isError ? undefined : query.data?.deepEvidence;
   const materialReadiness = query.isError ? null : query.data?.materialReadiness;
   const readiness = materialReadinessCopy(materialReadiness);
-  const waitingExpired = waiting !== null && watchExpired && (deepAnalyses?.length ?? 0) <= waiting.count;
   return <section className={`${styles.section} ${styles.understanding}`} aria-label="整篇内容理解">
     <header className={styles.sectionIndex}><h2>作品概览</h2></header>
     <div className={styles.content}>
@@ -65,8 +42,6 @@ export function DossierUnderstanding({ domain, work, revision, asOf, active }: {
             </section> : null;
           })}
         </div>
-        {watching && (deepAnalyses?.length ?? 0) <= (waiting?.count ?? 0) ? <p role="status">正在等待研究结果…</p> : null}
-        {waitingExpired ? <p role="status">提交后一段时间内没有新的研究发现出现。可能仍在处理，也可能没有通过校验；稍后刷新页面再看。</p> : null}
         {deepAnalyses?.length ? <section className={styles.researchFindings}>
           <h3 className={styles.researchTitle}>研究发现</h3>
           {deepAnalyses.map(analysis => <article className={styles.researchAnalysis} key={analysis.analysisRef}>

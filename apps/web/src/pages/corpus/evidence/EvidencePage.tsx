@@ -1,6 +1,6 @@
 import { CorpusScope } from './CorpusJudgment';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CorpusFrame } from '../../../corpus/CorpusFrame';
 import { PanelLoadBoundary } from '../../../app/PageLoadFailure';
 import { useCorpusShell } from '../../../corpus/useCorpusShell';
@@ -11,9 +11,10 @@ import { ReadReceipt, ResultsArea } from './ResultsArea';
 import { ReturnBanners } from './ReturnBanners';
 import { SelectionBar } from './SelectionBar';
 import { ToastProvider } from './Toast';
+import { isReadDenied } from './evidenceFeedback';
 import { listKey } from './evidenceKeys';
 import { readoutFacts, readoutTitle } from './evidencePresent';
-import { DEFAULT_QUERY, scopeProblem, toApiParams, type EvidenceQuery, type PanelWidth } from './evidenceQuery';
+import { DEFAULT_QUERY, UUID_PATTERN, scopeProblem, toApiParams, type EvidenceQuery, type PanelWidth } from './evidenceQuery';
 import type { WorkItem } from './evidenceTypes';
 import { assignLocation } from './navigation';
 import { useCollectionSelection } from './useCollectionSelection';
@@ -35,14 +36,25 @@ export function EvidencePage() {
   // ── 领域：以服务器解析为准，缺省或无效就是「未选」，不替用户挑 ─────────────────────
   const shellQuery = useCorpusShell(domainParam);
   const shell = shellQuery.data ?? null;
-  const domain = shell?.selectedDomain ?? null;
+  const domain = isReadDenied(shellQuery.error) ? null : shell?.selectedDomain ?? null;
   const [choiceDismissed, setChoiceDismissed] = useState(false);
 
   // ── 列表与详情 ────────────────────────────────────────────────────────────────
-  const problem = domain === null ? null : scopeProblem(query);
-  const { list, items, last, apiKey } = useWorkList(domain, query, problem !== null);
+  // 列表 GET 自身校验领域并受相同的服务端访问控制。显式领域可与外壳并行读取，展示仍以外壳确认的领域为准。
+  const requestedDomain = domainParam?.trim().toLowerCase() ?? '';
+  const readDomain = domain ?? (shellQuery.isPending && UUID_PATTERN.test(requestedDomain) ? requestedDomain : null);
+  const problem = scopeProblem(query);
+  const { list, items: loadedItems, last: loadedLast, apiKey } = useWorkList(readDomain, query, problem !== null);
+  const listDenied = isReadDenied(list.error);
+  const listVisible = domain !== null && !shellQuery.isError && !listDenied;
+  const items = listVisible ? loadedItems : [];
+  const last = listVisible ? loadedLast : null;
+  const firstWorksVisible = items.length > 0;
+  useEffect(() => {
+    if (firstWorksVisible) performance.mark?.('linggan:evidence:works-visible');
+  }, [firstWorksVisible, apiKey]);
   // V2: 浏览态不自动打开首篇；显式作品地址仍可直接读取，不要求作品出现在当前批次。
-  const selected = domain !== null ? query.work : null;
+  const selected = domain !== null && !listDenied ? query.work : null;
   const listItem = items.find(item => item.ref === selected) ?? null;
   const { detail, refetch: refetchDetail } = useWorkDetail({ domain, selected, listItem, collectionRunRef: query.collectionRunRef });
 
@@ -195,7 +207,7 @@ export function EvidencePage() {
             </PanelLoadBoundary>
           </div>
         </div>
-        {shell !== null && !hasDomain && !choiceDismissed ? (
+        {shell !== null && !shellQuery.isError && !hasDomain && !choiceDismissed ? (
           <DomainChoiceDialog domains={shell.domains} pendingWork={query.work} onClose={() => setChoiceDismissed(true)} />
         ) : null}
       </div>

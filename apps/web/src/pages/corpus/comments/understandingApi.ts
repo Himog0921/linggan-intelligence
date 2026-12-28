@@ -1,17 +1,12 @@
-import { ApiError, isRecord, requestJson } from '../../../shared/api';
+import { isRecord, requestJson } from '../../../shared/api';
 import { bool, decode, list, num, obj, optBool, optNum, optObj, optStr, str, strList } from '../../../shared/decode';
 import { REASONS } from './researchModel';
-import type { SelectedComment } from './studyApi';
+import type { CommentKey } from './studyApi';
 
 const root = '/api/local/comment-research/v2';
 function read(path: string, domain: string, fields: Record<string, string> = {}, signal?: AbortSignal) {
   return requestJson(`${root}${path}?${new URLSearchParams({ domainRef: domain, ...fields })}`, { signal });
 }
-function post(path: string, body: unknown) {
-  return requestJson(root + path, { method: 'POST', body });
-}
-const selection = (entry: SelectedComment) => ({ workRef: entry.commentKey.workRef, sourceRef: entry.sourceRef, observationRole: entry.observationRole });
-
 export const detailReasons: Record<string, string> = {
   ...REASONS,
   source_unavailable: '来源不可用', workAuthorUnknown: '作品作者未知', creatorVoice: '创作者本人评论',
@@ -36,55 +31,7 @@ export const detailReasons: Record<string, string> = {
   target_all_signals_invalid: '各项信号均未通过原声检查',
 };
 export function why(code: string) { return detailReasons[code] ?? '请查看任务设置或执行记录'; }
-export function commandError(error: unknown) {
-  if (error instanceof ApiError) {
-    if (!error.answered) return '回执未确认。请沿用同一请求重试。';
-    if (isRecord(error.responseBody) && Array.isArray(error.responseBody.reasons)) {
-      return error.responseBody.reasons.filter((value): value is string => typeof value === 'string').map(why).join('、');
-    }
-    if (isRecord(error.responseBody) && error.responseBody.error === 'ai_revision_conflict') return '材料或配置已变化，请重新预览。';
-  }
-  return '操作未完成，请检查 AI 设置和材料状态。';
-}
-export function uncertain(error: unknown) {
-  return !(error instanceof ApiError) || !error.answered;
-}
-
-export async function previewSelection(domain: string, selected: SelectedComment[], rerun: boolean) {
-  return decode(await post('/preview', { domainRef: domain, selections: selected.map(selection), rerun }), row => {
-    if (str(row, 'domainRef') !== domain) throw new Error('预览范围不一致');
-    const waiting = obj(row, 'waitingL1');
-    return {
-      knowledgeCutoff: str(row, 'knowledgeCutoff'), planHash: str(row, 'planHash'),
-      taskConfigRef: str(row, 'taskConfigRef'), taskRevision: num(row, 'taskRevision'),
-      selected: num(row, 'selectedCount'), researchable: num(row, 'researchableCount'),
-      units: num(row, 'unitCount'), works: num(row, 'workCount'), calls: num(row, 'expectedModelCalls'),
-      waiting: num(waiting, 'targetCount'), missingWorks: strList(waiting, 'workRefs'),
-      researched: num(row, 'alreadyResearchedCount'), active: num(row, 'alreadyQueuedCount'),
-      unresolved: num(row, 'dispatchUnresolvedCount'),
-      exclusions: Object.keys(obj(row, 'excludedCounts')).map(code => ({ code, count: num(obj(row, 'excludedCounts'), code) })),
-      // CONTRACT 第二轮 §6：逐作品计划与逐条排除是可选增量；旧服务缺失时为 null，预览沿用按所选评论分组的降级显示。
-      groups: row.groups == null ? null : list(row, 'groups', item => ({
-        workRef: str(item, 'workRef'), workTitle: optStr(item, 'workTitle'), selected: num(item, 'selectedCount'),
-        researchable: num(item, 'researchableCount'), units: num(item, 'unitCount'), researched: num(item, 'alreadyResearchedCount'),
-        waitingL1: bool(item, 'waitingL1'), active: num(item, 'activeCount'),
-      })),
-      excludedTargets: row.excludedTargets == null ? null : list(row, 'excludedTargets', item => ({
-        workRef: str(item, 'workRef'), commentExternalId: str(item, 'commentExternalId'), reason: str(item, 'reason'),
-      })),
-      excludedTruncated: optBool(row, 'excludedTargetsTruncated') ?? false,
-    };
-  });
-}
-export type PreviewPlan = Awaited<ReturnType<typeof previewSelection>>;
 export type ResearchRun = Awaited<ReturnType<typeof readRuns>>['runs'][number];
-export async function startSelection(domain: string, selected: SelectedComment[], rerun: boolean, plan: PreviewPlan, commandRef: string) {
-  return decode(await post('/runs', {
-    domainRef: domain, commandRef, selections: selected.map(selection), rerun,
-    knowledgeCutoff: plan.knowledgeCutoff, expectedPlanHash: plan.planHash,
-    taskConfigRef: plan.taskConfigRef, expectedTaskRevision: plan.taskRevision,
-  }), row => ({ batchRef: str(row, 'batchRef'), unitCount: num(row, 'unitCount'), targetCount: num(row, 'targetCount') }));
-}
 function pairBasis(row: Record<string, unknown> | null) {
   if (!row) return null;
   function dimension(key: string) {
@@ -154,17 +101,6 @@ export async function readRun(domain: string, batch: string, signal?: AbortSigna
     };
   });
 }
-export async function cancelRun(domainRef: string, batchRef: string, commandRef: string) {
-  return decode(await post('/cancel', { domainRef, batchRef, commandRef }), row => {
-    if (str(row, 'batchRef') !== batchRef || !bool(row, 'cancelRequested')) throw new Error('取消回执未确认');
-  });
-}
-export const startConsolidation = (domainRef: string, expectedTaskRevision: number, commandRef: string, researchBatchRef?: string) =>
-  post('/consolidation', { domainRef, expectedTaskRevision, commandRef, researchBatchRef, judgmentOnly: researchBatchRef ? true : undefined });
-export const approveConsolidation = (domainRef: string, invocationRef: string, pairKey: string, commandRef: string) =>
-  post('/redirects/approve', { domainRef, invocationRef, pairKey, commandRef });
-export const revokeRedirect = (domainRef: string, redirectRef: string, commandRef: string) => post('/redirects/revoke', { domainRef, redirectRef, commandRef });
-
 function problemSummary(row: Record<string, unknown>) {
   return { problemRef: str(row, 'problemRef'), label: str(row, 'label'), state: str(row, 'state'), authors: num(row, 'authorCount') };
 }
@@ -201,47 +137,11 @@ export async function readLatest(domain: string, workRef: string, sourceRef: str
   });
 }
 
-export async function planL1(domainRef: string, workRef: string) {
-  const endpoint = '/api/local/content-understanding';
-  return decode(await requestJson(`${endpoint}/preview?${new URLSearchParams({domainRef, workRef})}`), row => ({
-    domainRef: str(row, 'domainRef'), workRef: str(row, 'workRef'), inputHash: str(row, 'inputHash'), knowledgeCutoff: str(row, 'knowledgeCutoff'),
-    taskConfigRef: str(row, 'taskConfigRef'), taskRevision: num(row, 'taskRevision'),
-    canStart: bool(row, 'canStart'), reasons: strList(row, 'reasons'),
-  }));
-}
-export async function submitL1(plan: Awaited<ReturnType<typeof planL1>>, commandRef: string) {
-  const { domainRef, workRef, knowledgeCutoff, taskConfigRef, taskRevision, inputHash } = plan;
-  return decode(await requestJson('/api/local/content-understanding', { method: 'POST',
-    body: { domainRef, workRef, commandRef, knowledgeCutoff, taskConfigRef, taskRevision, inputHash } }),
-  row => ({ reused: bool(row, 'reused'), requestRef: str(row, 'requestRef') }));
-}
-
-export type CommentAutomationCadence = 'daily' | 'incremental';
-
-function automationSetting(row: Record<string, unknown>) {
-  // An idempotent replay may return the receipt saved before cadence was introduced.
-  const cadence: CommentAutomationCadence = row.cadence === undefined ? 'daily' : automationCadence(row.cadence);
-  return {
-    domainRef: str(row, 'domainRef'), enabled: bool(row, 'enabled'), revision: num(row, 'revision'),
-    autoSubmit: optBool(row, 'autoSubmit') ?? false,
-    cadence, intervalMinutes: row.intervalMinutes === undefined ? 30 : num(row, 'intervalMinutes'),
-    quotaTimeZoneEffectiveAt: optStr(row, 'quotaTimeZoneEffectiveAt'),
-    minuteOfDay: num(row, 'minuteOfDay'), timeZone: str(row, 'timeZone'), selectionLimit: num(row, 'selectionLimit'),
-    enabledFrom: optStr(row, 'enabledFrom'), nextRunAt: optStr(row, 'nextRunAt'),
-  };
-}
-function automationCadence(value: unknown): CommentAutomationCadence {
-  if (value === 'daily' || value === 'incremental') return value;
-  throw new Error('评论研究自动化运行方式无效');
-}
-
-export type CommentAutomationSetting = ReturnType<typeof automationSetting>;
 export async function readAutomation(domain: string, before: string | null, signal?: AbortSignal) {
   return decode(await read('/automation', domain, before ? { before } : {}, signal), row => {
-    const setting = automationSetting(obj(row, 'setting'));
-    if (setting.domainRef !== domain) throw new Error('自动化设置领域不一致');
+    if (str(obj(row, 'setting'), 'domainRef') !== domain) throw new Error('自动研究清单领域不一致');
     return {
-      setting, nextBefore: optStr(row, 'nextBefore'),
+      nextBefore: optStr(row, 'nextBefore'),
       selections: list(row, 'selections', item => ({
         selectionRef: str(item, 'selectionRef'), scheduledAt: str(item, 'scheduledAt'),
         generatedAt: str(item, 'generatedAt'), targetCount: num(item, 'targetCount'),
@@ -252,23 +152,10 @@ export async function readAutomation(domain: string, before: string | null, sign
     };
   });
 }
-export interface CommentAutomationChange {
-  commandRef: string; domainRef: string; expectedRevision: number; enabled: boolean;
-  minuteOfDay: number; timeZone: string; selectionLimit: number; autoSubmit: boolean;
-  cadence: CommentAutomationCadence; intervalMinutes: number;
-}
-export async function changeAutomation(change: CommentAutomationChange) {
-  return decode(await post('/automation', change), row => {
-    const setting = automationSetting(row);
-    if (setting.domainRef !== change.domainRef) throw new Error('自动化设置回执领域不一致');
-    return setting;
-  });
-}
-export async function readAutomationSelection(domain: string, selectionRef: string, signal?: AbortSignal): Promise<SelectedComment[]> {
+export async function readAutomationSelection(domain: string, selectionRef: string, signal?: AbortSignal): Promise<{ commentKey: CommentKey }[]> {
   return decode(await read(`/automation/selections/${encodeURIComponent(selectionRef)}`, domain, {}, signal), row => {
     if (str(row, 'domainRef') !== domain || str(row, 'selectionRef') !== selectionRef) throw new Error('自动清单范围不一致');
     return list(row, 'selections', item => ({
-      sourceRef: str(item, 'sourceRef'), observationRole: str(item, 'observationRole'),
       commentKey: { workRef: str(item, 'workRef'), commentExternalId: str(item, 'commentExternalId') },
     }));
   });

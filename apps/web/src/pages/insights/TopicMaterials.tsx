@@ -2,7 +2,7 @@ import { ActionButton } from '../../shared/ActionButton';
 import { EvidenceCard } from './TopicEvidence';
 import { PickWritingSource } from './WritingEntry';
 import { WorkMark, BorrowLine } from './WorkSemantics';
-import { borrowPreview } from './model';
+import { borrowPreview, quantity } from './model';
 import { PickBorrow } from './PickBorrow';
 import { useScopedWorkSummaries } from './useWorkSummaries';
 import { topicCanStart, type TopicDetail, type TopicEvidence } from './topicsApi';
@@ -10,9 +10,13 @@ import s from './TopicBrowser.module.css';
 
 export function TopicCount({ items }: { items: TopicEvidence[] }) {
   const sources = new Set(items.flatMap(item => item.role === 'support' && item.profile ? [item.profile] : []));
-  const counters = items.filter(item => item.role === 'counter' || item.role === 'limit');
-  return <p className={s.muted}>{sources.size ? '独立支持作品 ' + sources.size + ' 篇' : '独立支持来源待核'}
-    {!!counters.length && ' · 另有 ' + counters.length + ' 条不同情况'}</p>;
+  const limits = items.filter(item => item.role === 'limit').length;
+  const counters = items.filter(item => item.role === 'counter').length;
+  return <p className={`${s.muted} ${s.evidenceCount}`}>
+    {sources.size ? '独立支持作品 ' + quantity(String(sources.size), true) + ' 篇' : '独立支持来源待核'}
+    {' · 适用限制 ' + quantity(String(limits), true) + ' 条'}
+    {' · 反例 ' + quantity(String(counters), true) + ' 条'}
+  </p>;
 }
 
 export function TopicMaterials({ items, topic, member, openSource }: {
@@ -60,7 +64,9 @@ export function TopicMaterials({ items, topic, member, openSource }: {
   return <>
     {group('读者怎么说', items.filter(item => item.role === 'support' && (item.context || item.materialRef)))}
     {group('作品依据', items.filter(item => item.role === 'support' && !item.context && !item.materialRef))}
-    {group('还有不同情况', items.filter(item => ['counter', 'limit', 'context'].includes(item.role)))}
+    {group('适用限制', items.filter(item => item.role === 'limit'))}
+    {group('反例', items.filter(item => item.role === 'counter'))}
+    {group('补充语境', items.filter(item => item.role === 'context'))}
     {(expressions.length > 0 || methods.length > 0) && <section className={s.sourceSection} aria-label="可以借的写法">
       <h4>可以借的写法</h4>
       {expressions.map(item => <EvidenceCard key={item.ref} evidence={item} openSource={openSource}/>)}

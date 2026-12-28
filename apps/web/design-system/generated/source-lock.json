@@ -1,5 +1,5 @@
 {
-  "fingerprint": "7aec3718014e98ee76d2d90c1f98e0b9dd6e096956d82993b10c1842a0ed403f",
+  "fingerprint": "fc1b139763190a027bcd8e72b745fbac101d6ffa8e0015c0735b21849b267315",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -215,7 +215,7 @@
     },
     {
       "path": "apps/web/src/app/AppShell.tsx",
-      "sha256": "ca3b1c55a763f305fb55dba7da0f5d1be06d89775a2f366266a5770a2b106335"
+      "sha256": "57c2e20d07e149c9ea2d89de89f7c759d06f3152fd6d407fc8ec8ce7d3298fe4"
     },
     {
       "path": "apps/web/src/app/ContextTexture.module.css",
@@ -311,11 +311,11 @@
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsPage.tsx",
-      "sha256": "a163f1b953242f057a3df4d7b3b71e0b403cfe0c67af5c22590fab6e1b4097cc"
+      "sha256": "1453758822303160b35aac51c1ec169f045b0dc206755c107154e97e995b3d06"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsView.tsx",
-      "sha256": "864b246394cd8adbca3faaa75706bddc7704bf9e7ba00eef704ffcca00b3a43c"
+      "sha256": "e758264977a1dfc2d1e27bbd8e753eaad7ba06cb732fc3171c2168172a4f3d9e"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/ObservationSeries.tsx",
@@ -355,7 +355,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/EvidencePage.tsx",
-      "sha256": "79ab3b15e84b4f5eeb913a4388f586405d0ad81d5427a933fc39a8c5067f0ad8"
+      "sha256": "26cc06e09726234a68b1701a052e9657df362bc9f2d0517a53fb834843ab92b4"
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/InspectorToolIcon.tsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "56fed721fc3465e4d57db0031c75e89a80c227eea2748f9c696e29e93c7d9287"
+      "sha256": "23d9e25bb89880cdf920432efdcf0c9c689b4cdc527ea6c9f5c40804ba9f1a53"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -379,7 +379,7 @@
     },
     {
       "path": "apps/web/src/pages/login/LoginPage.tsx",
-      "sha256": "86b297f19cbb503cdb7a5b6dbd19e3bcaff134a24c72ba3f81baf9d470770d89"
+      "sha256": "a5562fc6224cff10b1a25b55547363ad886dbdea2b05490533d8295ddb871758"
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",
@@ -447,7 +447,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "c4b403ef3ce88c1a6664b4803385c44713b26164d7e969265e5325756c1e25ee"
+      "sha256": "e2378d576c26a398e86abe4fb982c4f0c5dd1ae6d4f0619bb51983f987172663"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
@@ -495,7 +495,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "afd581a95e25c9fbbbd50284767d271413c0e7497f9dc94ba46a04a10ec6010d"
+      "sha256": "dc229323d267bbf54a26fc9f74b9bb205d50af36eea24ce2fdc74e5d0ec4500f"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",

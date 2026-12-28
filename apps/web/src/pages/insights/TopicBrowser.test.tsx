@@ -148,6 +148,73 @@ it('从计票路径回查当前证据和反例，撤回依据后收起旧句并�
   expect(send.mock.calls.some(([url]) => url.endsWith('/evidence'))).toBe(true);
 });
 
+const limitProof = { evidence_ref: ref(65), profile_ref: profile, quote: '只适用于周一的记录', role: 'limit' };
+const contextProof = { evidence_ref: ref(66), profile_ref: profile, quote: '观察发生在晚饭前', role: 'context' };
+
+it.each([
+  { limits: false, counters: false },
+  { limits: true, counters: false },
+  { limits: false, counters: true },
+  { limits: true, counters: true },
+])('适用限制与反例分别展示（限制 $limits，反例 $counters）', async ({ limits, counters }) => {
+  mount('&topics=true&topic=' + topic, url => {
+    if (!url.startsWith('/api/insights/topics/' + topic)) return;
+    return json({ ...detail, evidence: [
+      proof, { ...proof, evidence_ref: ref(67), quote: '同一篇作品的另一条支持', text_location: null },
+      contextProof, ...(limits ? [limitProof] : []), ...(counters ? [counterProof] : []),
+    ] });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '回查证据' }));
+  const panel = within(screen.getByRole('region', { name: '证据与反例' }));
+  expect(await panel.findByText(`独立支持作品 1 篇 · 适用限制 ${Number(limits)} 条 · 反例 ${Number(counters)} 条`)).toBeVisible();
+  expect(panel.getByRole('heading', { name: '补充语境' })).toBeVisible();
+  expect(Boolean(panel.queryByRole('heading', { name: '适用限制' }))).toBe(limits);
+  expect(Boolean(panel.queryByRole('button', { name: '只看反例' }))).toBe(counters);
+  if (counters) {
+    fireEvent.click(panel.getByRole('button', { name: '只看反例' }));
+    expect(panel.getByText(counterProof.quote)).toBeVisible();
+    expect(panel.queryByText(limitProof.quote)).toBeNull();
+    expect(panel.queryByText(contextProof.quote)).toBeNull();
+  }
+});
+
+it('撤回当前反例后自动恢复全部证据，新增反例不会恢复旧筛选', async () => {
+  let withdrawn = false;
+  const { client } = mount('&topics=true&topic=' + topic, url => {
+    if (!url.endsWith('/evidence')) return;
+    return json({ ...detail, evidence: [proof, limitProof, ...(withdrawn ? [] : [counterProof])] });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '回查证据' }));
+  fireEvent.click(await screen.findByRole('button', { name: '只看反例' }));
+  expect(screen.getByRole('button', { name: '只看反例' })).toHaveAttribute('aria-pressed', 'true');
+  withdrawn = true;
+  const refresh = () => act(async () => client.invalidateQueries({
+    predicate: query => query.queryKey.includes('evidence'),
+  }));
+  await refresh();
+  expect(await screen.findByText(limitProof.quote)).toBeVisible();
+  expect(screen.getByText(proof.quote)).toBeVisible();
+  expect(screen.queryByRole('button', { name: '只看反例' })).toBeNull();
+  withdrawn = false;
+  await refresh();
+  expect(await screen.findByRole('button', { name: '只看反例' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByText(limitProof.quote)).toBeVisible();
+});
+
+it('进入语料时仅随链接传递发现页已确认的领域', async () => {
+  const second = ref(68);
+  mount('&view=peers&q=保留在发现', url => {
+    if (url === '/api/insights/domains') return json({
+      domains: [...domainOptions, { domain_ref: second, name: '第二领域' }],
+      selected_domain: domain, admin: true,
+    });
+  });
+  const corpus = await screen.findByRole('link', { name: '语料' });
+  expect(corpus).toHaveAttribute('href', '/corpus/evidence?domain=' + domain);
+  fireEvent.click(screen.getByRole('button', { name: '第二领域' }));
+  expect(corpus).toHaveAttribute('href', '/corpus/evidence?domain=' + second);
+});
+
 it('按当时题目版本提交收藏和反馈，收藏使用服务端回执', async () => {
   const bookmark = vi.fn();
   const feedback = vi.fn();
@@ -356,7 +423,7 @@ it('同一作品三条发言只算一个支持来源，两篇表达参考不计�
   fireEvent.click(screen.getByRole('button', { name: '回查证据' }));
   const readers = await screen.findByRole('region', { name: '读者怎么说' });
   expect(within(readers).getByText('同一作品 · 3 条')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: '还有不同情况' })).getByText(counterProof.quote)).toBeVisible();
+  expect(within(screen.getByRole('region', { name: '反例' })).getByText(counterProof.quote)).toBeVisible();
   fireEvent.click(within(readers).getByRole('button', { name: '取这句作开头' }));
   const methods = screen.getByRole('region', { name: '可以借的写法' });
   fireEvent.click(await within(methods).findByRole('button', { name: '只借表达' }));

@@ -48,10 +48,5 @@ export interface StudyNavigation {
   problem(problemRef: string | null, options?: { related?: boolean }): void;
   /** 打开研究记录对话框，可展开某个批次。 */
   records(runRef?: string | null): void;
-  /** 打开研究预览对话框。 */
-  preview(selected: SelectedComment[], options?: { rerun?: boolean; submitted?: () => void }): void;
   toast(message: string): void;
 }
-
-/** text/workTitle 只供预览对话框展示，不随请求发送。 */
-export interface SelectedComment { sourceRef: string; commentKey: CommentKey; observationRole: string; text?: string | null; workTitle?: string | null }

@@ -69,7 +69,7 @@ describe('AI 设置四区', () => {
     await waitFor(() => expect(active).toBe('prompt-v1'));
     expect(posts().map(call => call.path)).toEqual(['/api/local/ai-settings/prompts/save', '/api/local/ai-settings/prompts/activate', '/api/local/ai-settings/prompts/activate']);
   });
-  it('同一主题任务的旧归并提示词可查阅，只能启用兼容版本', async () => {
+  it('旧归并提示词仍可查阅，当前洞察研究的做法由服务端固定', async () => {
     const seed = settingsFixture();
     const taskKey = 'topic_research';
     const config = { ...seed.configurations[0]!, taskKey };
@@ -84,8 +84,9 @@ describe('AI 设置四区', () => {
     fireEvent.change(versions, { target: { value: historical.versionRef } });
     expect(screen.getByLabelText('系统提示词')).toHaveValue(historical.systemText);
     expect(screen.getByLabelText('系统提示词')).toHaveAttribute('readonly');
-    expect(screen.getByRole('button', { name: '保存提示词新版本' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '启用此提示词版本' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '保存提示词新版本' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '启用此提示词版本' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '切换做法版本' })).toBeNull();
     expect(posts()).toHaveLength(0);
   });
   it('直接创建做法，不启动任务或模型', async () => {
@@ -180,7 +181,7 @@ describe('AI 设置四区', () => {
     expect(posts()).toHaveLength(1);
     expect(posts()[0]).toMatchObject({ path: '/api/local/ai-settings/skills/switch', body: { taskKey: 'writing_legacy', versionRef: 'version-2', expectedTaskRevision: 0, expectedBindingRevision: 0 } });
   });
-  it.each(['ops_title_label','comment_understanding','comment_problem_consolidation','topic_work_research_points','topic_research','creator_research','creator_account_research'])('研究阶段 %s 可编辑提示词与切换做法', async taskKey => {
+  it.each(['ops_title_label','creator_research','creator_account_research'])('研究阶段 %s 可编辑提示词与切换做法', async taskKey => {
     const seed = settingsFixture();
     const config = { ...seed.configurations[0]!, taskKey, skillVersionRef: null, executionContract: null };
     const version = { versionRef: 'version-1', versionNo: 1, description: 'Synthetic', packageSha256: 'a'.repeat(64), sourceSha256: 'b'.repeat(64), disableModelInvocation: false, createdAt: config.createdAt, fileCount: 1 };

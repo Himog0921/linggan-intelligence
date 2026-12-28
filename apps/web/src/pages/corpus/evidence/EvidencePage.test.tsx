@@ -174,14 +174,37 @@ describe('读取失败要如实说', () => {
     expect(screen.queryByText('本机材料读取暂时不可用')).not.toBeInTheDocument();
   });
 
-  it('外壳读取失败：不读列表；「重试读取」之后恢复', async () => {
+  it('外壳读取失败时不展示并行列表，重试成功后恢复', async () => {
     pageRoutes(kit, { shell: fail(503, 'domain_read_unavailable') });
     const { user } = renderEvidencePage();
     expect(await screen.findByRole('heading', { name: '读取失败' })).toBeInTheDocument();
-    expect(listCalls()).toHaveLength(0);
+    expect(listCalls()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '合成作品 1' })).toBeNull();
     pageRoutes(kit);
     await user.click(screen.getByRole('button', { name: '重试读取' }));
     expect(await screen.findByRole('button', { name: '合成作品 1' })).toBeInTheDocument();
+  });
+
+  it('已选领域会并行读取列表，外壳拒绝时不展示提前读到的作品', async () => {
+    let refuse!: () => void;
+    const gate = new Promise<void>(resolve => { refuse = resolve; });
+    pageRoutes(kit, { shell: async () => { await gate; return { status: 403, body: {} }; } });
+    renderEvidencePage(pageUrl(`domain=${DOMAIN}&work=${workRef(1)}`));
+    await waitFor(() => expect(listCalls()).toHaveLength(1));
+    expect(screen.getByText('正在读取领域…')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '合成作品 1' })).toBeNull();
+    refuse();
+    expect(await screen.findByText(/服务拒绝访问（HTTP 403）/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '合成作品 1' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '选择研究领域' })).toBeNull();
+    expect(kit.of('GET', detailPathOf(1))).toHaveLength(0);
+  });
+
+  it('材料接口返回 403 时显示访问诊断', async () => {
+    pageRoutes(kit, { list: fail(403, 'missing_scope') });
+    renderEvidencePage();
+    expect(await screen.findByText(/服务拒绝访问（HTTP 403）/)).toBeVisible();
+    expect(screen.queryByText('当前查询没有匹配的作品材料')).toBeNull();
   });
 
   it('空结果：读取成功但没有匹配，并说明这不证明现实里没有', async () => {

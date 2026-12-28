@@ -172,11 +172,11 @@ describe('AI 设置正式四视图', () => {
     mount('/settings/models?view=runs');
     expect(await screen.findByRole('heading', { name: '运行与用量', level: 2 })).toBeInTheDocument();
     expect(await screen.findByText('synthetic-model')).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*3 个来源/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*3 个来源/ })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /作品研究要点.*1 个来源/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*0 个来源/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /主题归属.*来源数未知/ })).toBeInTheDocument();
-    await user.click(within(screen.getByRole('row', { name: /主题归属.*3 个来源/ })).getByRole('button', { name: '查看' }));
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*0 个来源/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /主题归属与评论发现.*来源数未知/ })).toBeInTheDocument();
+    await user.click(within(screen.getByRole('row', { name: /主题归属与评论发现.*3 个来源/ })).getByRole('button', { name: '查看' }));
     expect(screen.getByRole('dialog', { name: '调用与版本详情' })).toBeInTheDocument();
     expect(screen.getByText('model_call_failed')).toBeInTheDocument();
     expect(screen.getByText('未知（未定价）')).toBeInTheDocument();

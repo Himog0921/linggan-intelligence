@@ -31,15 +31,14 @@ describe('D3 review regression boundaries', () => {
   await act(async()=>{finish(json({items:[{workRef:WORK,displayTitle:'SYNTHETIC 过期搜索'}],page:{nextCursor:null}}));await Promise.resolve();});expect(router.state.location.search).toContain('q=new-filter');expect(screen.queryByRole('option',{name:'SYNTHETIC 过期搜索'})).not.toBeInTheDocument();
  });
 
- it('a failed background shell refresh preserves the current comment filter and selection without a write', async () => {
+ it('a failed background shell refresh preserves the current comment filter without a write', async () => {
   let shellReads = 0;
   installFetch(url => url.pathname === '/api/local/corpus/shell' && ++shellReads > 1 ? json({ error: 'unavailable' }, 503) : undefined);
   const { queryClient } = renderPage(`domain=${DOMAIN}&view=comments&q=kept`);
-  await screen.findByRole('table'); await userEvent.click(screen.getByRole('button', { name: '选择评论' })); await userEvent.click(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]!);
+  await screen.findByRole('table');
   await act(async () => { await queryClient.refetchQueries({ queryKey: ['corpus-shell', DOMAIN] }); });
   await screen.findByText(/领域信息刷新失败/);
   expect(screen.getByRole('searchbox', { name: '字面搜索' })).toHaveValue('kept');
-  expect(screen.getAllByRole('checkbox', { name: '选择这条评论' })[0]).toBeChecked();
   expect(writes()).toEqual([]);
  });
 

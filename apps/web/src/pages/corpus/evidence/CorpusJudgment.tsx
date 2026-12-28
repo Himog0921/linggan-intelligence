@@ -26,12 +26,6 @@ export function CorpusMark({ item }: { item: WorkItem }) {
   return results && item.platform === 'xhs' ? <WorkMark summary={results.data?.get(item.ref)}/> : null;
 }
 
-export function ExternalResearch({ item, children }: { item: WorkItem; children: ReactNode }) {
-  const results = useContext(CorpusContext);
-  const summary = results?.data?.get(item.ref);
-  return summary?.identity === 'own' || summary?.allowedUse === 'review_only' ? null : children;
-}
-
 export function CorpusDecision({ domain, item }: { domain: string; item: WorkItem }) {
   const results = useContext(CorpusContext);
   if (!results || item.platform !== 'xhs') return null;

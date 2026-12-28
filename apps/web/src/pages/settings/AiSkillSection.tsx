@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { parseWritingSuggestion } from '../workbench/workbenchModel';
 import { AI_SETTINGS_KEY, command, fetchComparison, fetchPrompts, fetchSamples, fetchSkill, type parseSkill } from './aiSettingsApi';
-import { BATCH_STATE, TASK_STATE, type AiSettings, type Json, type Task } from './aiSettingsModel';
+import { BATCH_STATE, INSIGHTS_RESEARCH_TASKS, TASK_STATE, type AiSettings, type Json, type Task } from './aiSettingsModel';
 import { Field, Moment, Reference } from './AiSettingsFields';
 import { readSkillFolder } from './aiSkillUpload';
 import type { AiAction } from './useAiAction';
@@ -39,7 +39,7 @@ function PromptEditor({ task, revision, version, active, action, onSaved }: {
     <p>{version.selectable ? '可启用兼容的历史版本。编辑后请先保存新版本。保存不会调用模型。' : '此版本可用于查阅历史任务。'}</p>
   </form>;
 }
-function PromptPanel({ task, action }: { task: Task; action: AiAction }) {
+function PromptPanel({ task, action, historical = false }: { task: Task; action: AiAction; historical?: boolean }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState('');
   const key = ['ai-prompts', task.taskKey] as const;
@@ -52,11 +52,14 @@ function PromptPanel({ task, action }: { task: Task; action: AiAction }) {
     await client.invalidateQueries({ queryKey: key });
     if (reference) setSelected(reference);
   }
-  return <section className={styles.group}><h3>{task.label} · 提示词</h3>
+  return <section className={styles.group}><h3>{task.label} · {historical ? '历史提示词' : '提示词'}</h3>
     <Field label="提示词版本"><select value={version?.versionRef ?? ''} onChange={event => setSelected(event.target.value)}>
-      {query.data.versions.map(item => <option key={item.versionRef} value={item.versionRef}>v{item.versionNo}{!item.selectable ? ' · 历史只读' : item.versionRef === query.data.activeVersionRef ? ' · 当前启用' : ''}</option>)}
+      {query.data.versions.map(item => <option key={item.versionRef} value={item.versionRef}>v{item.versionNo}{historical || !item.selectable ? ' · 历史只读' : item.versionRef === query.data.activeVersionRef ? ' · 当前启用' : ''}</option>)}
     </select></Field>
-    {version ? <PromptEditor key={version.versionRef} task={task.taskKey} revision={query.data.revision} version={version}
+    {version ? historical ? <div className={styles.form}>
+      <Field label="系统提示词"><textarea readOnly value={version.systemText} rows={9}/></Field>
+      <Field label="任务指令"><textarea readOnly value={version.instructionText} rows={9}/></Field>
+    </div> : <PromptEditor key={version.versionRef} task={task.taskKey} revision={query.data.revision} version={version}
       active={version.versionRef === query.data.activeVersionRef} action={action} onSaved={refresh} /> : <p>尚无提示词版本。</p>}
   </section>;
 }
@@ -201,11 +204,16 @@ function TrialPanel({ data, task, action }: { data: AiSettings; task: Task; acti
 }
 export function AiSkillSection({ data, action, linkBase = '?section=skills&task=' }: { data: AiSettings; action: AiAction; linkBase?: string }) {
   const [query] = useSearchParams(); const versionRef = query.get('version');
-  const tasks = data.tasks.filter(t => t.taskKey !== 'note_interpretation' && t.lifecycle !== 'retired' && t.skillAllowed);
-  const task = tasks.find(t => t.taskKey === query.get('task')) ?? tasks.find(t => t.taskKey === 'writing_legacy');
+  const requestedTask = query.get('task');
+  const tasks = data.tasks.filter(t => t.taskKey !== 'note_interpretation' && t.lifecycle !== 'retired'
+    && t.skillAllowed && !INSIGHTS_RESEARCH_TASKS.has(t.taskKey));
+  const historicalTask = data.tasks.find(t => t.taskKey === requestedTask && INSIGHTS_RESEARCH_TASKS.has(t.taskKey));
+  const task = historicalTask ? undefined : tasks.find(t => t.taskKey === requestedTask) ?? tasks.find(t => t.taskKey === 'writing_legacy');
   return <section className={styles.section} aria-labelledby="skills-title"><h2 id="skills-title">做法</h2><SkillCreate action={action} /><SkillImport data={data} action={action} />
     <div className={styles.group}><h3>已导入版本</h3>{data.skills.length ? <nav className={styles.selector} aria-label="做法版本">{data.skills.flatMap(skill => skill.versions.map(version => <Link key={version.versionRef} to={linkBase.startsWith('?view=') ? '?view=advanced&area=skills&version=' + encodeURIComponent(version.versionRef) + (task ? '&task=' + encodeURIComponent(task.taskKey) : '') : `?section=skills&version=${version.versionRef}${task ? `&task=${task.taskKey}` : ''}`} aria-current={version.versionRef === versionRef ? 'page' : undefined}>{skill.name} · v{version.versionNo}<small><Moment value={version.createdAt} /></small></Link>))}</nav> : <p>尚未导入做法。导入完成后再保存候选配置。</p>}{versionRef ? <VersionRead reference={versionRef} data={data} action={action} /> : null}</div>
+    {historicalTask ? <p>洞察研究使用服务端固定的研究方法。</p> : null}
     <nav className={styles.selector} aria-label="做法绑定的工作">{tasks.map(t => <Link key={t.taskKey} to={linkBase + encodeURIComponent(t.taskKey)} aria-current={task?.taskKey === t.taskKey ? 'page' : undefined}>{t.label}</Link>)}</nav>
+    {historicalTask ? <PromptPanel key={historicalTask.taskKey} task={historicalTask} action={action} historical/> : null}
     {task && ['ocr_recognition', 'writing_legacy', 'creation_title', 'creation_template_replication', 'work_comparison', 'comment_understanding', 'comment_problem_consolidation', 'ops_title_label', 'topic_work_research_points', 'topic_research', 'creator_research', 'creator_account_research'].includes(task.taskKey) ? <PromptPanel key={task.taskKey} task={task} action={action} /> : null}
     {task ? <SkillSwitch key={`${task.taskKey}:${task.bindingRevision}`} data={data} task={task} action={action} /> : null}
     {task?.taskKey === 'writing_legacy' ? <TrialPanel key={`${task.taskKey}:${task.revision}`} data={data} task={task} action={action} /> : null}

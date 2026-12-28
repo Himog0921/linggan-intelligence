@@ -137,6 +137,7 @@
 }
 .evidence mark { background: var(--lgi-canvas-low); color: var(--lgi-ink); font-weight: var(--lgi-weight-semibold); }
 .image { margin-top: var(--lgi-space-2); width: min(100%, var(--lgi-grid-major)); }
+.evidenceCount { font-variant-numeric: tabular-nums; }
 .version { font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; }
 .panel summary, .subsection summary { cursor: pointer; font-weight: var(--lgi-weight-semibold); }
 .sectionHeading + div:not([hidden]), .panel > summary + * { margin-top: var(--lgi-space-3); }

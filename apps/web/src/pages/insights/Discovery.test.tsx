@@ -77,6 +77,7 @@ it('普通运营无需等补采，收藏失败还原后可重试，失权立即�
   expect(article.getByText('0')).toBeVisible();
   expect(article.getByText('100')).toBeVisible();
   expect(screen.queryByRole('link', { name: '采集' })).toBeNull();
+  expect(screen.queryByRole('link', { name: '语料' })).toBeNull();
   const save = article.getByRole('button', { name: '收藏《课堂笔记》' });
   fireEvent.click(save);
   const retry = await screen.findByRole('button', { name: '重试收藏操作' });

@@ -1,5 +1,5 @@
 import { CommentAssignments } from './CommentAssignments';
-import { TopicResearchFlow, type ResearchRequestState } from './TopicResearchFlow';
+import { TopicResearchFlow } from './TopicResearchFlow';
 import { TopicButton } from "./TopicButton";
 import type { JSX } from "react";
 import { attributes } from "./elementProps";
@@ -43,9 +43,7 @@ import type * as T from "./types";
 
 /** Read-only dialog projection inputs; commands stay in the controller. */
 export interface TopicDialogsContext {
-  readonly researchWorksUrl?: string;
   readonly researchProgress: T.TopicProgress | undefined;
-  readonly researchRequest: (domain: string) => ResearchRequestState;
   readonly onResearchCompleted: () => void;
   readonly requireDialog: () => T.DialogState;
   readonly requireSnapshot: () => T.Snapshot;
@@ -1985,12 +1983,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     );
   }
   function researchDialog() {
-    const worksUrl = context.researchWorksUrl;
-    const works = worksUrl ? [] : context.selectedWorks().map(({ workRef, title }) => ({ workRef, title }));
     return <TopicResearchFlow progress={context.researchProgress}
-      requestState={context.researchRequest(context.state.domainRef)}
-      onCompleted={context.onResearchCompleted} domain={context.state.domainRef}
-      works={works} worksUrl={worksUrl} />;
+      onCompleted={context.onResearchCompleted} domain={context.state.domainRef} />;
   }
   function moveDialog() {
     const activeDialog = context.requireDialog();

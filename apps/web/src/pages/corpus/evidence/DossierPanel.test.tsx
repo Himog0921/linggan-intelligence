@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DossierPanel } from './DossierPanel';
 import { parseDossierPayload } from './dossierDecode';
 import { dossierKey } from './evidenceKeys';
-import { deepResearchWatchKey } from './contentUnderstandingApi';
 import * as dossierApi from './dossierApi';
 import { DOMAIN, dossierJson, dossierMaterialJson, workRef } from './evidenceFixtures';
 import { createFetchMock, fail, ok, renderWithProviders, type FetchKit } from './testKit';
@@ -20,7 +19,7 @@ function mount(active = true) { return renderWithProviders(<DossierPanel work={w
 const source = (state: string, units = 0, readings = 0) => ({ state, units, readings });
 const completeCoverage = { imageInventory: { basis: 'platform_image_list', expectedPages: 0, acquiredPages: 0, processedPages: 0, missingPages: [], unknownOrder: false }, sources: { body: source('known_empty'), images: source('not_applicable'), audio: source('available', 1, 1) }, issues: [] };
 
-it('观察研究时更新底稿截止时间，才显示该时间内的新结果', async () => {
+it('手动刷新后更新底稿截止时间，才显示该时间内的新结果', async () => {
   const before = dossierJson(1);
   const after = dossierJson(1);
   after.dossier.asOf = '2026-10-23T08:01:00Z';
@@ -35,7 +34,7 @@ it('观察研究时更新底稿截止时间，才显示该时间内的新结果'
   const view = mount();
   await screen.findByText('合成理解');
   expect(screen.queryByText('新研究结果')).toBeNull();
-  view.client.setQueryData(deepResearchWatchKey(DOMAIN, workRef(1)), { count: 0, submittedAt: Date.now() });
+  await view.user.click(screen.getByRole('button', { name: '刷新底稿' }));
   expect(await screen.findByText('新研究结果', {}, { timeout: 7000 })).toBeVisible();
   expect(kit.of('GET', understandingPath).map(call => call.search.get('asOf'))).toContain(after.dossier.asOf);
 });

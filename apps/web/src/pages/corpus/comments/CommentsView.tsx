@@ -11,14 +11,11 @@ import { errorText, num, studyTime } from './format';
 import { signalKindLabel } from './labels';
 import { CommentWorkCell } from './CommentWorkCell';
 import { parseWorkCatalog } from './methodDtos';
-import { commentIdentity, studyRead, useStudyRead, type SelectedComment, type StudyNavigation } from './studyApi';
-import { previewSelection, readProblem, type PreviewPlan } from './understandingApi';
+import { commentIdentity, studyRead, useStudyRead, type StudyNavigation } from './studyApi';
+import { readProblem } from './understandingApi';
 import { c } from './styles';
 
-const BULK_SIZES = ['100', '300', '500', '1000'] as const;
-type BulkSize = typeof BULK_SIZES[number];
 const COLUMNS = [26, 6, 17, 12, 8, 7, 9, 10, 5];
-const MAX_SELECTED = 50, MAX_WORKS = 100;
 const STATE_OPTIONS = [
   { value: 'all', label: '全部状态' }, { value: 'never_studied', label: '尚未研究' }, { value: 'in_progress', label: '进行中' },
   { value: 'studied', label: '已有结果' }, { value: 'needs_context', label: '需要语境' }, { value: 'failed', label: '最近失败' },
@@ -28,30 +25,13 @@ const SORT_OPTIONS = [{ value: 'like_desc', label: '点赞最多' }, { value: 'r
 const VOICE_OPTIONS = [{ value: 'reader_and_unknown', label: '用户评论（默认）' }, { value: 'reader', label: '已知用户' }, { value: 'unknown', label: '身份未知' }, { value: 'creator', label: '作品作者' }, { value: 'all', label: '全部声音' }];
 const USAGE_OPTIONS = [{ value: 'all', label: '全部评论' }, { value: 'used', label: '已标记' }, { value: 'unused', label: '未标记' }];
 
-const canSelect = (item: CommentItem) => item.studyEligibility.eligible && ['primary', 'reference'].includes(item.observationRole);
-const selectionFor = (item: CommentItem): SelectedComment => ({ sourceRef: item.sourceRef, commentKey: item.commentKey, observationRole: item.observationRole, text: item.commentText, workTitle: item.workTitle });
+const eligibleForResearch = (item: CommentItem) => item.studyEligibility.eligible && ['primary', 'reference'].includes(item.observationRole);
 const slashDay = (iso: string | null) => shortBeijingDate(iso).replaceAll('-', '/');
 const monthTime = (iso: string | null) => iso ? studyTime(iso).slice(5).replace('-', '/') : '—';
 
-interface Props { domain: string; nav: StudyNavigation; selected: SelectedComment[]; onSelected: (rows: SelectedComment[]) => void; requestRefs: Map<string, string> }
+interface Props { domain: string; nav: StudyNavigation; requestRefs: Map<string, string> }
 
-/** Selection-bar estimate: the same read-only /preview used by the dialog, debounced while the selection changes. */
-function usePlanEstimate(domain: string, selected: SelectedComment[]) {
-  const [state, setState] = useState<{ key: string; plan: PreviewPlan | null; failed: boolean }>({ key: '', plan: null, failed: false });
-  const key = selected.map(item => item.sourceRef).join(',');
-  useEffect(() => {
-    if (!selected.length) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      previewSelection(domain, selected, false).then(plan => { if (live) setState({ key, plan, failed: false }); }, () => { if (live) setState({ key, plan: null, failed: true }); });
-    }, 350);
-    return () => { live = false; window.clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the source-ref key identifies the selection
-  }, [domain, key]);
-  return state.key === key ? state : { key, plan: null, failed: false };
-}
-
-export function CommentsView({ domain, nav, selected, onSelected, requestRefs }: Props) {
+export function CommentsView({ domain, nav, requestRefs }: Props) {
   const location = useLocation(), navigate = useNavigate();
   const state = location.state as { commentFilter?: CommentFilters; commentDomain?: string } | null;
   const filter = useMemo(() => commentFilters(new URLSearchParams(location.search), state?.commentDomain === domain ? state.commentFilter : null), [domain, location.search, state]);
@@ -61,14 +41,8 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
   const [previousFilter, setPreviousFilter] = useState(filter);
   const [popover, setPopover] = useState(false);
   const [pop, setPop] = useState({ minLikes: filter.minLikes ?? '', postUsage: filter.postUsage, voiceRole: filter.voiceRole });
-  const [selecting, setSelecting] = useState(selected.length > 0);
-  const [bulkSize, setBulkSize] = useState<BulkSize>('300');
-  const [bulkLoading, setBulkLoading] = useState(false);
-  const [bulkNotice, setBulkNotice] = useState('');
-  const [announcement, setAnnouncement] = useState('');
   const [jump, setJump] = useState('');
-  const bulkRequest = useRef<AbortController | null>(null);
-  const filterButton = useRef<HTMLButtonElement>(null), popRef = useRef<HTMLDivElement>(null), headCheck = useRef<HTMLInputElement>(null);
+  const filterButton = useRef<HTMLButtonElement>(null), popRef = useRef<HTMLDivElement>(null);
   // A router change replaces the local drafts; SelectField edits in the popover only apply when it closes.
   if (previousFilter !== filter) {
     // An unsubmitted search draft survives dropdown changes; only a new submitted query replaces it.
@@ -76,7 +50,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
     setPop({ minLikes: filter.minLikes ?? '', postUsage: filter.postUsage, voiceRole: filter.voiceRole });
   }
   const alive = useRef(true), searchSerial = useRef(0), currentLocation = useRef(location.key);
-  useLayoutEffect(() => { currentLocation.current = location.key; return () => bulkRequest.current?.abort(); }, [location.key]);
+  useLayoutEffect(() => { currentLocation.current = location.key; }, [location.key]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; searchSerial.current += 1; }; }, []);
 
   function route(changes: Partial<CommentFilters>, replace = false) {
@@ -111,8 +85,6 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
   const totalCount = listQuery.data?.page.totalCount ?? null;
   const numbered = totalCount != null;
 
-  const selectedIds = new Set(selected.map(item => commentIdentity(item.commentKey))), selectedWorks = new Set(selected.map(item => item.commentKey.workRef));
-  const estimate = usePlanEstimate(domain, selected);
   async function searchWorks(q: string) {
     const serial = ++searchSerial.current, locationKey = location.key;
     try { const data = await studyRead(domain, `works?${new URLSearchParams({ q, limit: '20' })}`, parseWorkCatalog); if (!alive.current || serial !== searchSerial.current || currentLocation.current !== locationKey) return; setDraft(old => ({ ...old, workChoices: data.items })); setWorkError(data.items.length ? '' : '没有找到匹配的作品标题'); }
@@ -142,75 +114,13 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
     return () => document.removeEventListener('pointerdown', outside, true);
   });
 
-  async function prepareFilteredSelection() {
-    if (bulkRequest.current || selected.length) return;
-    const controller = new AbortController();
-    bulkRequest.current = controller; setBulkLoading(true); setBulkNotice('');
-    const requested = Number(bulkSize), pickParams = new URLSearchParams(queryParams);
-    pickParams.set('limit', '100');
-    const selections = new Map<string, SelectedComment>();
-    let scanned = 0;
-    try {
-      while (scanned < requested) {
-        const page = await studyRead(domain, `comments?${pickParams}`, parseComments, controller.signal);
-        const items = page.items.slice(0, requested - scanned);
-        for (const item of items) if (canSelect(item)) selections.set(commentIdentity(item.commentKey), selectionFor(item));
-        scanned += items.length;
-        const next = page.page.nextCursor;
-        if (items.length === 0 || !next) break;
-        if (next === pickParams.get('cursor')) throw new Error('评论目录分页未前进');
-        pickParams.set('cursor', next);
-      }
-      if (controller.signal.aborted) return;
-      onSelected([...selections.values()]);
-      setBulkNotice(`已检查当前筛选结果的前 ${scanned} 条，选入 ${selections.size} 条。`);
-    } catch {
-      if (!controller.signal.aborted) setBulkNotice('未能生成评论清单，请重试。');
-    } finally {
-      bulkRequest.current = null;
-      if (alive.current) setBulkLoading(false);
-    }
-  }
-
-  const pageEligible = rows.filter(canSelect);
-  const pageSelected = pageEligible.filter(item => selectedIds.has(commentIdentity(item.commentKey))).length;
-  const allPageSelected = pageEligible.length > 0 && pageSelected === pageEligible.length;
-  useEffect(() => { if (headCheck.current) headCheck.current.indeterminate = pageSelected > 0 && !allPageSelected; });
-  function togglePage() {
-    const pageKeys = new Set(pageEligible.map(item => commentIdentity(item.commentKey)));
-    if (allPageSelected) { onSelected(selected.filter(item => !pageKeys.has(commentIdentity(item.commentKey)))); return; }
-    const next = [...selected], works = new Set(selectedWorks), ids = new Set(selectedIds);
-    for (const item of pageEligible) {
-      const key = commentIdentity(item.commentKey);
-      if (ids.has(key)) continue;
-      if (next.length >= MAX_SELECTED) break;
-      if (!works.has(item.commentKey.workRef) && works.size >= MAX_WORKS) continue;
-      next.push(selectionFor(item)); ids.add(key); works.add(item.commentKey.workRef);
-    }
-    onSelected(next);
-  }
-  function toggleSelecting() {
-    if (selecting) {
-      bulkRequest.current?.abort(); setBulkNotice('');
-      if (selected.length) { const message = `已退出选择，清空了 ${selected.length} 条已选评论`; setAnnouncement(message); nav.toast(message); }
-      onSelected([]);
-    } else setAnnouncement('');
-    setSelecting(old => !old);
-  }
-
   const size = Number(filter.size), pages = numbered ? Math.max(1, Math.ceil(totalCount / size)) : 0;
   const from = numbered && totalCount ? (filter.page - 1) * size + 1 : 0, to = numbered ? Math.min(totalCount, filter.page * size) : 0;
   const pageNumbers = numbered ? [...new Set([1, filter.page - 1, filter.page, filter.page + 1, pages].filter(n => n >= 1 && n <= pages))].sort((a, b) => a - b) : [];
   const gotoPage = (n: number) => { if (n >= 1 && n <= pages && n !== filter.page) route({ page: n, cursor: null, history: [] }); };
-  const visibleSelected = rows.filter(item => selectedIds.has(commentIdentity(item.commentKey))).length;
-  const plan = estimate.plan;
-  const notes = plan ? [
-    plan.selected - plan.researchable > 0 ? `${plan.selected - plan.researchable} 条不会提交（${[plan.waiting ? `${plan.waiting} 条待作品语境` : '', plan.active ? `${plan.active} 条正在研究` : '', plan.researched ? `${plan.researched} 条已有结果` : ''].filter(Boolean).join('、') || '见预览'}）` : '',
-    selected.length > visibleSelected ? `${selected.length - visibleSelected} 条不在当前页` : '',
-  ].filter(Boolean) : [estimate.failed ? '计划暂时无法估算，可直接打开预览查看。' : selected.length > visibleSelected ? `${selected.length - visibleSelected} 条不在当前页` : ''].filter(Boolean);
   const supportLabel = support.data?.label ?? '用户问题';
 
-  return <div className={c('comments-view')} data-has-selection={selected.length > 0 || undefined}>
+  return <div className={c('comments-view')}>
     <form className={c('toolbar')} role="search" aria-label="筛选用户评论" onSubmit={event => { event.preventDefault(); submitSearch(); }}>
       <div className={c('field search-field')}><label className="v7-sr-only" htmlFor="comment-query">字面搜索</label>
         <div className={c('search-shell')}>
@@ -243,7 +153,6 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
           </div>
         </div> : null}
       </div>
-      <ActionButton variant={selecting ? 'ink' : 'outline'} className={c('icon-gap')} aria-pressed={selecting} title={selecting ? '退出并清空本次选择' : '进入批量选择模式'} onClick={toggleSelecting}><IntelligenceIcon name="batch-select" size={16} />{selecting ? '退出选择' : '选择评论'}</ActionButton>
     </form>
     {workError ? <p className={c('inline-alert')} role="status">{workError}</p> : null}
     <div className={c('result-line')}>
@@ -253,28 +162,18 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
       <span>
         {supportMode ? <span className={c('filter-chip')}><span>支持问题：{supportLabel}</span> <button type="button" className={c('text-action')} aria-label="取消问题筛选" onClick={() => apply({ supportOf: null })}>移除</button></span> : null}
         {filter.workRef ? <span className={c('filter-chip')}><span>限定作品：{filter.workLabel || filter.q || '所选作品'}</span> <button type="button" className={c('text-action')} aria-label="取消作品筛选" onClick={() => { setQueryDraft(''); apply({ workRef: null, workLabel: '', q: '', searchScope: 'comment' }); }}>移除</button></span> : null}
-        {selecting && !selected.length ? <span className={c('bulk-pick')}>
-          <span><SelectField iconChevron compact label="检查当前筛选结果的前几条" value={bulkSize} disabled={bulkLoading} onChange={setBulkSize} options={BULK_SIZES.map(value => ({ value, label: `前 ${value} 条` }))} /></span>
-          <ActionButton variant="quiet" className={c('quiet-small')} disabled={bulkLoading || !rows.length} onClick={() => void prepareFilteredSelection()}>{bulkLoading ? '正在生成清单' : '按当前筛选生成研究清单'}</ActionButton>
-        </span> : null}
-        {selecting && bulkNotice ? <span role="status"> {bulkNotice}</span> : null}
       </span>
     </div>
     {pending ? <p className={c('view-status')}>正在读取用户评论…</p> : failure ? <p className={c('view-status')} role="alert">评论目录读取失败：{errorText(failure)} <button type="button" className={c('text-action')} onClick={() => void listQuery.refetch()}>重试</button></p> : <>
       <div className={c('table-wrap')}><table className={c('comment-table')}><caption className="v7-sr-only">评论原声与研究结果</caption>
-        <colgroup>{selecting ? <col style={{ width: 'var(--lgi-cr-check-col)' }} /> : null}{COLUMNS.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
+        <colgroup>{COLUMNS.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
         <thead><tr>
-          {selecting ? <th scope="col" className={c('check-cell')}><input ref={headCheck} className={c('table-check')} type="checkbox" aria-label="选择本页全部评论" checked={allPageSelected} disabled={bulkLoading || !pageEligible.length} onChange={togglePage} /></th> : null}
           <th scope="col">原声</th><th scope="col" className={c('numeric')}>点赞</th><th scope="col">所属作品</th><th scope="col">研究状态</th><th scope="col">研究标签</th><th scope="col">作者</th><th scope="col">点赞采集日</th><th scope="col">观测时间</th><th scope="col" className={c('center')}>改帖</th>
         </tr></thead>
         <tbody>{rows.length ? rows.map(item => {
-          const key = commentIdentity(item.commentKey), eligible = canSelect(item), checked = selectedIds.has(key);
-          const capped = !checked && (selected.length >= MAX_SELECTED || (!selectedWorks.has(item.commentKey.workRef) && selectedWorks.size >= MAX_WORKS));
+          const key = commentIdentity(item.commentKey), eligible = eligibleForResearch(item);
           const status = commentStatusInfo(item), kinds = item.signalKinds.filter(kind => Object.hasOwn(signalKindLabel, kind));
-          return <tr key={key} className={c(checked && 'selected')} data-comment-id={item.commentKey.commentExternalId}>
-            {selecting ? <td className={c('check-cell')}><input className={c('table-check')} type="checkbox" aria-label="选择这条评论" data-select-comment data-eligible={eligible}
-              title={!eligible ? commentEligibility(item) : capped ? '本次选择已达到评论或作品数量上限' : undefined} checked={checked} disabled={bulkLoading || !eligible || capped}
-              onChange={event => { if (event.target.checked && eligible && !capped) onSelected([...selected, selectionFor(item)]); else onSelected(selected.filter(row => commentIdentity(row.commentKey) !== key)); }} /></td> : null}
+          return <tr key={key} data-comment-id={item.commentKey.commentExternalId}>
             <td><button type="button" className={c('voice-link')} title={item.commentText || '评论原声不可用'} data-comment-work={item.commentKey.workRef} data-comment-id={item.commentKey.commentExternalId} onClick={() => nav.comment(item.commentKey)}>{item.commentText || '评论原声不可用'}</button></td>
             <td className={c('numeric')} title={item.likeCount == null ? '点赞数未知：采集时没有取得这条评论的点赞' : `${num(item.likeCount)} 次点赞`}>{num(item.likeCount)}</td>
             <CommentWorkCell domain={domain} item={item} />
@@ -285,7 +184,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
             <td className={c('date-cell')} title={item.observedAt ? studyTime(item.observedAt) : '评论观测时间未记录'}>{monthTime(item.observedAt)}</td>
             <td className={c('center')}><PostUsageControl item={item} domain={domain} requestRefs={requestRefs} onSaved={saved} onStatus={nav.toast} /></td>
           </tr>;
-        }) : <tr><td colSpan={selecting ? 10 : 9} className={c('empty')}><strong>没有匹配的评论</strong><p>调整搜索词或筛选条件，再试一次。</p>
+        }) : <tr><td colSpan={COLUMNS.length} className={c('empty')}><strong>没有匹配的评论</strong><p>调整搜索词或筛选条件，再试一次。</p>
           <ActionButton className={c('small')} onClick={() => { setQueryDraft(''); route({ q: '', searchScope: 'comment', workRef: null, workLabel: '', studyState: 'all', signalKind: null, minLikes: null, postUsage: 'all', voiceRole: 'reader_and_unknown', supportOf: null, ...reset }); }}>清除筛选</ActionButton></td></tr>}</tbody>
       </table></div>
       {(numbered ? totalCount > 0 : rows.length || filter.history.length) ? <div className={c('table-foot')}>
@@ -307,15 +206,5 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
         </div>
       </div> : null}
     </>}
-    {selected.length ? <div className={c('selection-bar')} role="region" aria-label="已选评论">
-      <div><div className={c('selection-info')}><strong>已选 {selected.length} 条评论</strong>
-        <span>{plan ? <>将提交 <b>{num(plan.researchable)}</b> 条 · 预计调用 <b>{num(plan.calls)}</b> 次</> : estimate.failed ? '将提交 — 条 · 预计调用 — 次' : '正在估算提交与调用…'}</span></div>
-        <div className={c('selection-detail')}>{notes.join(' · ')}</div></div>
-      <div className={c('selection-actions')}>
-        <ActionButton variant="quiet" onClick={() => { onSelected([]); setBulkNotice(''); setAnnouncement(`已清空 ${selected.length} 条已选评论`); }}>清空选择</ActionButton>
-        <ActionButton variant="ink" className={c('icon-gap')} onClick={() => nav.preview(selected, { submitted: () => onSelected([]) })}>预览研究计划 <IntelligenceIcon name="forward" size={16} /></ActionButton>
-      </div>
-    </div> : null}
-    <div className="v7-sr-only" role="status" aria-live="polite">{selected.length ? `已选择${selected.length}条${plan ? `，将提交${plan.researchable}条` : ''}` : announcement}</div>
   </div>;
 }

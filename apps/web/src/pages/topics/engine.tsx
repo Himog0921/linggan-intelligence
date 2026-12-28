@@ -1,6 +1,5 @@
 import { beginThumbnails } from "./thumbnail";
 import type { TopicStartup } from "./startup";
-import type { ResearchRequestState, ResearchSubmission } from "./TopicResearchFlow";
 import { retryableImport } from "../../app/retryableImport";
 import { WORKBENCH_PATH } from "../../app/pages";
 import { decode, str } from "../../shared/decode";
@@ -72,7 +71,6 @@ export function createTopicEngine(
   let disposed = false,
     revision = 0,
     dialogFeedbackText = "";
-  const researchRequests = new Map<string, ResearchRequestState>();
   const readControllers = new Set<AbortController>();
   let bootstrapDomain = "";
   /** Topic-tree FIND text: a navigation aid only, never part of the URL or the statistics scope. */
@@ -459,21 +457,7 @@ export function createTopicEngine(
   });
   const topicDialogsContext: TopicDialogsContext = {
     get researchProgress() { return snapshot?.scope.progress; },
-    get researchWorksUrl() {
-      return loading || readError || !snapshot || snapshot.works.length < snapshot.scope.totalWorkCount
-        ? `/api/local/topic-map/overview?${query()}`
-        : undefined;
-    },
     onResearchCompleted: () => { void load(true); },
-    researchRequest: (domain: string) => {
-      let request = researchRequests.get(domain);
-      if (!request) {
-        let current: ResearchSubmission | null = null;
-        request = { get: () => current, set: value => { current = value; } };
-        researchRequests.set(domain, request);
-      }
-      return request;
-    },
     get requireDialog() {
       return requireDialog;
     },
