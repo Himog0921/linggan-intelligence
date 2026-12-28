@@ -456,14 +456,26 @@ test('current OCR runner selects every declared current execution test without l
  assert.match(readFileSync(join(root,'.github/workflows/ocr-recognition.yml'),'utf8'),/test-ocr-recognition-postgres\.sh --browser/);
 });
 
-test('topic automation and Core consumption run topic and AI checks', () => {
+test('topic retirement and historical Core consumption run topic and AI checks', () => {
   for (const path of [
     'database/migrations/0200_topic_research_automation.sql',
     'crates/intelligence/src/topic_map_research/core_source.rs',
-    'crates/intelligence/src/ai_foundation/topic_research_automation/producer.rs',
-    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
+    'crates/intelligence/src/ai_foundation/topic_research_automation.rs',
+    'crates/intelligence/src/ai_foundation/executor/queue.rs',
+    'crates/intelligence/src/ai_foundation/executor/research_retirement_tests.rs',
   ]) {
     const result = selected([path]);
     for (const suite of ['ai', 'topic']) assert.ok(result.includes(suite), `${path}: ${suite}`);
+  }
+});
+
+test('deleting the former topic ordering SQL or fixture still requires topic and AI proofs', () => {
+  for (const removed of [
+    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
+    'crates/intelligence/tests/support/topic_resolution_order.rs',
+  ]) {
+    const result = selected([removed]);
+    assert.ok(result.includes('topic'), removed);
+    assert.ok(result.includes('ai'), removed);
   }
 });
