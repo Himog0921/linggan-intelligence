@@ -112,3 +112,35 @@ fn equal_parent_text_cannot_substitute_another_direct_parent() {
     assert!(!compatible_parent(&parent, Some("parent-1"), &current));
     assert!(compatible_parent(&parent, Some("parent-2"), &current));
 }
+
+#[test]
+fn a_standalone_reply_can_reuse_a_call_that_received_no_parent() {
+    let raw = "孩子能讲出口算的做法，落笔时却常常停住";
+    let cleaned = clean(raw);
+    assert_eq!(cleaned.state, "direct");
+    let mut current = Current {
+        source: Uuid::from_u128(1),
+        raw,
+        cleaned: &cleaned,
+        speaker: Some("reader"),
+        confirmed_parent: None,
+        parent_text: None,
+        parent_source: None,
+        is_reply: true,
+    };
+    assert!(compatible_parent(&old::ParentContext::None, None, &current));
+    current.confirmed_parent = Some("explicit-parent");
+    assert!(!compatible_parent(
+        &old::ParentContext::None,
+        None,
+        &current
+    ));
+    let context_only = clean("我家也是");
+    current.confirmed_parent = None;
+    current.cleaned = &context_only;
+    assert!(!compatible_parent(
+        &old::ParentContext::None,
+        None,
+        &current
+    ));
+}

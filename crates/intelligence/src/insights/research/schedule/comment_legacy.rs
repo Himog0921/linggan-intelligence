@@ -208,7 +208,11 @@ fn compatible_parent(
         return false;
     }
     match old {
-        old::ParentContext::None => !current.is_reply,
+        old::ParentContext::None => {
+            current.confirmed_parent.is_none()
+                && current.parent_text.is_none()
+                && (!current.is_reply || current.cleaned.state == "direct")
+        }
         old::ParentContext::Unavailable => {
             current.confirmed_parent.is_some() && current.parent_text.is_none()
         }
