@@ -5,6 +5,8 @@ use linggan_storage_postgres::Database;
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
+const MATERIAL_BATCH_SIZE: i64 = 3;
+
 pub async fn advance_runs(db: &Database) -> Result<usize, RunError> {
     advance_runs_scoped(db, None).await
 }
@@ -57,20 +59,33 @@ pub async fn advance_runs_scoped(
             && r.get::<String, _>("control_intent") == "running"
             && r.get::<String, _>("domain_status") == "active"
         {
-            queue_materials(
-                &mut tx,
-                run,
-                &r.get::<String, _>("comment_mode"),
-                refresh_selected_media,
-            )
-            .await?;
+            let mode: String = r.get("comment_mode");
+            let mut slots = if mode == "none" {
+                i64::MAX
+            } else {
+                // Existing queued and claimed material work uses the same window. If a run
+                // predates this limit, let its existing orders drain without replacing them.
+                let outstanding: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM collection_run_order o \
+                     JOIN collection_work_order w USING(work_order_ref) \
+                     WHERE o.run_ref=$1 AND o.stage IN('detail','comments') \
+                       AND w.queue_state IN('queued','leased')",
+                )
+                .bind(run)
+                .fetch_one(&mut *tx)
+                .await?;
+                (MATERIAL_BATCH_SIZE - outstanding).max(0)
+            };
             reconcile_materials(
                 &mut tx,
                 run,
-                &r.get::<String, _>("comment_mode"),
+                &mode,
                 r.get::<Option<i32>, _>("comment_target"),
+                &mut slots,
             )
             .await?;
+            queue_materials(&mut tx, run, &mode, refresh_selected_media, &mut slots).await?;
+            finish_materials(&mut tx, run, &mode).await?;
         }
         // 独立记录检查时间，避免旧的等待任务长期占满有界窗口。
         sqlx::query(
@@ -123,16 +138,54 @@ async fn queue_materials(
     run: Uuid,
     mode: &str,
     refresh_selected_media: bool,
+    slots: &mut i64,
 ) -> Result<(), RunError> {
-    // One small request per work preserves fairness and independent failures in the common queue.
-    // A text-only work that reuses an older detail is finished without any order of its own; it must leave
-    // this three-work window or the works behind it are never queued.
-    let works:Vec<Uuid>=sqlx::query_scalar("SELECT content_public_ref FROM collection_run_work w WHERE run_ref=$1 AND NOT COALESCE((w.checkpoint->>'detailComplete')::boolean,false) AND NOT EXISTS(SELECT 1 FROM collection_run_order o WHERE o.run_ref=w.run_ref AND o.content_public_ref=w.content_public_ref) ORDER BY ordinal LIMIT 3").bind(run).fetch_all(&mut **tx).await?;
+    if *slots == 0 {
+        return Ok(());
+    }
+    // An admission deferred by capacity keeps its exact work and segment. Give it
+    // the next free slot, with the same retry interval, before adding new work.
+    let waiting = sqlx::query(
+        "SELECT content_public_ref,stage,segment FROM ( \
+           SELECT DISTINCT ON(content_public_ref) content_public_ref,stage,segment,work_order_ref,created_at \
+           FROM collection_run_order WHERE run_ref=$1 AND content_public_ref IS NOT NULL \
+           ORDER BY content_public_ref,CASE WHEN stage='comments' THEN 2 ELSE 1 END DESC, \
+                    segment DESC,created_at DESC,request_ref DESC \
+         ) latest WHERE work_order_ref IS NULL AND created_at<scope_001_now()-interval '1 minute' \
+         ORDER BY created_at LIMIT $2",
+    )
+    .bind(run)
+    .bind((*slots).min(MATERIAL_BATCH_SIZE))
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in waiting {
+        admit_stage(
+            tx,
+            run,
+            Some(row.get("content_public_ref")),
+            &row.get::<String, _>("stage"),
+            row.get("segment"),
+            refresh_selected_media,
+        )
+        .await?;
+        *slots -= 1;
+    }
+    let works: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT content_public_ref FROM collection_run_work w \
+         WHERE run_ref=$1 AND NOT COALESCE((w.checkpoint->>'detailComplete')::boolean,false) \
+           AND NOT EXISTS(SELECT 1 FROM collection_run_order o \
+               WHERE o.run_ref=w.run_ref AND o.content_public_ref=w.content_public_ref) \
+         ORDER BY ordinal LIMIT $2",
+    )
+    .bind(run)
+    .bind((*slots).min(MATERIAL_BATCH_SIZE))
+    .fetch_all(&mut **tx)
+    .await?;
     for work in works {
-        // In a selected refresh, only a package delivered for this run can
-        // complete the detail stage. Historical material stays available to readers.
+        // A selected refresh needs a package delivered for this run.
         if refresh_selected_media {
             admit_stage(tx, run, Some(work), "detail", 1, true).await?;
+            *slots -= 1;
             continue;
         }
         let reused:Option<Uuid>=sqlx::query_scalar("SELECT d.package_ref FROM linggan_material_content_detail d JOIN linggan_runtime_capture_package p USING(package_ref) JOIN linggan_runtime_submission_receipt r USING(package_ref) JOIN collection_run run ON run.run_ref=$2 WHERE d.content_public_ref=$1 AND p.accepted_at<run.created_at AND r.material_admission='ACCEPTED' ORDER BY p.accepted_at DESC LIMIT 1").bind(work).bind(run).fetch_optional(&mut **tx).await?;
@@ -157,20 +210,7 @@ async fn queue_materials(
             false,
         )
         .await?;
-    }
-    // A rejected admission is a durable decision, not an admitted stage. Retry the latest
-    // missing order at most once per minute while preserving its exact work and segment.
-    let waiting=sqlx::query("SELECT * FROM (SELECT DISTINCT ON(content_public_ref) content_public_ref,stage,segment,work_order_ref,created_at FROM collection_run_order WHERE run_ref=$1 AND content_public_ref IS NOT NULL ORDER BY content_public_ref,CASE WHEN stage='comments' THEN 2 ELSE 1 END DESC,segment DESC,created_at DESC,request_ref DESC) latest WHERE work_order_ref IS NULL AND created_at<scope_001_now()-interval '1 minute' ORDER BY created_at LIMIT 3").bind(run).fetch_all(&mut **tx).await?;
-    for row in waiting {
-        admit_stage(
-            tx,
-            run,
-            Some(row.get("content_public_ref")),
-            &row.get::<String, _>("stage"),
-            row.get("segment"),
-            refresh_selected_media,
-        )
-        .await?;
+        *slots -= 1;
     }
     // Completion still belongs to receipt/coverage evaluation, never the fact of queueing.
     Ok(())
@@ -181,9 +221,9 @@ async fn reconcile_materials(
     run: Uuid,
     mode: &str,
     target: Option<i32>,
+    slots: &mut i64,
 ) -> Result<(), RunError> {
-    // Finished works leave this three-work window: `commentsComplete` for runs that collect comments,
-    // `detailComplete` for text-only runs (they never get a comments order that would move them out).
+    // Only reconcile members whose latest admitted stage has reached a terminal state.
     let latest=sqlx::query("SELECT * FROM (SELECT DISTINCT ON(o.content_public_ref) o.content_public_ref,o.stage,o.segment,o.work_order_ref,w.queue_state,member.checkpoint FROM collection_run_order o JOIN collection_run_work member ON member.run_ref=o.run_ref AND member.content_public_ref=o.content_public_ref LEFT JOIN collection_work_order w USING(work_order_ref) WHERE o.run_ref=$1 AND o.content_public_ref IS NOT NULL AND member.gap_reason IS NULL AND NOT COALESCE((member.checkpoint->>'commentsComplete')::boolean,false) AND NOT COALESCE((member.checkpoint->>'detailComplete')::boolean,false) ORDER BY o.content_public_ref,CASE WHEN o.stage='comments' THEN 2 ELSE 1 END DESC,o.segment DESC,o.created_at DESC,o.request_ref DESC) latest WHERE queue_state IN('completed','cancelled') LIMIT 3").bind(run).fetch_all(&mut **tx).await?;
     for row in latest {
         let work: Uuid = row.get("content_public_ref");
@@ -215,8 +255,9 @@ async fn reconcile_materials(
             }) {
                 if mode == "none" {
                     sqlx::query("UPDATE collection_run_work SET checkpoint=checkpoint||'{\"detailComplete\":true,\"commentsNotRequested\":true}'::jsonb WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
-                } else {
+                } else if *slots > 0 {
                     admit_stage(tx, run, Some(work), "comments", 1, false).await?;
+                    *slots -= 1;
                 }
             } else {
                 sqlx::query("UPDATE collection_run_work SET gap_reason='detail_not_accepted' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
@@ -258,9 +299,23 @@ async fn reconcile_materials(
             sqlx::query("UPDATE collection_run_work SET gap_reason='no_progress_after_bounded_retries' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
             continue;
         }
+        if *slots == 0 {
+            // Leave the receipt to be reconciled when a slot opens. Recording its
+            // checkpoint now would count the same segment as an empty retry later.
+            continue;
+        }
         sqlx::query("UPDATE collection_run_work SET checkpoint=checkpoint||jsonb_build_object('emptySegments',$3::integer,'lastOrder',$4::uuid,'lastSegment',$5::integer,'capturedUnique',$6::bigint) WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).bind(no_progress as i32).bind(order).bind(segment).bind(captured).execute(&mut **tx).await?;
         admit_stage(tx, run, Some(work), "comments", segment + 1, false).await?;
+        *slots -= 1;
     }
+    Ok(())
+}
+
+async fn finish_materials(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+    mode: &str,
+) -> Result<(), RunError> {
     let done:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM collection_run_work WHERE run_ref=$1 AND gap_reason IS NULL AND NOT CASE WHEN $2='none' THEN COALESCE((checkpoint->>'detailComplete')::boolean,false) ELSE COALESCE((checkpoint->>'commentsComplete')::boolean,false) END) AND scope_frozen_at IS NOT NULL FROM collection_run WHERE run_ref=$1").bind(run).bind(mode).fetch_one(&mut **tx).await?;
     if done {
         sqlx::query("UPDATE collection_run SET phase='ended',ended_at=scope_001_now(),updated_at=scope_001_now() WHERE run_ref=$1").bind(run).execute(&mut **tx).await?;

@@ -23,6 +23,60 @@ use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
 
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued() {
+    let database = proof_database_for("collection_dispatch_waiting_batch").await;
+    let fixture = seed_creator_work_order(&database).await;
+    let other_immediate = seed_second_queued_work_order(&database, &fixture).await;
+    let batch = seed_followup_frozen_work_order(&database, &fixture).await;
+    let note = "waiting-batch-detail";
+    let url = "https://www.xiaohongshu.com/explore/waiting-batch-detail?xsec_token=SYNTHETIC&xsec_source=pc_user";
+    let material = accept_material(&database, note, url).await;
+    freeze_material(&database, batch, material, 1).await;
+    sqlx::query(
+        "UPDATE collection_work_order SET dispatch_lane='batch', \
+         dispatch_group_key='waiting-batch', scheduled_for=scope_001_now()-interval '1 hour' \
+         WHERE work_order_ref=$1",
+    )
+    .bind(batch)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE collection_dispatch_lane_fairness \
+         SET virtual_finish=8000,updated_at=scope_001_now()-interval '1 hour' \
+         WHERE dispatch_lane='batch'",
+    )
+    .execute(database.pool())
+    .await
+    .unwrap();
+
+    let decision = decide_dispatch(
+        &database,
+        &fixture.install_key,
+        &fixture.installation_credential,
+    )
+    .await
+    .unwrap();
+    let DispatchDecision::Dispatch {
+        lease_ref,
+        task_spec,
+        ..
+    } = decision
+    else {
+        panic!("expected an eligible batch to receive a lease, got {decision:?}");
+    };
+    assert_eq!(work_order_of_lease(&database, lease_ref).await, batch);
+    assert_eq!(task_spec["capabilitiesRequested"][0], "content_detail");
+    assert_eq!(task_spec["target"]["contentExternalId"], note);
+    assert_eq!(
+        queue_state(&database, fixture.work_order_ref).await,
+        "queued"
+    );
+    assert_eq!(queue_state(&database, other_immediate).await, "queued");
+}
+
 /// 迟到的页面读失败要证明的是「已经接纳的详情不因此消失」，而接纳详情只有一条正常路径
 /// （Package 接纳）。这里复用材料夹具的那一条，不再写一份近似的替身。
 #[allow(dead_code)]
