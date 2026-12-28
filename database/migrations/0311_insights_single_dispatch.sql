@@ -11,10 +11,20 @@ ALTER TABLE linggan_content_understanding_automation ADD CONSTRAINT content_auto
 ALTER TABLE linggan_topic_research_automation ADD CONSTRAINT topic_automation_retired CHECK (NOT enabled);
 
 UPDATE linggan_ai_task SET lifecycle='retired' WHERE task_key IN
- ('content_understanding','comment_problem_consolidation','topic_work_research_points');
+ ('content_understanding','comment_problem_consolidation','topic_work_research_points','comment_embedding');
 UPDATE linggan_ai_task SET label='原作成题' WHERE task_key='content_understanding_deep';
 UPDATE linggan_ai_task SET label='评论理解' WHERE task_key='comment_understanding';
 UPDATE linggan_ai_task SET label='评论独立发现' WHERE task_key='topic_research';
+
+-- Stop the superseded shadow queue at its three actual producers. Retain
+-- the old queue, mappings, vectors and observations for historical reads.
+DROP TRIGGER linggan_topic_g4_assignment_ready ON linggan_topic_research_result;
+DROP TRIGGER linggan_topic_g4_definition_changed ON linggan_topic_definition;
+DROP TRIGGER linggan_topic_g4_binding_changed ON linggan_topic_map_binding;
+DROP FUNCTION linggan_topic_g4_enqueue_assignment();
+DROP FUNCTION linggan_topic_g4_enqueue_definition();
+DROP FUNCTION linggan_topic_g4_enqueue_binding();
+DROP FUNCTION linggan_topic_g4_enqueue(uuid);
 
 -- Scope belongs to each approved lane. Old bindings receive no new authority.
 ALTER TABLE insights_research_dispatch_task

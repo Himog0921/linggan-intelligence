@@ -449,6 +449,12 @@ BEGIN
     WHEN 'topic_research' THEN to_jsonb(row)||'{"label":"评论独立发现"}'::jsonb
     ELSE %s END$expected$,snapshot_row);
   END IF;
+  IF strict_main AND entry.tablename='linggan_ai_task' AND NOT EXISTS(
+   SELECT FROM linggan_local_schema_migration WHERE migration_id='0311_insights_single_dispatch'
+  ) THEN
+   snapshot_row:=format($expected$CASE WHEN task_key='comment_embedding'
+    THEN to_jsonb(row)||'{"lifecycle":"retired"}'::jsonb ELSE %s END$expected$,snapshot_row);
+  END IF;
   RETURN QUERY EXECUTE format(
    'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
    entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
@@ -472,11 +478,18 @@ SQL
   cmp "$proof_dir/upgrade-before.jsonl" "$proof_dir/upgrade-after.jsonl"
   psql_in_container > "$proof_dir/upgrade-assertions.log" 2>&1 <<'SQL'
 DO $$ BEGIN
+ IF EXISTS(SELECT FROM pg_trigger WHERE tgname IN
+  ('linggan_topic_g4_assignment_ready','linggan_topic_g4_definition_changed','linggan_topic_g4_binding_changed'))
+  OR to_regprocedure('linggan_topic_g4_enqueue(uuid)') IS NOT NULL
+  OR to_regclass('linggan_topic_g4_work_queue') IS NULL
+  OR EXISTS(SELECT FROM insights_research_dispatch_approval)
+  OR EXISTS(SELECT FROM insights_research_dispatch_job)
+ THEN RAISE EXCEPTION 'single_research_dispatch_cutover_incomplete'; END IF;
  IF NOT EXISTS(SELECT FROM upgrade_proof.original_embedding old
   JOIN linggan_ai_task_setting s ON s.task_key='comment_embedding' AND s.revision=old.revision+1
   JOIN linggan_ai_task t USING(task_key)
   JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref
-  WHERE t.handler_contract='comment-embedding.local-wemm.v1' AND t.lifecycle='active'
+  WHERE t.handler_contract='comment-embedding.local-wemm.v1' AND t.lifecycle='retired'
   AND c.execution_contract=t.handler_contract AND c.budget_mode='unconfigured'
   AND EXISTS(SELECT FROM linggan_ai_task_config WHERE task_config_ref=old.current_config_ref))
  OR (SELECT count(*) FROM linggan_ai_failure_code WHERE code IN ('topic_assignment_unit_invalid',
