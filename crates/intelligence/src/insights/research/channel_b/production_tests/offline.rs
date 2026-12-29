@@ -36,16 +36,6 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
     .await
     .unwrap();
 
-    let mut tx = db.pool().begin().await.unwrap();
-    let snapshot = shared_supply::packet(&mut tx, fixture::D, *work)
-        .await
-        .unwrap()
-        .unwrap()
-        .snapshot;
-    let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
     let lead = current
         .iter()
         .find(|target| target.target_key == "lead")
@@ -55,12 +45,40 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
         .find(|target| target.target_key == "retry")
         .unwrap();
     let inputs = [lead, other, existing];
+    let (request, invocation) = seed_archived_results(db, *work, inputs).await;
+    let keys: Vec<_> = inputs
+        .iter()
+        .map(|input| HistoricalCommentKey {
+            work_ref: *work,
+            target_key: input.target_key.clone(),
+        })
+        .collect();
+    assert_projects_manifest(&sample, &keys).await;
+    assert_same_offline_receipt(db, request, invocation).await;
+    assert_identity_and_withdrawal(db, *work, &keys).await;
+}
+
+async fn seed_archived_results(
+    db: &Database,
+    work: Uuid,
+    inputs: [&session::SessionTarget; 3],
+) -> (Uuid, Uuid) {
+    let mut tx = db.pool().begin().await.unwrap();
+    let snapshot = shared_supply::packet(&mut tx, fixture::D, work)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     let mut frozen = Vec::new();
     for input in inputs {
         let target = old::read_target_in(
             &mut tx,
             fixture::D,
-            *work,
+            work,
             input.source_ref,
             StudySourceRole::Primary,
             &cutoff,
@@ -73,8 +91,6 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
             .resolve(&target.cleaned.text, &target.raw_text)
             .unwrap();
         frozen.push((
-            target.input_hash(),
-            target.fingerprint(Uuid::nil()),
             json!({"contract":old::RESULT_CONTRACT,"outcome":"signals","signals":[{
                 "sourceRef":input.source_ref,"kind":"experience","proposition":"先观察再核对",
                 "evidenceSpan":{"start":start,"end":end}
@@ -99,35 +115,21 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
     .execute(&mut *tx)
     .await
     .unwrap();
-    let core = seed_core(&mut tx, *work, &snapshot).await;
+    let core = seed_core(&mut tx, work, &snapshot).await;
     let mut ledgers = Vec::new();
-    for (hash, _, result, target) in frozen {
-        ledgers.push(
-            seed_offline(
-                &mut tx,
-                *work,
-                core,
-                target.source_ref,
-                &cutoff,
-                &hash,
-                &target.fingerprint(core),
-                result,
-            )
-            .await,
-        );
+    for (result, target) in frozen {
+        ledgers.push(seed_offline(&mut tx, core, &cutoff, &target, result).await);
     }
     let (request, invocation) = ledgers[0];
     assert_invalid_offline_receipts_fail(&mut tx, request).await;
     tx.commit().await.unwrap();
 
-    let keys: Vec<_> = inputs
-        .iter()
-        .map(|input| HistoricalCommentKey {
-            work_ref: *work,
-            target_key: input.target_key.clone(),
-        })
-        .collect();
-    let rows = schedule::preview_historical_comments(db, fixture::D, &keys)
+    (request, invocation)
+}
+
+async fn assert_projects_manifest(sample: &Sample, keys: &[HistoricalCommentKey]) {
+    let db = &sample.db;
+    let rows = schedule::preview_historical_comments(db, fixture::D, keys)
         .await
         .unwrap();
     assert_eq!(rows[0].reason, "legacy_offline_result_verified");
@@ -168,6 +170,9 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
             .unwrap(),
         0
     );
+}
+
+async fn assert_same_offline_receipt(db: &Database, request: Uuid, invocation: Uuid) {
     let provenance: (Uuid, Uuid, String) = sqlx::query_as(
         "SELECT p.result_ref,p.invocation_ref,r.payload#>>'{offline_provenance,origin}'
          FROM insights_research_provenance p JOIN insights_research_revision r USING(revision_ref)
@@ -216,7 +221,9 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
         "the normal pass skips exactly projected receipts"
     );
     tx.rollback().await.unwrap();
+}
 
+async fn assert_identity_and_withdrawal(db: &Database, work: Uuid, keys: &[HistoricalCommentKey]) {
     comment(db, "lead", LEAD, "another-reader", LATER).await;
     advance(db, None).await.unwrap();
     let changed = schedule::preview_historical_comments(db, fixture::D, &keys[..1])
@@ -226,7 +233,7 @@ async fn offline_history_projects_only_approved_targets_and_preserves_prior_revi
         changed[0].reason, "legacy_offline_result_verified",
         "a different author cannot inherit the old result"
     );
-    restrict(db, *work, "retry").await;
+    restrict(db, work, "retry").await;
     let revoked = schedule::preview_historical_comments(db, fixture::D, &keys[1..2])
         .await
         .unwrap();
@@ -274,12 +281,9 @@ async fn seed_core(
 
 async fn seed_offline(
     tx: &mut Transaction<'_, Postgres>,
-    work: Uuid,
     core: Uuid,
-    source: Uuid,
     cutoff: &str,
-    input_hash: &str,
-    fingerprint: &str,
+    target: &old::Target,
     result: Value,
 ) -> (Uuid, Uuid) {
     let request = Uuid::new_v4();
@@ -327,8 +331,8 @@ async fn seed_offline(
          )
          INSERT INTO linggan_comment_research_result(request_ref,invocation_ref,result)
          SELECT req.request_ref,receipt.invocation_ref,$12 FROM req CROSS JOIN receipt",
-    ).bind(ORIGIN).bind(fixture::D).bind(work).bind(source).bind(batch).bind(request).bind(input_hash)
-     .bind(cutoff).bind(fingerprint).bind(core).bind(invocation).bind(result)
+    ).bind(ORIGIN).bind(fixture::D).bind(target.work_ref).bind(target.source_ref).bind(batch).bind(request).bind(target.input_hash())
+     .bind(cutoff).bind(target.fingerprint(core)).bind(core).bind(invocation).bind(result)
      .execute(&mut **tx).await.unwrap();
     (request, invocation)
 }
