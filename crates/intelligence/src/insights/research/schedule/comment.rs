@@ -71,6 +71,19 @@ pub(super) async fn load(
         )
         .await?;
     }
+    if let Some(legacy) = target.legacy.as_ref()
+        && legacy.reason == "legacy_offline_result_verified"
+        && super::super::channel_b::has_other_review_in(
+            tx,
+            change.domain,
+            change.work,
+            &change.target,
+            legacy.request,
+        )
+        .await?
+    {
+        target.legacy = None;
+    }
     if !target.material_ready {
         target.legacy = target
             .legacy

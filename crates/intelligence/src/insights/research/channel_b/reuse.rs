@@ -6,6 +6,8 @@ use serde_json::json;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::super::schedule::comment_legacy::with_offline_comment_receipt;
+
 use super::{
     current::{Need, authorized_in},
     packet::{Stage, Target},
@@ -32,7 +34,7 @@ pub(super) async fn find_in(
         return Ok(None);
     }
     let need = &target.need;
-    let rows = sqlx::query(include_str!("reuse.sql"))
+    let rows = sqlx::query(with_offline_comment_receipt!("reuse.sql"))
         .bind(need.id)
         .bind(need.domain)
         .bind(need.work)
@@ -41,6 +43,7 @@ pub(super) async fn find_in(
         .bind(RESULT_CONTRACT)
         .bind(need.detail["legacy"]["request_ref"].as_str())
         .bind(need.detail["legacy"]["invocation_ref"].as_str())
+        .bind(need.detail["legacy"].get("offline_provenance"))
         .fetch_all(&mut *conn)
         .await?;
     for row in rows {

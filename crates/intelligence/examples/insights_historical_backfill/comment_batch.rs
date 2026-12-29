@@ -39,6 +39,18 @@ impl Target {
 }
 
 impl Batch {
+    fn approvals(&self) -> Result<Vec<HistoricalCommentApproval>> {
+        self.targets
+            .iter()
+            .map(|target| {
+                Ok(HistoricalCommentApproval {
+                    key: target.key(),
+                    version: target.version.clone().ok_or("补扫清单缺少预览版本")?,
+                })
+            })
+            .collect::<Result<_>>()
+    }
+
     fn read(path: &str) -> Result<Self> {
         let batch: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         if batch.schema != CONTRACT || batch.domain_ref != ADHD || batch.batch_ref.is_nil() {
@@ -90,16 +102,7 @@ pub(super) async fn preview(db: &Database, path: &str) -> Result<Value> {
 
 pub(super) async fn apply(db: &Database, path: &str, actor: Uuid) -> Result<Value> {
     let manifest = Batch::read(path)?;
-    let approvals: Vec<_> = manifest
-        .targets
-        .iter()
-        .map(|target| {
-            Ok(HistoricalCommentApproval {
-                key: target.key(),
-                version: target.version.clone().ok_or("补扫清单缺少预览版本")?,
-            })
-        })
-        .collect::<Result<_>>()?;
+    let approvals = manifest.approvals()?;
     let before = work_batch::counters(db).await?;
     let targets = schedule::intake_historical_comments(
         db,
@@ -134,4 +137,27 @@ pub(super) async fn apply(db: &Database, path: &str, actor: Uuid) -> Result<Valu
         return Err("历史评论批次未通过对账，请核对变更状态和维护窗口活动".into());
     }
     Ok(result)
+}
+
+pub(super) async fn project(db: &Database, path: &str, actor: Uuid) -> Result<Value> {
+    let manifest = Batch::read(path)?;
+    let approvals = manifest.approvals()?;
+    let before = work_batch::counters(db).await?;
+    let projected = schedule::project_historical_comments(
+        db,
+        ADHD,
+        manifest.batch_ref,
+        actor,
+        manifest.featured,
+        &approvals,
+    )
+    .await?;
+    let after = work_batch::counters(db).await?;
+    if after != before {
+        return Err("历史评论定向投影期间正式账目变化，请停止后续批次并对账".into());
+    }
+    Ok(
+        json!({"domain_ref":ADHD,"batch_ref":manifest.batch_ref,"targets":approvals.len(),
+              "newly_projected":projected,"before":before,"after":after}),
+    )
 }

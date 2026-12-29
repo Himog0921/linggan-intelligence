@@ -342,6 +342,84 @@ pub async fn intake_historical_comments(
     Ok(results)
 }
 
+/// Publish results for the registered targets of one historical comment manifest.
+pub async fn project_historical_comments(
+    db: &Database,
+    domain: Uuid,
+    batch: Uuid,
+    actor: Uuid,
+    featured: bool,
+    approvals: &[HistoricalCommentApproval],
+) -> sqlx::Result<usize> {
+    validate(approvals.iter().map(|approval| &approval.key))?;
+    let mut tx = read_only(db).await?;
+    verify_actor(&mut tx, actor).await?;
+    let stored: Option<Value> = sqlx::query_scalar(
+        "SELECT position::jsonb FROM insights_research_checkpoint
+         WHERE source_kind=$1 AND scope_key=$2 AND gap='explicit_manifest'",
+    )
+    .bind(CONTRACT)
+    .bind(batch.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if stored != Some(manifest_body(domain, actor, featured, approvals)) {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_manifest_changed".into(),
+        ));
+    }
+    let mut needs = Vec::with_capacity(approvals.len());
+    for approval in approvals {
+        let change = as_change(domain, &approval.key);
+        let row = preview_target(&mut tx, &change).await?;
+        let need = row.current_need_ref.filter(|_| {
+            row.featured == Some(featured)
+                && row.version.as_deref() == Some(&approval.version)
+                && row.dispatch_window_open == Some(false)
+                && row.coverage == "equivalent"
+                && row.state == "reused"
+        });
+        let Some(need) = need else {
+            return Err(sqlx::Error::Protocol(
+                "history_comment_target_not_eligible".into(),
+            ));
+        };
+        let registered: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+              SELECT FROM insights_research_change c JOIN insights_research_need n
+                ON n.last_change=c.change_ref AND n.domain_ref=c.domain_ref AND n.work_ref=c.work_ref
+              WHERE c.domain_ref=$1 AND c.work_ref=$2 AND c.target_key=$3 AND c.event_version=$4
+                AND c.source_kind='history_comment' AND c.source_key=$5
+                AND c.state='applied' AND c.reason='history_comment_registered' AND n.need_ref=$6
+            )",
+        )
+        .bind(domain)
+        .bind(change.work)
+        .bind(&change.target)
+        .bind(&approval.version)
+        .bind(CONTRACT)
+        .bind(need)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !registered {
+            return Err(sqlx::Error::Protocol(
+                "history_comment_target_not_registered".into(),
+            ));
+        }
+        needs.push(need);
+    }
+    tx.commit().await?;
+    super::super::channel_b::import_exact_legacy(db, domain, &needs).await
+}
+
+fn manifest_body(
+    domain: Uuid,
+    actor: Uuid,
+    featured: bool,
+    approvals: &[HistoricalCommentApproval],
+) -> Value {
+    json!({"actor_ref":actor,"domain_ref":domain,"featured":featured,"targets":approvals})
+}
+
 async fn record_manifest(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -350,21 +428,10 @@ async fn record_manifest(
     featured: bool,
     approvals: &[HistoricalCommentApproval],
 ) -> sqlx::Result<()> {
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM linggan_ops_member WHERE member_ref=$1 AND role='admin' AND state='active')",
-    )
-    .bind(actor)
-    .fetch_one(&mut **tx)
-    .await?;
-    if !allowed {
-        return Err(sqlx::Error::Protocol(
-            "history_comment_actor_not_authorized".into(),
-        ));
-    }
+    verify_actor(tx, actor).await?;
 
     let batch_key = batch.to_string();
-    let manifest =
-        json!({"actor_ref":actor,"domain_ref":domain,"featured":featured,"targets":approvals});
+    let manifest = manifest_body(domain, actor, featured, approvals);
     sqlx::query(
         "INSERT INTO insights_research_checkpoint(source_kind,scope_key,position,gap)
          VALUES($1,$2,$3::jsonb::text,'explicit_manifest') ON CONFLICT DO NOTHING",
@@ -384,6 +451,22 @@ async fn record_manifest(
     if stored != manifest {
         return Err(sqlx::Error::Protocol(
             "history_comment_manifest_changed".into(),
+        ));
+    }
+
+    Ok(())
+}
+
+async fn verify_actor(tx: &mut Transaction<'_, Postgres>, actor: Uuid) -> sqlx::Result<()> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM linggan_ops_member WHERE member_ref=$1 AND role='admin' AND state='active')",
+    )
+    .bind(actor)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !allowed {
+        return Err(sqlx::Error::Protocol(
+            "history_comment_actor_not_authorized".into(),
         ));
     }
 

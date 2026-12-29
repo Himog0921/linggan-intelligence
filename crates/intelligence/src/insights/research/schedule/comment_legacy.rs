@@ -8,6 +8,21 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
+macro_rules! with_offline_comment_receipt {
+    ($path:literal) => {
+        concat!(
+            "WITH verified_offline_comment_receipt AS NOT MATERIALIZED (",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/insights/research/schedule/comment_offline_receipt.sql"
+            )),
+            ") ",
+            include_str!($path),
+        )
+    };
+}
+pub(in crate::insights::research) use with_offline_comment_receipt;
+
 pub(in crate::insights::research) struct Current<'a> {
     pub source: Uuid,
     pub raw: &'a str,
@@ -41,7 +56,7 @@ pub(in crate::insights::research) async fn find_in(
     key: &str,
     current: Current<'_>,
 ) -> sqlx::Result<Option<Legacy>> {
-    let candidates = sqlx::query(include_str!("comment_legacy.sql"))
+    let candidates = sqlx::query(with_offline_comment_receipt!("comment_legacy.sql"))
         .bind(domain)
         .bind(work)
         .bind(key)
@@ -60,13 +75,15 @@ pub(in crate::insights::research) async fn find_in(
         Err(_) => None,
     };
     let mut fallback = None;
+    let mut offline = OfflineCandidates::default();
     for row in candidates {
         let request: Uuid = row.try_get("request_ref")?;
         let source: Uuid = row.try_get("source_ref")?;
         let l1: Uuid = row.try_get("l1_request_ref")?;
         let position: i32 = row.try_get("position")?;
         let legacy_parent: Option<&str> = row.try_get("legacy_parent")?;
-        let evidence = Legacy {
+        let provenance: Option<Value> = row.try_get("offline_provenance")?;
+        let mut evidence = Legacy {
             state: "handed_off",
             reason: "legacy_result_unverified",
             detail: json!({"request_ref":request,"unit_ref":row.try_get::<Uuid,_>("unit_ref")?,
@@ -79,6 +96,10 @@ pub(in crate::insights::research) async fn find_in(
             accepted: None,
             result: None,
         };
+        if let Some(provenance) = provenance {
+            evidence.detail["offline_provenance"] = provenance;
+        }
+        let is_offline = evidence.detail["offline_provenance"].is_object();
         let manifest: Value = row.try_get("core_manifest")?;
         if !packet
             .as_ref()
@@ -112,11 +133,51 @@ pub(in crate::insights::research) async fn find_in(
 
         let evidence = classify_result(&row, evidence, &target, &current)?;
         if evidence.state == "reused" {
+            if is_offline {
+                offline.record(evidence);
+                continue;
+            }
             return Ok(Some(evidence));
         }
         remember(&mut fallback, evidence);
     }
-    Ok(fallback)
+    Ok(offline.finish(fallback))
+}
+
+#[derive(Default)]
+struct OfflineCandidates {
+    verified: Option<Legacy>,
+    conflict: bool,
+}
+
+impl OfflineCandidates {
+    fn record(&mut self, candidate: Legacy) {
+        if let Some(previous) = self.verified.as_ref() {
+            self.conflict |= previous.result != candidate.result;
+        } else {
+            self.verified = Some(candidate);
+        }
+    }
+
+    fn finish(self, fallback: Option<Legacy>) -> Option<Legacy> {
+        if fallback
+            .as_ref()
+            .is_some_and(|old| matches!(old.reason, "legacy_dispatch_unknown" | "legacy_in_flight"))
+        {
+            return fallback;
+        }
+        let Some(mut candidate) = self.verified else {
+            return fallback;
+        };
+        if self.conflict {
+            candidate.reason = "legacy_offline_result_conflict";
+            candidate.state = "waiting";
+            candidate.accepted = None;
+            candidate.result = None;
+            candidate.detail.as_object_mut()?.remove("outcome");
+        }
+        Some(candidate)
+    }
 }
 
 fn remember(slot: &mut Option<Legacy>, candidate: Legacy) {
@@ -143,13 +204,16 @@ fn classify_result(
 ) -> sqlx::Result<Legacy> {
     let result: Option<Value> = row.try_get("result")?;
     if let Some(result) = result {
-        if row.try_get("proven_result")?
+        let offline_provenance = evidence.detail["offline_provenance"].is_object();
+        if (offline_provenance || row.try_get::<bool, _>("proven_result")?)
             && let Some(result) = relocate(result, target, current, current.source)
         {
             let waiting = result["outcome"] == "needs_context";
             evidence.state = if waiting { "waiting" } else { "reused" };
             evidence.reason = if waiting {
                 "legacy_needs_context"
+            } else if offline_provenance {
+                "legacy_offline_result_verified"
             } else {
                 "legacy_result_verified"
             };

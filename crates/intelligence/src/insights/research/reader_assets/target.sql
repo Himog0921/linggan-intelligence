@@ -44,11 +44,19 @@ WHERE n.need_ref=$1 AND n.lane='B' AND n.question_key='comment_understanding'
    SELECT FROM insights_research_binding b JOIN linggan_comment_research_result r ON r.request_ref=t.result_ref
    JOIN linggan_model_invocation i ON i.invocation_ref=t.invocation_ref
    JOIN linggan_comment_research_unit_target old_target ON old_target.request_ref=r.request_ref
-   JOIN linggan_comment_research_unit_dispatch d ON d.unit_ref=old_target.unit_ref
+   LEFT JOIN linggan_comment_research_unit_dispatch d ON d.unit_ref=old_target.unit_ref
    WHERE t.binding_ref=b.binding_ref AND b.need_ref=n.need_ref AND b.accepted_result_ref=r.request_ref
      AND b.disposition='existing' AND b.method='comment-understanding.v1'
-     AND r.invocation_ref=i.invocation_ref AND d.invocation_ref=i.invocation_ref
+     AND r.invocation_ref=i.invocation_ref
      AND r.result->>'contract'='comment-study.semantic.v2'
+     AND ((n.detail#>'{legacy,offline_provenance}' IS NULL AND d.invocation_ref=i.invocation_ref)
+       OR EXISTS(SELECT FROM verified_offline_comment_receipt proof
+         WHERE proof.request_ref=r.request_ref AND proof.invocation_ref=i.invocation_ref
+           AND proof.domain_ref=n.domain_ref AND proof.work_ref=n.work_ref
+           AND proof.item_ref=b.item_ref AND proof.batch_ref=b.batch_ref
+           AND proof.command_ref=b.command_ref AND proof.input_fingerprint=b.input_fingerprint
+           AND insights_comment_b_same_source(proof.source_ref,t.source_ref)
+           AND proof.provenance=n.detail#>'{legacy,offline_provenance}'))
   )
  ) OR (
   u.origin='production' AND EXISTS(

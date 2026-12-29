@@ -20,7 +20,7 @@ mod work;
 pub use historical_comment::{
     HistoricalCommentApproval, HistoricalCommentIntake, HistoricalCommentKey,
     HistoricalCommentPreview, intake_historical_comments, inventory_historical_comments,
-    preview_historical_comments,
+    preview_historical_comments, project_historical_comments,
 };
 pub use historical_core::{
     HistoricalWorkReuseApproval, intake_historical_work_reuse, preview_historical_core,

@@ -73,6 +73,13 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     let Some(kind_fields) = payload_fields(&command.kind) else {
         return Some("invalid_object");
     };
+    if let Some(offline) = payload.get("offline_provenance")
+        && (command.origin != "imported"
+            || command.method_version != "comment-understanding.v1"
+            || offline["origin"] != "codex_offline_research.v1")
+    {
+        return Some("invalid_offline_provenance");
+    }
     if unknown_payload_field(command, payload, kind_fields) {
         return Some("unknown_payload_field");
     }
@@ -124,6 +131,7 @@ fn unknown_payload_field(
             "limits",
             "need_ref",
             "research_unit_ref",
+            "offline_provenance",
             "event_fragment_key",
         ],
         ("proposal", PLAN_SCHEMA) => &["positions", "cross_work_changes"],
