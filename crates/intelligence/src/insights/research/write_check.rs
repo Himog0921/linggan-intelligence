@@ -42,26 +42,8 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     {
         return Some("invalid_object");
     }
-    if let Some(projection) = &command.projection {
-        let legal = match command.kind.as_str() {
-            "block" => {
-                matches!(
-                    projection.slot.as_str(),
-                    "conclusion" | "construction" | "readers" | "expression"
-                ) && command.business_key == format!("{}:{}", command.profile_ref, projection.slot)
-                    && p["slot"] == projection.slot
-            }
-            "task" => projection.slot == "task",
-            "judgment" => projection.slot == "judgment",
-            _ => false,
-        };
-        if !legal || projection.ordinal < 0 || command.schema_version == TASK_SCHEMA {
-            return Some("invalid_projection");
-        }
-    } else if command.kind == "block"
-        || command.kind == "task" && command.schema_version != TASK_SCHEMA
-    {
-        return Some("missing_projection");
+    if let Some(reason) = projection_shape(command) {
+        return Some(reason);
     }
     let Some(keys) = fragment_keys(p) else {
         return Some("invalid_fragments");
@@ -73,6 +55,13 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     let Some(kind_fields) = payload_fields(&command.kind) else {
         return Some("invalid_object");
     };
+    if let Some(offline) = payload.get("offline_provenance")
+        && (command.origin != "imported"
+            || command.method_version != "comment-understanding.v1"
+            || offline["origin"] != "codex_offline_research.v1")
+    {
+        return Some("invalid_offline_provenance");
+    }
     if unknown_payload_field(command, payload, kind_fields) {
         return Some("unknown_payload_field");
     }
@@ -105,6 +94,27 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     dependency_shape(&keys, edges)
 }
 
+fn projection_shape(command: &RevisionCommand) -> Option<&'static str> {
+    if let Some(projection) = &command.projection {
+        let legal = match command.kind.as_str() {
+            "block" => {
+                matches!(
+                    projection.slot.as_str(),
+                    "conclusion" | "construction" | "readers" | "expression"
+                ) && command.business_key == format!("{}:{}", command.profile_ref, projection.slot)
+                    && command.payload["slot"] == projection.slot
+            }
+            "task" => projection.slot == "task",
+            "judgment" => projection.slot == "judgment",
+            _ => false,
+        };
+        return (!legal || projection.ordinal < 0 || command.schema_version == TASK_SCHEMA)
+            .then_some("invalid_projection");
+    }
+    (command.kind == "block" || command.kind == "task" && command.schema_version != TASK_SCHEMA)
+        .then_some("missing_projection")
+}
+
 fn unknown_payload_field(
     command: &RevisionCommand,
     payload: &serde_json::Map<String, Value>,
@@ -124,6 +134,7 @@ fn unknown_payload_field(
             "limits",
             "need_ref",
             "research_unit_ref",
+            "offline_provenance",
             "event_fragment_key",
         ],
         ("proposal", PLAN_SCHEMA) => &["positions", "cross_work_changes"],

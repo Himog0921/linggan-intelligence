@@ -743,6 +743,7 @@ apply_migrations() {
   apply_migration_once "0309_insights_writing_expression_pins" "$project_root/database/migrations/0309_insights_writing_expression_pins.sql"
   apply_migration_once "0310_insights_continuous_research" "$project_root/database/migrations/0310_insights_continuous_research.sql"
   apply_migration_once "0311_insights_single_dispatch" "$project_root/database/migrations/0311_insights_single_dispatch.sql"
+  apply_migration_once "0312_ai_equal_input_and_cache_write_quote" "$project_root/database/migrations/0312_ai_equal_input_and_cache_write_quote.sql"
 }
 
 case "$command_name" in

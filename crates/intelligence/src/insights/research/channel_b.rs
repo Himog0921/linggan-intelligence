@@ -25,6 +25,49 @@ use super::{reader_assets, schedule::comment_legacy};
 
 const PAGE_SIZE: i64 = 40;
 
+/// Keep an already qualified review when historical offline evidence is discovered later.
+pub(super) async fn has_other_review_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+    work: Uuid,
+    key: &str,
+    request: Uuid,
+) -> sqlx::Result<bool> {
+    let needs = sqlx::query(
+        "SELECT n.*, (n.detail->>'source_ref')::uuid AS source_ref, 0::bigint AS truncations
+         FROM insights_research_need n
+         JOIN insights_research_active_scope a ON a.domain_ref=n.domain_ref
+           AND a.policy_revision=n.policy_revision AND a.purpose='operating'
+         WHERE n.domain_ref=$1 AND n.work_ref=$2 AND n.target_key=$3
+           AND n.lane='B' AND n.question_key='comment_understanding'
+           AND n.state NOT IN ('blocked','cancelled','superseded')
+           AND n.detail->>'source_ref' IS NOT NULL
+           AND EXISTS (SELECT FROM insights_comment_b_unit_target t
+             WHERE t.need_ref=n.need_ref AND t.state IN ('accepted','needs_context'))",
+    )
+    .bind(domain)
+    .bind(work)
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in needs {
+        let need = current::Need::from_row(row)?;
+        let Some(observation) = observe_production_in(tx, &need).await? else {
+            continue;
+        };
+        let target = Target { need, observation };
+        let Some(review) = reuse::find_in(tx, &target).await? else {
+            continue;
+        };
+        if review.origin != "legacy"
+            || target.need.detail["legacy"]["request_ref"] != serde_json::json!(request)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Import proven legacy results and record planning separately from dispatch.
 pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
     consume(
@@ -82,93 +125,132 @@ async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
             break;
         };
         cursor = Some(need.id);
-        let Some(observation) = observe_production_in(&mut tx, &need).await? else {
-            continue;
-        };
-        let target = Target { need, observation };
-        if reuse::find_in(&mut tx, &target).await?.is_some() {
-            continue;
+        if import_legacy_need_in(&mut tx, need).await? {
+            tx.commit().await?;
+            consumed += 1;
         }
-        let Target { need, observation } = target;
-        if observation.speaker.is_none() && observation.source_ref != need.source {
-            continue;
-        }
-        let Some(legacy) = comment_legacy::find_in(
-            &mut tx,
-            need.domain,
-            need.work,
-            &need.key,
-            comment_legacy::Current {
-                source: need.source,
-                raw: &observation.raw,
-                cleaned: &observation.cleaned,
-                speaker: observation.speaker.as_deref(),
-                confirmed_parent: observation.parent_key.as_deref(),
-                parent_text: observation
-                    .parent
-                    .as_ref()
-                    .map(|parent| parent.text.as_str()),
-                parent_source: observation.readable_parent_source,
-                is_reply: observation.is_reply,
-            },
-        )
-        .await?
-        else {
-            continue;
-        };
-        let (Some(result), Some(result_ref), Some(invocation_ref)) = (
-            legacy.result,
-            legacy.accepted,
-            legacy.detail["invocation_ref"]
-                .as_str()
-                .and_then(|value| value.parse::<Uuid>().ok()),
-        ) else {
-            continue;
-        };
-        let binding_ref: Option<Uuid> = sqlx::query_scalar(
-            "SELECT binding_ref FROM insights_research_binding
-             WHERE need_ref=$1 AND producer_kind='comment_understanding' AND method=$2
-               AND input_fingerprint=$3 AND disposition='existing'
-               AND supplier_request_ref=$4 AND accepted_result_ref=$4",
-        )
-        .bind(need.id)
-        .bind(CONTRACT)
-        .bind(&legacy.input_fingerprint)
-        .bind(result_ref)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(binding_ref) = binding_ref else {
-            continue;
-        };
-        let unit = store::start_in(
-            &mut tx,
-            need.domain,
-            need.work,
-            "comment",
-            "legacy",
-            CONTRACT,
-            &legacy.input_fingerprint,
-        )
-        .await?;
-        store::register_in(&mut tx, unit, &need, 1).await?;
-        store::finish_target_in(
-            &mut tx,
-            unit,
-            need.id,
-            &TargetResult::from_comment(result),
-            Some(store::LegacyReceipt {
-                binding_ref,
-                result_ref,
-                invocation_ref,
-            }),
-        )
-        .await?;
-        store::finish_unit_in(&mut tx, unit, None).await?;
-        reader_assets::publish_in(&mut tx, need.id).await?;
-        tx.commit().await?;
-        consumed += 1;
     }
     Ok(consumed)
+}
+
+/// Consume the exact needs owned by one historical manifest. Planning and dispatch
+/// remain on their regular entry points.
+pub(super) async fn import_exact_legacy(
+    db: &Database,
+    domain: Uuid,
+    needs: &[Uuid],
+) -> sqlx::Result<usize> {
+    let scope = Scope {
+        domain: Some(domain),
+        profiles: None,
+    };
+    let mut consumed = 0;
+    for id in needs {
+        let mut tx = db.pool().begin().await?;
+        let target = store::select_in(&mut tx, scope, "comment", "legacy", Some(*id), None, 1)
+            .await?
+            .pop();
+        if let Some(need) = target
+            && import_legacy_need_in(&mut tx, need).await?
+        {
+            tx.commit().await?;
+            consumed += 1;
+        }
+    }
+    Ok(consumed)
+}
+
+async fn import_legacy_need_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    need: current::Need,
+) -> sqlx::Result<bool> {
+    let Some(observation) = observe_production_in(tx, &need).await? else {
+        return Ok(false);
+    };
+    let target = Target { need, observation };
+    if reuse::find_in(tx, &target).await?.is_some() {
+        return Ok(false);
+    }
+    let Target { need, observation } = target;
+    if observation.speaker.is_none() && observation.source_ref != need.source {
+        return Ok(false);
+    }
+    let Some(legacy) = comment_legacy::find_in(
+        tx,
+        need.domain,
+        need.work,
+        &need.key,
+        comment_legacy::Current {
+            source: need.source,
+            raw: &observation.raw,
+            cleaned: &observation.cleaned,
+            speaker: observation.speaker.as_deref(),
+            confirmed_parent: observation.parent_key.as_deref(),
+            parent_text: observation
+                .parent
+                .as_ref()
+                .map(|parent| parent.text.as_str()),
+            parent_source: observation.readable_parent_source,
+            is_reply: observation.is_reply,
+        },
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if legacy.detail != need.detail["legacy"] {
+        return Ok(false);
+    }
+    let (Some(result), Some(result_ref), Some(invocation_ref)) = (
+        legacy.result,
+        legacy.accepted,
+        legacy.detail["invocation_ref"]
+            .as_str()
+            .and_then(|value| value.parse::<Uuid>().ok()),
+    ) else {
+        return Ok(false);
+    };
+    let binding_ref: Option<Uuid> = sqlx::query_scalar(
+        "SELECT binding_ref FROM insights_research_binding
+         WHERE need_ref=$1 AND producer_kind='comment_understanding' AND method=$2
+           AND input_fingerprint=$3 AND disposition='existing'
+           AND supplier_request_ref=$4 AND accepted_result_ref=$4",
+    )
+    .bind(need.id)
+    .bind(CONTRACT)
+    .bind(&legacy.input_fingerprint)
+    .bind(result_ref)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(binding_ref) = binding_ref else {
+        return Ok(false);
+    };
+    let unit = store::start_in(
+        tx,
+        need.domain,
+        need.work,
+        "comment",
+        "legacy",
+        CONTRACT,
+        &legacy.input_fingerprint,
+    )
+    .await?;
+    store::register_in(tx, unit, &need, 1).await?;
+    store::finish_target_in(
+        tx,
+        unit,
+        need.id,
+        &TargetResult::from_comment(result),
+        Some(store::LegacyReceipt {
+            binding_ref,
+            result_ref,
+            invocation_ref,
+        }),
+    )
+    .await?;
+    store::finish_unit_in(tx, unit, None).await?;
+    reader_assets::publish_in(tx, need.id).await?;
+    Ok(true)
 }
 
 async fn plan_in(

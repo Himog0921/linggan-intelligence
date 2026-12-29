@@ -473,6 +473,7 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0310_insights_continuous_research.sql"),
     include_str!("../../../../database/migrations/0311_insights_single_dispatch.sql"),
+    include_str!("../../../../database/migrations/0312_ai_equal_input_and_cache_write_quote.sql"),
     "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
@@ -717,4 +718,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0309_insights_writing_expression_pins','63a376d5a70570e63f2d378c47d4bf41b485291bcdede11e470ba89d8f078f1a');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0310_insights_continuous_research','2765215fb78619527cc4e8ba61f27abf999cd9fb346c6bdd80f23290b842ea0c');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0311_insights_single_dispatch','1871d910e9f6bea63786a7f7e99792a3ea52cf6fffbab26b40170901bdbc7dca');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0312_ai_equal_input_and_cache_write_quote','a1c25206b99bc3bb7a901db42710a8ce351f59bcbcb2821282253a9906c82706');\n",
 );

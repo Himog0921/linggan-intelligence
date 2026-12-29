@@ -62,6 +62,25 @@ struct WorkJob {
     context: Vec<Insight>,
 }
 
+pub(super) async fn preview_input(
+    conn: &mut PgConnection,
+    domain: Uuid,
+    work: Uuid,
+) -> sqlx::Result<&'static str> {
+    let input = Input::current(conn, domain, work).await?;
+    Ok(input_gap(&input).map_or("current_source_ready", |(_, reason)| reason))
+}
+
+fn input_gap(input: &Input) -> Option<(&'static str, &'static str)> {
+    if !input.has_body() {
+        return Some(("waiting", "original_body_unavailable"));
+    }
+    if input.needs_contact_review() {
+        return Some(("withheld", "contact_review_required"));
+    }
+    None
+}
+
 impl WorkJob {
     fn read(row: sqlx::postgres::PgRow) -> sqlx::Result<Self> {
         Ok(Self {
@@ -101,11 +120,8 @@ pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
 
 async fn process(tx: &mut Transaction<'_, Postgres>, need: &Need) -> sqlx::Result<usize> {
     let input = Input::current(tx, need.domain, need.work).await?;
-    if !input.has_body() {
-        return finish(tx, need, None, "waiting", "original_body_unavailable", 0).await;
-    }
-    if input.needs_contact_review() {
-        return finish(tx, need, None, "withheld", "contact_review_required", 0).await;
+    if let Some((state, reason)) = input_gap(&input) {
+        return finish(tx, need, None, state, reason, 0).await;
     }
     let fingerprint = input.fingerprint();
     let job = sqlx::query(

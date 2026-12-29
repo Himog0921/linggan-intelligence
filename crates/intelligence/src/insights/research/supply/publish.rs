@@ -31,6 +31,18 @@ pub(super) struct Previous {
 }
 
 impl Previous {
+    pub fn revision(&self) -> Option<Uuid> {
+        self.reference
+    }
+
+    pub fn admitted_fragments(&self) -> usize {
+        self.fragments.len()
+    }
+
+    pub fn can_attach(&self, candidate: &Candidate, linked: bool) -> bool {
+        can_attach(candidate, linked, &self.fragments, &self.attributed)
+    }
+
     pub fn has_content(&self) -> bool {
         !self.fragments.is_empty()
     }
@@ -96,6 +108,20 @@ pub(in crate::insights::research) fn satisfies<'a>(
 
 fn is_expression_suggestion(fragment: &Value) -> bool {
     fragment["claim_kind"] == "editorial_suggestion"
+}
+
+fn can_attach(
+    candidate: &Candidate,
+    linked: bool,
+    fragments: &Fragments,
+    attributed: &BTreeSet<String>,
+) -> bool {
+    let present = fragments.contains_key(&candidate.key);
+    if linked {
+        !present || !attributed.contains(&candidate.key)
+    } else {
+        !present && candidate.asset.is_some()
+    }
 }
 
 pub(super) async fn current(
@@ -312,10 +338,7 @@ async fn attach_candidates(
     let mut changed = false;
     let expression = need.slot == "expression";
     for candidate in candidates {
-        if candidate.link.is_none() && candidate.asset.is_none()
-            || candidate.link.is_none() && fragments.contains_key(&candidate.key)
-            || fragments.contains_key(&candidate.key) && attributed.contains(&candidate.key)
-        {
+        if !can_attach(&candidate, candidate.link.is_some(), fragments, attributed) {
             continue;
         }
         let mut edges = BTreeSet::new();

@@ -197,6 +197,7 @@ async fn service_refuses_missing_or_different_migration_before_acquiring_an_inst
         "0148_dossier_consumer_contracts",
         "0310_insights_continuous_research",
         "0311_insights_single_dispatch",
+        "0312_ai_equal_input_and_cache_write_quote",
     ] {
         let expected: String = sqlx::query_scalar("DELETE FROM linggan_local_schema_migration WHERE migration_id=$1 RETURNING migration_sha256")
             .bind(migration).fetch_one(db.pool()).await.unwrap();

@@ -6,7 +6,12 @@ use linggan_intelligence::{
 };
 use sqlx::Row;
 
+#[path = "../../../../apps/api/src/local_web/full_schema_fixture.rs"]
+mod full_schema;
+
 const MIGRATION: &str = include_str!("../../../../database/migrations/0138_ai_gen1_invocation.sql");
+const QUOTE_MIGRATION: &str =
+    include_str!("../../../../database/migrations/0312_ai_equal_input_and_cache_write_quote.sql");
 async fn legacy_database(schema: &str) -> Database {
     let (before, _) = fixture::MIGRATIONS.split_once(MIGRATION).unwrap();
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
@@ -225,6 +230,115 @@ async fn ai_foundation_partial_and_cache_usage_cannot_release_quota_or_count_twi
         );
     }
 }
+
+async fn insert_measured_price_case(
+    db: &Database,
+    version: Uuid,
+    model: Uuid,
+    price: Uuid,
+    cache_read: Option<i64>,
+    cache_write: Option<i64>,
+) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,
+           operation,request_hash,state,reserved_tokens,charged_tokens,dispatch_state,finished_at,
+           price_ref,input_tokens,output_tokens,cached_input_tokens,cached_write_tokens)
+         VALUES(gen_random_uuid(),$1,$2,'analyze','fixture-quote','succeeded',500,0,'started',
+                scope_001_now(),$3,100,40,$4,$5)
+         RETURNING invocation_ref",
+    )
+    .bind(version)
+    .bind(model)
+    .bind(price)
+    .bind(cache_read)
+    .bind(cache_write)
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+}
+
+async fn invocation_quote(db: &Database, id: Uuid) -> (Option<String>, Option<i64>) {
+    sqlx::query_as(
+        "SELECT cost_pico_usd::text,cached_write_tokens FROM linggan_model_invocation WHERE invocation_ref=$1",
+    )
+    .bind(id)
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL proof only"]
+async fn equal_rate_quote_upgrade_preserves_historical_invocations_and_unknown_measurements() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let (before, _) = full_schema::FULL_MIGRATIONS
+        .split_once(QUOTE_MIGRATION)
+        .unwrap();
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url,
+        "ai_ledger_quote_upgrade",
+        before,
+    )
+    .await
+    .unwrap();
+    let version = route(&db).await;
+    let model = model(&db, version).await;
+    let endpoint = endpoint(&db, version).await;
+    let mut prices = Vec::new();
+    for write_rate in [Some(140_000_i64), Some(0), None] {
+        let id = sqlx::query_scalar(
+            "INSERT INTO linggan_model_price(price_ref,identity_ref,endpoint_ref,source_kind,
+                source_version,input_micro_usd_per_million,output_micro_usd_per_million,
+                cached_read_micro_usd_per_million,cached_write_micro_usd_per_million)
+             VALUES(gen_random_uuid(),$1,$2,'manual','fixture-quote',140000,280000,2800,$3)
+             RETURNING price_ref",
+        )
+        .bind(model)
+        .bind(endpoint)
+        .bind(write_rate)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        prices.push(id);
+    }
+    let old = insert_measured_price_case(&db, version, model, prices[0], Some(60), None).await;
+    let terminal: serde_json::Value = sqlx::query_scalar(
+        "SELECT to_jsonb(i) FROM linggan_model_invocation i WHERE invocation_ref=$1",
+    )
+    .bind(old)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(invocation_quote(&db, old).await, (None, None));
+    sqlx::raw_sql(QUOTE_MIGRATION)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT to_jsonb(i) FROM linggan_model_invocation i WHERE invocation_ref=$1",
+        )
+        .bind(old)
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        terminal
+    );
+    for (price, read, write, quote) in [
+        (prices[0], Some(60), None, Some("16968000")),
+        (prices[0], Some(60), Some(10), Some("16968000")),
+        (prices[1], Some(60), None, None),
+        (prices[2], Some(60), None, None),
+        (prices[0], None, None, None),
+    ] {
+        let id = insert_measured_price_case(&db, version, model, price, read, write).await;
+        assert_eq!(
+            invocation_quote(&db, id).await,
+            (quote.map(str::to_owned), write)
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "disposable PostgreSQL proof only"]
 async fn ai_foundation_invocation_upgrade_retains_unknowns_and_original_completion_evidence() {

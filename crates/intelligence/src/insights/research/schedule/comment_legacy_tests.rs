@@ -144,3 +144,37 @@ fn a_standalone_reply_can_reuse_a_call_that_received_no_parent() {
         &current
     ));
 }
+
+#[test]
+fn offline_duplicates_keep_one_receipt_and_conflicts_stay_waiting() {
+    fn candidate(outcome: &str) -> Legacy {
+        let request = Uuid::new_v4();
+        Legacy {
+            state: "reused",
+            reason: "legacy_offline_result_verified",
+            detail: json!({"request_ref":request,"outcome":outcome}),
+            request,
+            command: Uuid::new_v4(),
+            batch: Uuid::new_v4(),
+            item: Uuid::new_v4(),
+            input_fingerprint: "frozen-input".into(),
+            accepted: Some(request),
+            result: Some(json!({"outcome":outcome})),
+        }
+    }
+    let first = candidate("no_signal");
+    let retained = first.request;
+    let mut duplicates = OfflineCandidates::default();
+    duplicates.record(first);
+    duplicates.record(candidate("no_signal"));
+    assert_eq!(duplicates.finish(None).unwrap().accepted, Some(retained));
+
+    let mut conflict = OfflineCandidates::default();
+    conflict.record(candidate("signals"));
+    conflict.record(candidate("no_signal"));
+    let withheld = conflict.finish(None).unwrap();
+    assert_eq!(withheld.reason, "legacy_offline_result_conflict");
+    assert_eq!(withheld.state, "waiting");
+    assert!(withheld.accepted.is_none());
+    assert!(withheld.result.is_none());
+}

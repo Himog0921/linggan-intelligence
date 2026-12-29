@@ -20,13 +20,21 @@ WHERE t.need_ref=$1 AND u.domain_ref=$2 AND u.work_ref=$3
       SELECT FROM insights_research_binding b
       JOIN linggan_comment_research_result r ON r.request_ref=t.result_ref
       JOIN linggan_comment_research_unit_target previous ON previous.request_ref=r.request_ref
-      JOIN linggan_comment_research_unit_dispatch d ON d.unit_ref=previous.unit_ref
+      LEFT JOIN linggan_comment_research_unit_dispatch d ON d.unit_ref=previous.unit_ref
       WHERE b.binding_ref=t.binding_ref AND b.need_ref=t.need_ref
         AND b.producer_kind='comment_understanding' AND b.disposition='existing'
         AND b.method=u.method AND b.input_fingerprint=u.input_fingerprint
         AND b.accepted_result_ref=r.request_ref AND r.result->>'contract'=$6
         AND r.request_ref::text=$7
-        AND t.invocation_ref=r.invocation_ref AND d.invocation_ref=r.invocation_ref
+        AND t.invocation_ref=r.invocation_ref
+        AND (($9::jsonb IS NULL AND d.invocation_ref=r.invocation_ref)
+          OR EXISTS(SELECT FROM verified_offline_comment_receipt proof
+            WHERE proof.request_ref=r.request_ref AND proof.invocation_ref=r.invocation_ref
+              AND proof.domain_ref=u.domain_ref AND proof.work_ref=u.work_ref
+              AND proof.item_ref=b.item_ref AND proof.batch_ref=b.batch_ref
+              AND proof.command_ref=b.command_ref AND proof.input_fingerprint=b.input_fingerprint
+              AND insights_comment_b_same_source(proof.source_ref,t.source_ref)
+              AND proof.provenance=$9::jsonb))
         AND r.invocation_ref::text=$8
     ))
   )

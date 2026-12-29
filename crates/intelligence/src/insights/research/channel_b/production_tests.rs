@@ -604,5 +604,7 @@ async fn respond(socket: &mut TcpStream, output: &Value) {
     socket.shutdown().await.unwrap();
 }
 
+#[path = "production_tests/offline.rs"]
+mod offline;
 #[path = "production_tests/reuse.rs"]
 mod reuse;

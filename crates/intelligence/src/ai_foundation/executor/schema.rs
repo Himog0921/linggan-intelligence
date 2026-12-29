@@ -52,6 +52,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     migration!("0277_topic_work_research_points"),
     migration!("0310_insights_continuous_research"),
     migration!("0311_insights_single_dispatch"),
+    migration!("0312_ai_equal_input_and_cache_write_quote"),
 ];
 
 pub(super) async fn require_ready(db: &Database) -> Result<(), ExecutorError> {

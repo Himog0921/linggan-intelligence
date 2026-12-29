@@ -12,6 +12,7 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::super::{
+    schedule::comment_legacy::with_offline_comment_receipt,
     source::{SourceSpec, observation_version},
     write::{self, Dependency, EvidenceCommand, RevisionCommand, WriteOutcome},
 };
@@ -73,7 +74,7 @@ async fn publish_selected_in(
     review: Option<Uuid>,
     discovery: Option<Uuid>,
 ) -> sqlx::Result<Publication> {
-    let Some(row) = sqlx::query(include_str!("target.sql"))
+    let Some(row) = sqlx::query(with_offline_comment_receipt!("target.sql"))
         .bind(need)
         .bind(DISCOVERY_METHOD)
         .bind(CLEANER_VERSION)
@@ -546,6 +547,11 @@ impl Target {
         let (method, origin, receipt) = self.revision_provenance(conn, unit).await?;
         payload["need_ref"] = json!(self.need);
         payload["research_unit_ref"] = json!(unit);
+        if unit == self.unit
+            && let Some(offline) = self.detail["legacy"].get("offline_provenance")
+        {
+            payload["offline_provenance"] = offline.clone();
+        }
         let business_key = self.business_key(kind, &identity);
         let current: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
             "SELECT o.object_ref,r.revision_ref,

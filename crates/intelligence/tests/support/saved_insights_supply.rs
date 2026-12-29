@@ -258,18 +258,27 @@ impl Batch {
     }
 
     pub(crate) async fn settle(&self, tx: &mut Transaction<'_, Postgres>, domain: Uuid) -> Uuid {
+        self.settle_receipt(tx, domain, None).await
+    }
+
+    async fn settle_receipt(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        domain: Uuid,
+        egress: Option<Uuid>,
+    ) -> Uuid {
         let invocation = Uuid::new_v4();
         sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,
              model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,
              input_tokens,output_tokens,result,finished_at,task_key,task_config_ref,batch_ref,
-             budget_domain_ref,dispatch_state,round_no)
+             budget_domain_ref,dispatch_state,round_no,egress_event_ref)
             SELECT $1,m.connection_version_ref,m.model_ref,c.model_config_ref,'analyze',$2,
              'succeeded',512,160,128,32,'{\"syntheticHistoricalFixture\":true}',
-             scope_001_now(),c.task_key,c.task_config_ref,$3,$5,'started',1
+             scope_001_now(),c.task_key,c.task_config_ref,$3,$5,'started',1,$6
             FROM linggan_ai_task_config c JOIN linggan_model_config cfg ON cfg.config_ref=c.model_config_ref
             JOIN linggan_model_entry m ON m.model_ref=cfg.model_ref WHERE c.task_config_ref=$4")
             .bind(invocation).bind(digest(&self.reference.to_string())).bind(self.batch)
-            .bind(self.task_config).bind(domain).execute(&mut **tx).await.unwrap();
+            .bind(self.task_config).bind(domain).bind(egress).execute(&mut **tx).await.unwrap();
         // Load the historical terminal item directly. Only this update bypasses the live
         // lease transition, which would otherwise require a now-retired producer to run.
         sqlx::query("SET LOCAL session_replication_role='replica'")
@@ -342,6 +351,25 @@ pub(crate) async fn publish_core(
     batch: &Batch,
     snapshot: &Snapshot,
 ) -> Uuid {
+    publish_core_receipt(db, domain, batch, snapshot, false).await
+}
+
+pub(crate) async fn publish_core_with_egress(
+    db: &Database,
+    domain: Uuid,
+    batch: &Batch,
+    snapshot: &Snapshot,
+) -> Uuid {
+    publish_core_receipt(db, domain, batch, snapshot, true).await
+}
+
+async fn publish_core_receipt(
+    db: &Database,
+    domain: Uuid,
+    batch: &Batch,
+    snapshot: &Snapshot,
+    with_egress: bool,
+) -> Uuid {
     let body = snapshot
         .texts
         .iter()
@@ -367,7 +395,19 @@ pub(crate) async fn publish_core(
         ],"vision":[]}
     });
     let mut tx = db.pool().begin().await.unwrap();
-    let invocation = batch.settle(&mut tx, domain).await;
+    let egress = if with_egress {
+        Some(sqlx::query_scalar(
+            "INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
+             SELECT gen_random_uuid(),ep.endpoint_ref,tc.task_key,'note_material',true,'human','Synthetic historical test receipt'
+             FROM linggan_ai_task_config tc JOIN linggan_model_config c ON c.config_ref=tc.model_config_ref
+             JOIN linggan_model_entry m USING(model_ref)
+             JOIN linggan_ai_connection_endpoint ep ON ep.version_ref=m.connection_version_ref
+             WHERE tc.task_config_ref=$1 RETURNING event_ref",
+        ).bind(batch.task_config).fetch_one(&mut *tx).await.unwrap())
+    } else {
+        None
+    };
+    let invocation = batch.settle_receipt(&mut tx, domain, egress).await;
     let result = accept(
         draft,
         snapshot,

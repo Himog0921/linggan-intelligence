@@ -12,7 +12,12 @@ LEFT JOIN LATERAL(
     SELECT count(*) FILTER(WHERE u.reason='output_truncated') AS truncations,
            count(*) FILTER(WHERE t.state='failed') AS failures,
            bool_or(t.state IN ('running','dispatch_unknown','planned')
-                   OR (t.state IN ('accepted','needs_context') AND ($2<>'comment' OR $3='synthetic'))
+                   OR (t.state IN ('accepted','needs_context') AND (
+                        $2<>'comment' OR $3='synthetic' OR ($3='legacy'
+                          AND t.result_ref::text=n.detail#>>'{legacy,request_ref}'
+                          AND t.invocation_ref::text=n.detail#>>'{legacy,invocation_ref}'
+                          AND t.parent_source_ref IS NOT DISTINCT FROM (n.detail#>>'{context,source_ref}')::uuid)
+                   ))
                    OR (t.state='withheld' AND ($3<>'production' OR t.reason IN ('input_over_limit','contact_review_required')))) AS stop
     FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
     WHERE t.need_ref=n.need_ref AND u.stage=$2
