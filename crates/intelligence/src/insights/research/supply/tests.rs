@@ -16,40 +16,8 @@ const BODY: &str = "合成说明🙂：先摆出材料，再按步骤核对；�
 #[tokio::test]
 #[ignore = "isolated PostgreSQL, synthetic saved Core receipt and local media root"]
 async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_dispatch() {
-    use crate::insights::{advance, research::schedule};
-    let db =
-        dossier::fixture::proof_database(&format!("a_reuse_{}", Uuid::new_v4().simple())).await;
-    advance(&db, None).await.unwrap();
-    let model = saved::model(&db).await;
-    let package = dossier::fixture::submit_package(
-        &db, "content_detail", json!({"contentExternalId":"dossier-note"}), json!({
-        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
-        "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author",
-                   "likeCount":390,"collectCount":31,"commentCount":0}}),
-    ).await;
-    let work = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    dossier::register_research_use(&db, work, package).await;
-    let (requests, _) = open_cover_requests(&db, work).await;
-    let packet = fixture_packet(&db, work).await;
-    let core = saved::seed_core(
-        &db,
-        dossier::DOMAIN,
-        model,
-        &packet.snapshot,
-        &json!(packet),
-    )
-    .await;
-    let invocation =
-        saved::publish_core_with_egress(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
-    acquire_cover(&db).await;
-    for _ in 0..3 {
-        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
-    }
+    use crate::insights::research::schedule;
+    let (db, work, requests, invocation) = historical_reuse_fixture().await;
     let preview = schedule::preview_historical_work_supply(&db, dossier::DOMAIN, &[work])
         .await
         .unwrap();
@@ -67,45 +35,7 @@ async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_
         })
         .collect();
     assert_eq!(approvals.len(), 2);
-    let unapproved: Vec<Uuid> = sqlx::query_scalar(
-        "INSERT INTO insights_research_change(source_kind,source_key,event_version,domain_ref,
-           work_ref,profile_ref,target_key,received_at)
-         SELECT 'history_work_reuse',$2::uuid::text,'unapproved', $1,$2,$3, s.slot,
-          scope_001_now() + s.ord * interval '1 second'
-         FROM unnest(array['conclusion','construction']) WITH ORDINALITY s(slot,ord)
-         RETURNING change_ref",
-    )
-    .bind(dossier::DOMAIN)
-    .bind(work)
-    .bind(requests.profile)
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
-    schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
-    let states =
-        "SELECT state FROM insights_research_change WHERE change_ref=ANY($1) ORDER BY received_at";
-    assert_eq!(
-        sqlx::query_scalar::<_, String>(states)
-            .bind(&unapproved)
-            .fetch_all(db.pool())
-            .await
-            .unwrap(),
-        ["received", "received"]
-    );
-    assert_eq!(
-        schedule::tick_changes(&db, dossier::DOMAIN, &unapproved)
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, String>(states)
-            .bind(&unapproved)
-            .fetch_all(db.pool())
-            .await
-            .unwrap(),
-        ["blocked", "received"]
-    );
+    verify_explicit_batch_stops(&db, work, requests.profile).await;
     let counts = "SELECT (SELECT count(*) FROM insights_research_need),
         (SELECT count(*) FROM insights_research_demand),
         (SELECT count(*) FROM linggan_model_invocation),
@@ -169,13 +99,98 @@ async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_
     assert_eq!(readback[0]["components"][0]["prior_satisfies"], true);
     assert_eq!(readback[0]["components"][1]["prior_satisfies"], true);
 
-    dossier::fixture::submit_package(
+    verify_replaced_material_is_incompatible(&db, work).await;
+}
+
+async fn historical_reuse_fixture() -> (Database, Uuid, CoverRequests, Uuid) {
+    use crate::insights::{advance, research::schedule};
+    let db =
+        dossier::fixture::proof_database(&format!("a_reuse_{}", Uuid::new_v4().simple())).await;
+    advance(&db, None).await.unwrap();
+    let model = saved::model(&db).await;
+    let package = dossier::fixture::submit_package(
         &db, "content_detail", json!({"contentExternalId":"dossier-note"}), json!({
+        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+        "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author",
+                   "likeCount":390,"collectCount":31,"commentCount":0}}),
+    ).await;
+    let work = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    dossier::register_research_use(&db, work, package).await;
+    let (requests, _) = open_cover_requests(&db, work).await;
+    let packet = fixture_packet(&db, work).await;
+    let core = saved::seed_core(
+        &db,
+        dossier::DOMAIN,
+        model,
+        &packet.snapshot,
+        &json!(packet),
+    )
+    .await;
+    let invocation =
+        saved::publish_core_with_egress(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
+    acquire_cover(&db).await;
+    for _ in 0..3 {
+        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    }
+    (db, work, requests, invocation)
+}
+
+async fn verify_explicit_batch_stops(db: &Database, work: Uuid, profile: Uuid) {
+    use crate::insights::research::schedule;
+    let unapproved: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO insights_research_change(source_kind,source_key,event_version,domain_ref,
+           work_ref,profile_ref,target_key,received_at)
+         SELECT 'history_work_reuse',$2::uuid::text,'unapproved', $1,$2,$3, s.slot,
+          scope_001_now() + s.ord * interval '1 second'
+         FROM unnest(array['conclusion','construction']) WITH ORDINALITY s(slot,ord)
+         RETURNING change_ref",
+    )
+    .bind(dossier::DOMAIN)
+    .bind(work)
+    .bind(profile)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    schedule::tick(db, Some(dossier::DOMAIN)).await.unwrap();
+    let states =
+        "SELECT state FROM insights_research_change WHERE change_ref=ANY($1) ORDER BY received_at";
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(states)
+            .bind(&unapproved)
+            .fetch_all(db.pool())
+            .await
+            .unwrap(),
+        ["received", "received"]
+    );
+    assert_eq!(
+        schedule::tick_changes(db, dossier::DOMAIN, &unapproved)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(states)
+            .bind(&unapproved)
+            .fetch_all(db.pool())
+            .await
+            .unwrap(),
+        ["blocked", "received"]
+    );
+}
+
+async fn verify_replaced_material_is_incompatible(db: &Database, work: Uuid) {
+    dossier::fixture::submit_package(
+        db, "content_detail", json!({"contentExternalId":"dossier-note"}), json!({
         "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
         "payload":{"title":"合成底稿验收","bodyText":"正文有实质改动，只核对合成日期。",
                    "authorId":"synthetic-author","likeCount":390,"collectCount":31,"commentCount":0}}),
     ).await;
-    let changed = fixture_packet(&db, work).await;
+    let changed = fixture_packet(db, work).await;
     let mut tx = db.pool().begin().await.unwrap();
     assert!(
         shared_supply::compatible_saved_cores(&mut tx, dossier::DOMAIN, &changed)
