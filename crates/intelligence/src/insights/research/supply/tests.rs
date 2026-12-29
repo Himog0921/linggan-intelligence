@@ -44,25 +44,8 @@ async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_
         &json!(packet),
     )
     .await;
-    let invocation = saved::publish_core(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
-    let mut tx = db.pool().begin().await.unwrap();
-    let event: Uuid = sqlx::query_scalar(
-        "INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
-         SELECT gen_random_uuid(),ep.endpoint_ref,i.task_key,'note_material',true,'human','Synthetic historical test receipt'
-         FROM linggan_model_invocation i JOIN linggan_ai_connection_endpoint ep ON ep.version_ref=i.connection_version_ref
-         WHERE i.invocation_ref=$1 RETURNING event_ref",
-    ).bind(invocation).fetch_one(&mut *tx).await.unwrap();
-    sqlx::query("SET LOCAL session_replication_role='replica'")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE linggan_model_invocation SET egress_event_ref=$2 WHERE invocation_ref=$1")
-        .bind(invocation)
-        .bind(event)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    let invocation =
+        saved::publish_core_with_egress(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
     acquire_cover(&db).await;
     for _ in 0..3 {
         schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();

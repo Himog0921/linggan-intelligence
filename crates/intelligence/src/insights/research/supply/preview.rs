@@ -70,47 +70,16 @@ pub(in crate::insights::research) async fn preview_work(
                 .unwrap_or_default(),
             change: Uuid::nil(),
         };
-        let previous = publish::current(tx, &need, scope).await?;
-        let mut row = json!({
-            "slot":slot, "prior_revision_ref":previous.revision(),
-            "prior_admitted_fragments":previous.admitted_fragments(),
-            "prior_satisfies":previous.satisfies(slot),
-        });
-        if let Some((packet, core)) = packet.as_ref().zip(core.as_ref()) {
-            let (plan, resolution) =
-                resolve_candidates(tx, &need, packet, &previous, slot == "expression", core)
-                    .await?;
-            let mut candidates = Vec::new();
-            for (index, candidate) in resolution.candidates.iter().enumerate() {
-                let binding = resolution
-                    .bindings
-                    .iter()
-                    .find(|item| item.fragments.contains(&index));
-                if !previous.can_attach(candidate, binding.is_some()) {
-                    continue;
-                }
-                candidates.push(json!({
-                    "fragment_key":candidate.key, "claim_kind":candidate.claim_kind,
-                    "producer":binding.map_or("local", |link| link.producer),
-                    "request_ref":binding.map(|link| link.attempt.request),
-                    "result_ref":binding.and_then(|link| link.result),
-                    "invocation_ref":binding.and_then(|link| link.attempt.invocation),
-                    "verified":verify_sources(tx, &candidate.sources).await?,
-                    "source_count":candidate.sources.len(),
-                }));
-            }
-            row["candidates"] = json!(candidates);
-            row["gaps"] = plan.detail();
-            if let Some(proof) =
-                select_historical(tx, &need, &previous, packet, &compatible_old).await?
-            {
-                row["historical_reuse"] = proof.summary;
-            }
-        } else {
-            row["candidates"] = json!([]);
-            row["gaps"] = json!({"text_gap":"current_packet_unavailable"});
-        }
-        components.push(row);
+        components.push(
+            preview_component(
+                tx,
+                &need,
+                scope,
+                packet.as_ref().zip(core.as_ref()),
+                &compatible_old,
+            )
+            .await?,
+        );
     }
     Ok(json!({
         "work_ref":work, "profile_ref":profile, "core":core_view,
@@ -119,6 +88,55 @@ pub(in crate::insights::research) async fn preview_work(
         "components":components, "task_source":task_source,
         "compatible_historical_requests":compatible_old.iter().map(|old| old.attempt.request).collect::<Vec<_>>(),
     }))
+}
+
+async fn preview_component(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need<'_>,
+    scope: &SourceScope,
+    supply: Option<(&Packet, &shared_supply::CoreLookup)>,
+    compatible_old: &[shared_supply::CoreSupply],
+) -> sqlx::Result<Value> {
+    let slot = need.slot;
+    let previous = publish::current(tx, need, scope).await?;
+    let mut row = json!({
+        "slot":slot, "prior_revision_ref":previous.revision(),
+        "prior_admitted_fragments":previous.admitted_fragments(),
+        "prior_satisfies":previous.satisfies(slot),
+    });
+    if let Some((packet, core)) = supply {
+        let (plan, resolution) =
+            resolve_candidates(tx, need, packet, &previous, slot == "expression", core).await?;
+        let mut candidates = Vec::new();
+        for (index, candidate) in resolution.candidates.iter().enumerate() {
+            let binding = resolution
+                .bindings
+                .iter()
+                .find(|item| item.fragments.contains(&index));
+            if !previous.can_attach(candidate, binding.is_some()) {
+                continue;
+            }
+            candidates.push(json!({
+                "fragment_key":candidate.key, "claim_kind":candidate.claim_kind,
+                "producer":binding.map_or("local", |link| link.producer),
+                "request_ref":binding.map(|link| link.attempt.request),
+                "result_ref":binding.and_then(|link| link.result),
+                "invocation_ref":binding.and_then(|link| link.attempt.invocation),
+                "verified":verify_sources(tx, &candidate.sources).await?,
+                "source_count":candidate.sources.len(),
+            }));
+        }
+        row["candidates"] = json!(candidates);
+        row["gaps"] = plan.detail();
+        if let Some(proof) = select_historical(tx, &need, &previous, packet, compatible_old).await?
+        {
+            row["historical_reuse"] = proof.summary;
+        }
+    } else {
+        row["candidates"] = json!([]);
+        row["gaps"] = json!({"text_gap":"current_packet_unavailable"});
+    }
+    Ok(row)
 }
 
 pub(in crate::insights::research) async fn current_need(
