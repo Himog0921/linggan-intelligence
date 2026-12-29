@@ -128,8 +128,7 @@ async fn preview_component(
         }
         row["candidates"] = json!(candidates);
         row["gaps"] = plan.detail();
-        if let Some(proof) = select_historical(tx, &need, &previous, packet, compatible_old).await?
-        {
+        if let Some(proof) = select_historical(tx, need, &previous, packet, compatible_old).await? {
             row["historical_reuse"] = proof.summary;
         }
     } else {

@@ -42,26 +42,8 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     {
         return Some("invalid_object");
     }
-    if let Some(projection) = &command.projection {
-        let legal = match command.kind.as_str() {
-            "block" => {
-                matches!(
-                    projection.slot.as_str(),
-                    "conclusion" | "construction" | "readers" | "expression"
-                ) && command.business_key == format!("{}:{}", command.profile_ref, projection.slot)
-                    && p["slot"] == projection.slot
-            }
-            "task" => projection.slot == "task",
-            "judgment" => projection.slot == "judgment",
-            _ => false,
-        };
-        if !legal || projection.ordinal < 0 || command.schema_version == TASK_SCHEMA {
-            return Some("invalid_projection");
-        }
-    } else if command.kind == "block"
-        || command.kind == "task" && command.schema_version != TASK_SCHEMA
-    {
-        return Some("missing_projection");
+    if let Some(reason) = projection_shape(command) {
+        return Some(reason);
     }
     let Some(keys) = fragment_keys(p) else {
         return Some("invalid_fragments");
@@ -110,6 +92,27 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
         return Some("invalid_writing_plan");
     }
     dependency_shape(&keys, edges)
+}
+
+fn projection_shape(command: &RevisionCommand) -> Option<&'static str> {
+    if let Some(projection) = &command.projection {
+        let legal = match command.kind.as_str() {
+            "block" => {
+                matches!(
+                    projection.slot.as_str(),
+                    "conclusion" | "construction" | "readers" | "expression"
+                ) && command.business_key == format!("{}:{}", command.profile_ref, projection.slot)
+                    && command.payload["slot"] == projection.slot
+            }
+            "task" => projection.slot == "task",
+            "judgment" => projection.slot == "judgment",
+            _ => false,
+        };
+        return (!legal || projection.ordinal < 0 || command.schema_version == TASK_SCHEMA)
+            .then_some("invalid_projection");
+    }
+    (command.kind == "block" || command.kind == "task" && command.schema_version != TASK_SCHEMA)
+        .then_some("missing_projection")
 }
 
 fn unknown_payload_field(
