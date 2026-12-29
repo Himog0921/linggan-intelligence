@@ -25,31 +25,7 @@ const TAG: &str = "d3-history.v1";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let url = std::env::var("LINGGAN_LOCAL_DATABASE_URL")?;
-    let local = url::Url::parse(&url).map_err(|_| "本机数据库地址无效")?;
-    let work_reuse_preview = args
-        .first()
-        .is_some_and(|mode| mode == "--work-reuse-preview");
-    let readonly_options =
-        "-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=1000";
-    let approved_preview_query = work_reuse_preview
-        && local
-            .query_pairs()
-            .eq([("options".into(), readonly_options.into())]);
-    let restored = local
-        .path()
-        .strip_prefix("/go_live_")
-        .is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-        });
-    if local.scheme() != "postgresql"
-        || local.host_str() != Some("127.0.0.1")
-        || !(matches!(local.path(), "/proof" | "/linggan_intelligence_dev") || restored)
-        || (local.query().is_some() && !approved_preview_query)
-        || local.fragment().is_some()
-    {
-        return Err("请使用本机日常库或恢复的 proof 副本".into());
-    }
+    let url = local_database_url(&args)?;
     if matches!(
         args.first().map(String::as_str),
         Some("--work-preview" | "--work-apply" | "--work-reuse-preview" | "--work-reuse-apply")
@@ -128,6 +104,35 @@ async fn main() -> Result<()> {
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
+}
+
+fn local_database_url(args: &[String]) -> Result<String> {
+    let url = std::env::var("LINGGAN_LOCAL_DATABASE_URL")?;
+    let local = url::Url::parse(&url).map_err(|_| "本机数据库地址无效")?;
+    let work_reuse_preview = args
+        .first()
+        .is_some_and(|mode| mode == "--work-reuse-preview");
+    let readonly_options =
+        "-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=1000";
+    let approved_preview_query = work_reuse_preview
+        && local
+            .query_pairs()
+            .eq([("options".into(), readonly_options.into())]);
+    let restored = local
+        .path()
+        .strip_prefix("/go_live_")
+        .is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    if local.scheme() != "postgresql"
+        || local.host_str() != Some("127.0.0.1")
+        || !(matches!(local.path(), "/proof" | "/linggan_intelligence_dev") || restored)
+        || (local.query().is_some() && !approved_preview_query)
+        || local.fragment().is_some()
+    {
+        return Err("请使用本机日常库或恢复的 proof 副本".into());
+    }
+    Ok(url)
 }
 
 fn actor() -> Result<Uuid> {
