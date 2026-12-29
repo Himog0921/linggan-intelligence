@@ -2,6 +2,7 @@
 mod publish;
 pub(super) use publish::satisfies;
 mod asset;
+mod native_body;
 mod preview;
 mod recipe;
 

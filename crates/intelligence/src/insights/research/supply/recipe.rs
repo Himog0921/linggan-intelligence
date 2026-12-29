@@ -1,4 +1,4 @@
-use super::{Need, asset, publish::Previous};
+use super::{Need, asset, native_body::NativeBody, publish::Previous};
 use crate::{
     ai_foundation::content_understanding::{
         Packet,
@@ -288,15 +288,18 @@ pub(super) async fn from_core(
     packet: &Packet,
     core: &CoreSupply,
 ) -> sqlx::Result<Vec<Candidate>> {
-    let card = &core.card;
-    if need.slot == "construction" {
-        return Ok(constructed_from_core(conn, need, packet, card)
-            .await?
-            .into_iter()
-            .collect());
-    }
-    if need.slot != "conclusion" {
+    if !matches!(need.slot, "conclusion" | "construction") {
         return Ok(Vec::new());
+    }
+    let card = &core.card;
+    let native_body = NativeBody::load(conn, need, packet, core).await?;
+    if need.slot == "construction" {
+        return Ok(
+            constructed_from_core(conn, need, packet, card, native_body.as_ref())
+                .await?
+                .into_iter()
+                .collect(),
+        );
     }
     let mut candidates = Vec::new();
     let units = array(&card["core"]["knowledgeUnits"]);
@@ -323,7 +326,9 @@ pub(super) async fn from_core(
         };
         let mut sources = Vec::new();
         for reference in array(&unit["evidenceRefs"]) {
-            let Some((_, source)) = core_excerpt(conn, need, packet, card, reference).await? else {
+            let Some((_, source)) =
+                core_excerpt(conn, need, packet, card, reference, native_body.as_ref()).await?
+            else {
                 break;
             };
             sources.push(source);
@@ -385,6 +390,7 @@ async fn core_excerpt<'a>(
     packet: &Packet,
     card: &'a Value,
     reference: &Value,
+    native_body: Option<&NativeBody>,
 ) -> sqlx::Result<Option<(&'a str, SourceSpec)>> {
     let Some(evidence) = array(&card["evidence"])
         .iter()
@@ -424,6 +430,23 @@ async fn core_excerpt<'a>(
             }
             transcript_spec(conn, need.domain, need.work, text, start, end).await?
         }
+        (Some(start), Some(end))
+            if text.kind == "body"
+                && let Some(body) = native_body =>
+        {
+            let Some((raw, range)) = body.locate(text, quote, (start, end)) else {
+                return Ok(None);
+            };
+            text_spec_at(
+                need,
+                "body",
+                text.source_ref,
+                quote,
+                "content_detail",
+                raw,
+                Some(range),
+            )
+        }
         (Some(start), Some(end)) => {
             raw_text_at(
                 conn,
@@ -435,6 +458,7 @@ async fn core_excerpt<'a>(
             )
             .await?
         }
+        _ if text.kind == "body" && native_body.is_some() => None,
         _ if text.kind != "transcript" => {
             raw_text(conn, need, &text.kind, text.source_ref, quote).await?
         }
@@ -455,6 +479,7 @@ async fn constructed_from_core(
     need: &Need<'_>,
     packet: &Packet,
     card: &Value,
+    native_body: Option<&NativeBody>,
 ) -> sqlx::Result<Option<Candidate>> {
     let mut passages = Vec::new();
     for unit in array(&card["core"]["knowledgeUnits"]) {
@@ -471,7 +496,8 @@ async fn constructed_from_core(
             continue;
         }
         for reference in array(&unit["evidenceRefs"]) {
-            if let Some((quote, source)) = core_excerpt(conn, need, packet, card, reference).await?
+            if let Some((quote, source)) =
+                core_excerpt(conn, need, packet, card, reference, native_body).await?
                 && source.kind == "body"
                 && quote.chars().count() >= 4
             {
@@ -1096,7 +1122,7 @@ fn text_spec_at(
     })
 }
 
-fn text_range(text: &str, start: usize, end: usize) -> Option<String> {
+pub(super) fn text_range(text: &str, start: usize, end: usize) -> Option<String> {
     (start < end && end <= text.chars().count())
         .then(|| text.chars().skip(start).take(end - start).collect())
 }
