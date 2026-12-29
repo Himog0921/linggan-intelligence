@@ -40,8 +40,6 @@ impl Attempt {
     pub(crate) fn in_flight(&self) -> bool {
         matches!(self.state.as_str(), "pending" | "running")
     }
-
-
 }
 
 pub(crate) struct CoreSupply {
@@ -155,15 +153,13 @@ pub(crate) async fn core(
     Ok(CoreLookup::Missing { snapshot_changed })
 }
 
-/// Find earlier published cards whose complete frozen material still appears in
-/// the current packet. A component must independently check each cited passage.
-pub(crate) async fn compatible_saved_cores(
+async fn proven_saved_core_rows(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     packet: &Packet,
-) -> Result<Vec<CoreSupply>, FoundationError> {
-    let work = packet.snapshot.work_ref;
-    let rows = sqlx::query(
+    exact_request: Option<Uuid>,
+) -> sqlx::Result<Vec<PgRow>> {
+    sqlx::query(
         "SELECT r.request_ref,r.command_ref,r.batch_ref,r.item_ref,c.state,c.invocation_ref,
                 r.input_hash AS input_fingerprint,coalesce(c.failure_code,c.wait_reason) AS reason,
                 r.input_manifest,r.material_snapshot_identity
@@ -177,7 +173,8 @@ pub(crate) async fn compatible_saved_cores(
          JOIN linggan_model_invocation i ON i.invocation_ref=c.invocation_ref AND i.batch_ref=r.batch_ref
          JOIN linggan_model_egress_event e ON e.event_ref=i.egress_event_ref AND e.task_key=i.task_key
          WHERE r.work_ref=$1 AND r.domain_ref=$2 AND r.method_version=$3
-           AND r.material_snapshot_identity<>$4
+           AND (($5::uuid IS NULL AND r.material_snapshot_identity<>$4)
+             OR (r.request_ref=$5 AND r.material_snapshot_identity=$4))
            AND NOT s.offline_recovery AND c.state='succeeded'
            AND i.task_key='content_understanding' AND i.state='succeeded' AND i.dispatch_state='started'
            AND e.allowed AND e.material_class='note_material'
@@ -190,12 +187,41 @@ pub(crate) async fn compatible_saved_cores(
            )
          ORDER BY s.created_at DESC,r.request_ref DESC",
     )
-    .bind(work)
+    .bind(packet.snapshot.work_ref)
     .bind(domain)
     .bind(CORE_METHOD)
     .bind(&packet.snapshot.material_snapshot_identity)
+    .bind(exact_request)
     .fetch_all(&mut **tx)
-    .await?;
+    .await
+}
+
+pub(crate) async fn proven_exact_core(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    packet: &Packet,
+    core: &CoreSupply,
+) -> sqlx::Result<bool> {
+    if core.basis["kind"] != "base" || core.result() != core.attempt.request {
+        return Ok(false);
+    }
+    let rows = proven_saved_core_rows(tx, domain, packet, Some(core.attempt.request)).await?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    Ok(core.attempt.invocation.is_some()
+        && core.attempt.invocation == row.try_get::<Option<Uuid>, _>("invocation_ref")?)
+}
+
+/// Find earlier published cards whose complete frozen material still appears in
+/// the current packet. A component must independently check each cited passage.
+pub(crate) async fn compatible_saved_cores(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    packet: &Packet,
+) -> Result<Vec<CoreSupply>, FoundationError> {
+    let work = packet.snapshot.work_ref;
+    let rows = proven_saved_core_rows(tx, domain, packet, None).await?;
     let mut compatible = Vec::new();
     for row in rows {
         let Ok(saved) = serde_json::from_value::<Packet>(row.try_get("input_manifest")?) else {
@@ -208,12 +234,17 @@ pub(crate) async fn compatible_saved_cores(
             continue;
         }
         let attempt = Attempt::from_row(&row)?;
-        if let Some((card, basis)) = deep::current_card_basis_in(tx, work, attempt.request, identity).await?
+        if let Some((card, basis)) =
+            deep::current_card_basis_in(tx, work, attempt.request, identity).await?
             && basis["kind"] == "base"
             && card["core"]["knowledgeUnits"].is_array()
             && card["evidence"].is_array()
         {
-            compatible.push(CoreSupply { attempt, card, basis });
+            compatible.push(CoreSupply {
+                attempt,
+                card,
+                basis,
+            });
         }
     }
     Ok(compatible)

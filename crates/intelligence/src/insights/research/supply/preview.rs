@@ -8,6 +8,7 @@ use crate::research_text::content_hash;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 pub(in crate::insights::research) async fn preview_work(
@@ -128,7 +129,11 @@ async fn preview_component(
         }
         row["candidates"] = json!(candidates);
         row["gaps"] = plan.detail();
-        if let Some(proof) = select_historical(tx, need, &previous, packet, compatible_old).await? {
+        let suppliers = match core {
+            shared_supply::CoreLookup::Published(core) => ReuseSupply::Exact(core),
+            _ => ReuseSupply::Compatible(compatible_old),
+        };
+        if let Some(proof) = select_historical(tx, need, &previous, packet, suppliers).await? {
             row["historical_reuse"] = proof.summary;
         }
     } else {
@@ -175,12 +180,17 @@ struct HistoricalProof {
     summary: Value,
 }
 
+enum ReuseSupply<'a> {
+    Compatible(&'a [shared_supply::CoreSupply]),
+    Exact(&'a shared_supply::CoreSupply),
+}
+
 async fn select_historical(
     tx: &mut Transaction<'_, Postgres>,
     need: &Need<'_>,
     previous: &publish::Previous,
     packet: &Packet,
-    compatible: &[shared_supply::CoreSupply],
+    suppliers: ReuseSupply<'_>,
 ) -> sqlx::Result<Option<HistoricalProof>> {
     if need.reference.is_nil() || previous.satisfies(need.slot) {
         return Ok(None);
@@ -189,6 +199,17 @@ async fn select_historical(
     if !plan.needs_core() {
         return Ok(None);
     }
+    let (compatible, exact, stored_keys) = match suppliers {
+        ReuseSupply::Compatible(old) => (old, false, BTreeSet::new()),
+        ReuseSupply::Exact(current) => {
+            let Some(stored_keys) =
+                exact_reuse_existing_keys(tx, need, previous, packet, current).await?
+            else {
+                return Ok(None);
+            };
+            (std::slice::from_ref(current), true, stored_keys)
+        }
+    };
     for old in compatible {
         let Some(invocation) = old.attempt.invocation else {
             continue;
@@ -198,7 +219,8 @@ async fn select_historical(
         let mut admitted = Vec::new();
         let mut fragments = Vec::new();
         for candidate in output {
-            if previous.can_attach(&candidate, true)
+            if !stored_keys.contains(&candidate.key)
+                && previous.can_attach(&candidate, true)
                 && verify_sources(tx, &candidate.sources).await?
             {
                 fragments.push(json!({
@@ -217,7 +239,11 @@ async fn select_historical(
         plan.origin("reuse_core");
         let version = content_hash(
             &json!([
-                "history-work-reuse.v1",
+                if exact {
+                    "history-work-exact-core.v1"
+                } else {
+                    "history-work-reuse.v1"
+                },
                 need.domain,
                 need.profile,
                 need.work,
@@ -252,6 +278,34 @@ async fn select_historical(
     Ok(None)
 }
 
+async fn exact_reuse_existing_keys(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need<'_>,
+    previous: &publish::Previous,
+    packet: &Packet,
+    core: &shared_supply::CoreSupply,
+) -> sqlx::Result<Option<BTreeSet<String>>> {
+    if !shared_supply::proven_exact_core(tx, need.domain, packet, core).await?
+        || work_lane::preview_input(tx, need.domain, need.work).await? != "current_source_ready"
+    {
+        return Ok(None);
+    }
+    let Some(revision) = previous.revision() else {
+        return Ok(Some(BTreeSet::new()));
+    };
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT fragment->>'fragment_key' FROM insights_research_revision r
+         CROSS JOIN LATERAL jsonb_array_elements(r.payload->'fragments') fragment
+         WHERE r.revision_ref=$1",
+    )
+    .bind(revision)
+    .fetch_all(&mut **tx)
+    .await?;
+    let keys: BTreeSet<_> = keys.into_iter().collect();
+    // Republishing must keep every stored key alongside the newly proven keys.
+    Ok((keys.len() == previous.admitted_fragments()).then_some(keys))
+}
+
 pub(in crate::insights::research) async fn apply_historical(
     db: &Database,
     mut tx: Transaction<'_, Postgres>,
@@ -266,21 +320,23 @@ pub(in crate::insights::research) async fn apply_historical(
     else {
         return Ok(false);
     };
-    if !matches!(
-        shared_supply::core(&mut tx, need.domain, &packet)
-            .await
-            .map_err(storage_error)?,
-        shared_supply::CoreLookup::Missing {
-            snapshot_changed: true
-        }
-    ) {
-        return Ok(false);
-    }
-    let compatible = shared_supply::compatible_saved_cores(&mut tx, need.domain, &packet)
+    let core = shared_supply::core(&mut tx, need.domain, &packet)
         .await
         .map_err(storage_error)?;
-    let Some(proof) = select_historical(&mut tx, need, &previous, &packet, &compatible).await?
-    else {
+    let compatible;
+    let supply = match &core {
+        shared_supply::CoreLookup::Published(core) => ReuseSupply::Exact(core),
+        shared_supply::CoreLookup::Missing {
+            snapshot_changed: true,
+        } => {
+            compatible = shared_supply::compatible_saved_cores(&mut tx, need.domain, &packet)
+                .await
+                .map_err(storage_error)?;
+            ReuseSupply::Compatible(&compatible)
+        }
+        _ => return Ok(false),
+    };
+    let Some(proof) = select_historical(&mut tx, need, &previous, &packet, supply).await? else {
         return Ok(false);
     };
     if proof.version != version {

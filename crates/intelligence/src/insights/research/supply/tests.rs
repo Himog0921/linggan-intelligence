@@ -17,7 +17,7 @@ const BODY: &str = "合成说明🙂：先摆出材料，再按步骤核对；�
 #[ignore = "isolated PostgreSQL, synthetic saved Core receipt and local media root"]
 async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_dispatch() {
     use crate::insights::research::schedule;
-    let (db, work, requests, invocation) = historical_reuse_fixture().await;
+    let (db, work, requests, invocation) = historical_reuse_fixture(true, true).await;
     let preview = schedule::preview_historical_work_supply(&db, dossier::DOMAIN, &[work])
         .await
         .unwrap();
@@ -102,7 +102,82 @@ async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_
     verify_replaced_material_is_incompatible(&db, work).await;
 }
 
-async fn historical_reuse_fixture() -> (Database, Uuid, CoverRequests, Uuid) {
+#[tokio::test]
+#[ignore = "isolated PostgreSQL, synthetic same-snapshot Core and local media root"]
+async fn exact_core_reuse_requires_proven_egress_and_replays_with_no_new_changes() {
+    use crate::insights::research::schedule;
+    let (unverified, work, requests, _) = historical_reuse_fixture(false, false).await;
+    let preview = schedule::preview_historical_work_supply(&unverified, dossier::DOMAIN, &[work])
+        .await
+        .unwrap();
+    assert_eq!(preview[0]["core"]["disposition"], "existing");
+    assert!(preview[0]["components"][0]["historical_reuse"].is_null());
+    assert!(preview[0]["components"][1]["historical_reuse"].is_null());
+    let forged = schedule::HistoricalWorkReuseApproval {
+        work_ref: work,
+        slot: "conclusion".into(),
+        version: "0".repeat(64),
+    };
+    assert!(
+        schedule::intake_historical_work_reuse(
+            &unverified,
+            dossier::DOMAIN,
+            requests.viewer.member,
+            &[forged]
+        )
+        .await
+        .is_err()
+    );
+
+    let (db, work, requests, invocation) = historical_reuse_fixture(false, true).await;
+    let preview = schedule::preview_historical_work_supply(&db, dossier::DOMAIN, &[work])
+        .await
+        .unwrap();
+    assert_eq!(preview[0]["core"]["disposition"], "existing");
+    let approval = schedule::HistoricalWorkReuseApproval {
+        work_ref: work,
+        slot: "conclusion".into(),
+        version: preview[0]["components"][0]["historical_reuse"]["version"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    };
+    let summary = &preview[0]["components"][0]["historical_reuse"];
+    assert_eq!(summary["request_ref"], summary["result_ref"]);
+    assert_eq!(summary["invocation_ref"], json!(invocation));
+    assert_eq!(summary["fragments"].as_array().unwrap().len(), 2);
+    let counts = "SELECT (SELECT count(*) FROM linggan_model_invocation),
+         (SELECT count(*) FROM insights_research_dispatch_job),
+         (SELECT count(*) FROM insights_research_need)";
+    let before: (i64, i64, i64) = sqlx::query_as(counts).fetch_one(db.pool()).await.unwrap();
+    let first = schedule::intake_historical_work_reuse(
+        &db,
+        dossier::DOMAIN,
+        requests.viewer.member,
+        std::slice::from_ref(&approval),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first["applied"], 1);
+    let replay = schedule::intake_historical_work_reuse(
+        &db,
+        dossier::DOMAIN,
+        requests.viewer.member,
+        &[approval],
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["new_changes"], 0);
+    assert_eq!(replay["applied"], 0);
+    assert_eq!(replay["items"], first["items"]);
+    let after: (i64, i64, i64) = sqlx::query_as(counts).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(before, after);
+}
+
+async fn historical_reuse_fixture(
+    add_cover: bool,
+    with_egress: bool,
+) -> (Database, Uuid, CoverRequests, Uuid) {
     use crate::insights::{advance, research::schedule};
     let db =
         dossier::fixture::proof_database(&format!("a_reuse_{}", Uuid::new_v4().simple())).await;
@@ -122,6 +197,11 @@ async fn historical_reuse_fixture() -> (Database, Uuid, CoverRequests, Uuid) {
     .unwrap();
     dossier::register_research_use(&db, work, package).await;
     let (requests, _) = open_cover_requests(&db, work).await;
+    if !add_cover {
+        for _ in 0..3 {
+            schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+        }
+    }
     let packet = fixture_packet(&db, work).await;
     let core = saved::seed_core(
         &db,
@@ -131,11 +211,16 @@ async fn historical_reuse_fixture() -> (Database, Uuid, CoverRequests, Uuid) {
         &json!(packet),
     )
     .await;
-    let invocation =
-        saved::publish_core_with_egress(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
-    acquire_cover(&db).await;
-    for _ in 0..3 {
-        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    let invocation = if with_egress {
+        saved::publish_core_with_egress(&db, dossier::DOMAIN, &core, &packet.snapshot).await
+    } else {
+        saved::publish_core(&db, dossier::DOMAIN, &core, &packet.snapshot).await
+    };
+    if add_cover {
+        acquire_cover(&db).await;
+        for _ in 0..3 {
+            schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+        }
     }
     (db, work, requests, invocation)
 }
