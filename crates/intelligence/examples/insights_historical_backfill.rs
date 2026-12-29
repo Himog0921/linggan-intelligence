@@ -66,10 +66,18 @@ async fn main() -> Result<()> {
         }
         [mode, path] if mode == "--comment-preview" => comment_batch::preview(&db, path).await?,
         [mode, path, window] if mode == "--comment-apply" && window == "--maintenance" => {
-            comment_batch::apply(&db, path, actor()?).await?
+            comment_batch::apply(&db, path, actor()?, comment_batch::Window::Maintenance).await?
         }
         [mode, path, window] if mode == "--comment-project" && window == "--maintenance" => {
-            comment_batch::project(&db, path, actor()?).await?
+            comment_batch::project(&db, path, actor()?, comment_batch::Window::Maintenance).await?
+        }
+        [mode, path, window, audit] if mode == "--comment-apply"
+            && window == "--maintenance" && audit == "--reconcile-ordinary-business" => {
+            comment_batch::apply(&db, path, actor()?, comment_batch::Window::ReconcileOrdinaryBusiness).await?
+        }
+        [mode, path, window, audit] if mode == "--comment-project"
+            && window == "--maintenance" && audit == "--reconcile-ordinary-business" => {
+            comment_batch::project(&db, path, actor()?, comment_batch::Window::ReconcileOrdinaryBusiness).await?
         }
         [mode] if mode == "--work-inventory" => work_batch::inventory(&db).await?,
         [mode] if mode == "--work-plan" => work_batch::plan(&db).await?,
@@ -116,7 +124,7 @@ async fn main() -> Result<()> {
             let stopped = batch::stop(&db, &manifest, actor()?, false).await?;
             json!({"batch_ref":manifest.batch_ref,"scope_disabled":stopped})
         }
-        _ => return Err("用法：--comment-inventory 作品引用 [评论游标] | --comment-preview 清单 | --comment-apply 清单 --maintenance | --comment-project 清单 --maintenance | --work-inventory | --work-plan | --work-preview 清单 | --work-apply 清单 --maintenance | --work-reuse-preview 作品编号清单 | --work-reuse-apply 清单 --maintenance | --inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
+        _ => return Err("用法：--comment-inventory 作品引用 [评论游标] | --comment-preview 清单 | --comment-apply 清单 --maintenance [--reconcile-ordinary-business] | --comment-project 清单 --maintenance [--reconcile-ordinary-business] | --work-inventory | --work-plan | --work-preview 清单 | --work-apply 清单 --maintenance | --work-reuse-preview 作品编号清单 | --work-reuse-apply 清单 --maintenance | --inventory | --plan first/next | --preview 清单 | --apply 清单 --maintenance | --stop 清单 --maintenance | --enqueue 清单 | --report 清单".into()),
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
