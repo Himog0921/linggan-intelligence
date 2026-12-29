@@ -74,7 +74,7 @@ impl ControlledReply {
                     "id":"synthetic-writing","object":"chat.completion.chunk","created":0,"model":"synthetic-writing",
                     "choices":[{"index":0,"delta":{"role":"assistant","content":reply.to_string()},"finish_reason":"stop"}],
                     "usage":{"prompt_tokens":17,"completion_tokens":9,
-                              "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},
+                              "prompt_tokens_details":{"cached_tokens":0},
                               "completion_tokens_details":{"reasoning_tokens":0}},
                 });
                 let body = format!("data: {event}\n\ndata: [DONE]\n\n");
@@ -240,6 +240,55 @@ async fn stops_inflight_publication_but_keeps_the_provider_charge() {
     assert_eq!(trace["totals"]["quotePicoUsdTotal"], "26000000");
     assert_eq!(trace["calls"][0]["published"], false);
     assert_eq!(trace["calls"][0]["reasoningSubset"], 0);
+    assert!(trace["calls"][0]["cacheWrite"].is_null());
+}
+
+async fn settle_late_usage_in_fixture(db: &Database, item: Uuid) {
+    let invocation: Uuid = sqlx::query_scalar(
+        "INSERT INTO linggan_ai_late_usage_receipt(invocation_ref,item_ref,instance_ref,
+             lease_generation,input_tokens,output_tokens,cached_input_tokens)
+         SELECT invocation_ref,item_ref,instance_ref,lease_generation,17,9,3
+         FROM linggan_ai_execution_attempt WHERE item_ref=$1
+         RETURNING invocation_ref",
+    )
+    .bind(item)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let late_state = || async {
+        sqlx::query_as::<_, (Option<String>, Option<String>, bool, Option<i64>)>(
+            "SELECT c.quote_pico_usd::text,i.cost_pico_usd::text,u.quota_reconciled,u.cached_write_tokens
+             FROM insights_research_dispatch_cost c JOIN linggan_model_invocation i USING(invocation_ref)
+             JOIN linggan_ai_budget_usage u USING(invocation_ref) WHERE invocation_ref=$1",
+        )
+        .bind(invocation)
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+    };
+    assert_eq!(late_state().await, (None, None, false, None));
+    sqlx::query(
+        "INSERT INTO linggan_ai_returned_response(invocation_ref,item_ref,publication,response,lease_token)
+         VALUES($1,$2,'{}',''::bytea,gen_random_uuid())",
+    )
+    .bind(invocation)
+    .bind(item)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(late_state().await, (None, None, false, None));
+    sqlx::query(
+        "UPDATE linggan_ai_returned_response
+         SET local_state='failed',reconciled_at=scope_001_now() WHERE invocation_ref=$1",
+    )
+    .bind(invocation)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        late_state().await,
+        (Some("26000000".into()), None, true, None)
+    );
 }
 
 #[tokio::test]
@@ -304,6 +353,7 @@ async fn recovers_ambiguous_attempt_without_resending_and_pauses_unknown_budget(
     assert_eq!(trace["totals"]["attempts"], 1);
     assert_eq!(trace["totals"]["quoteUnknown"], 1);
     assert!(trace["totals"]["quotePicoUsdTotal"].is_null());
+    settle_late_usage_in_fixture(&db, item.item_ref).await;
 }
 
 #[tokio::test]
@@ -333,6 +383,37 @@ async fn reserves_the_next_call_against_the_window_cap() {
     .await
     .unwrap();
     assert_eq!(reason, "research_dispatch_budget_exhausted");
+    assert!(invocation.is_none());
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL and synthetic loopback SDK"]
+async fn research_dispatch_rejects_a_new_price_with_no_cache_write_rate() {
+    let run = TestRun::start(CAP, false).await;
+    sqlx::query(
+        "INSERT INTO linggan_model_price(price_ref,identity_ref,endpoint_ref,source_kind,source_version,
+             input_micro_usd_per_million,output_micro_usd_per_million,cached_read_micro_usd_per_million)
+         SELECT gen_random_uuid(),p.identity_ref,p.endpoint_ref,'manual','incomplete-fixture-price',
+             p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_read_micro_usd_per_million
+         FROM linggan_model_price p JOIN insights_research_dispatch_task t USING(price_ref)
+         WHERE t.approval_ref=$1",
+    )
+    .bind(run.approval)
+    .execute(run.db.pool())
+    .await
+    .unwrap();
+    let item = run.claimed().await;
+    execute_insights_research_for_test(&run.db, &item, &SyntheticModelSecrets, &run.adapter)
+        .await
+        .unwrap();
+    let (reason, invocation): (String, Option<Uuid>) = sqlx::query_as(
+        "SELECT wait_reason,invocation_ref FROM linggan_ai_batch_item_control WHERE item_ref=$1",
+    )
+    .bind(item.item_ref)
+    .fetch_one(run.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(reason, "research_dispatch_binding_changed");
     assert!(invocation.is_none());
 }
 

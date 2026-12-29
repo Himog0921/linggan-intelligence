@@ -141,22 +141,29 @@ pub struct TokenPrices {
 impl TokenPrices {
     pub fn quote_pico_usd(&self, usage: &TokenUsage) -> Result<Option<u128>, RuleError> {
         usage.validate()?;
-        let (Some(input), Some(output), Some(read), Some(write)) = (
-            usage.input,
-            usage.output,
-            usage.cached_read,
-            usage.cached_write,
-        ) else {
+        let (Some(input), Some(output), Some(read)) =
+            (usage.input, usage.output, usage.cached_read)
+        else {
             return Ok(None);
         };
+        let (ordinary_input, cache_write_charge) = match usage.cached_write {
+            Some(write) => (input - read - write, Some((write, self.cached_write))),
+            None if self.input.is_some()
+                && self.input == self.cached_write
+                && self.output.is_some()
+                && self.cached_read.is_some() =>
+            {
+                (input - read, None)
+            }
+            None => return Ok(None),
+        };
         let components = [
-            (input - read - write, self.input),
+            (ordinary_input, self.input),
             (output, self.output),
             (read, self.cached_read),
-            (write, self.cached_write),
         ];
         let mut total = 0_u128;
-        for (count, price) in components {
+        for (count, price) in components.into_iter().chain(cache_write_charge) {
             if count == 0 {
                 continue;
             }
@@ -288,5 +295,72 @@ mod tests {
                 .unwrap(),
             Some(0)
         );
+    }
+
+    #[test]
+    fn missing_cache_write_quantity_requires_complete_and_equal_rates() {
+        let usage = TokenUsage {
+            input: Some(100),
+            output: Some(40),
+            cached_read: Some(60),
+            cached_write: None,
+            reasoning: Some(30),
+        };
+        let prices = TokenPrices {
+            input: Some(140_000),
+            output: Some(280_000),
+            cached_read: Some(2_800),
+            cached_write: Some(140_000),
+        };
+        let quote = Some(16_968_000);
+        assert_eq!(prices.quote_pico_usd(&usage).unwrap(), quote);
+        assert_eq!(usage.cached_write, None);
+        for write in [0, 10, 40] {
+            let measured = TokenUsage {
+                cached_write: Some(write),
+                ..usage.clone()
+            };
+            assert_eq!(prices.quote_pico_usd(&measured).unwrap(), quote);
+        }
+        for incomplete in [
+            TokenPrices {
+                cached_write: Some(0),
+                ..prices.clone()
+            },
+            TokenPrices {
+                input: None,
+                ..prices.clone()
+            },
+            TokenPrices {
+                output: None,
+                ..prices.clone()
+            },
+            TokenPrices {
+                cached_read: None,
+                ..prices.clone()
+            },
+            TokenPrices {
+                cached_write: None,
+                ..prices.clone()
+            },
+        ] {
+            assert_eq!(incomplete.quote_pico_usd(&usage).unwrap(), None);
+        }
+        for incomplete in [
+            TokenUsage {
+                input: None,
+                ..usage.clone()
+            },
+            TokenUsage {
+                output: None,
+                ..usage.clone()
+            },
+            TokenUsage {
+                cached_read: None,
+                ..usage.clone()
+            },
+        ] {
+            assert_eq!(prices.quote_pico_usd(&incomplete).unwrap(), None);
+        }
     }
 }
