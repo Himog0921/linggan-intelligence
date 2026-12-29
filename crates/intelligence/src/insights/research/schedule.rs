@@ -22,7 +22,10 @@ pub use historical_comment::{
     HistoricalCommentPreview, intake_historical_comments, inventory_historical_comments,
     preview_historical_comments,
 };
-pub use historical_core::preview_historical_core;
+pub use historical_core::{
+    HistoricalWorkReuseApproval, intake_historical_work_reuse, preview_historical_core,
+    preview_historical_work_supply,
+};
 pub use preview::{HistoricalDisposition, HistoricalRegistration, preview_historical};
 
 pub(super) async fn materials_for_research(
@@ -119,14 +122,14 @@ async fn run_page(
                     let code = error.as_database_error().and_then(|db| db.code());
                     let reason = code.as_deref().unwrap_or("research_consume_error");
                     finish(db, &change, "retry", reason).await?;
-                    if change.kind == "history_comment" {
+                    if stop_explicit_batch(&change.kind) {
                         break;
                     }
                     continue;
                 }
             };
         finish(db, &change, state, reason).await?;
-        if change.kind == "history_comment" && state != "applied" {
+        if stop_explicit_batch(&change.kind) && state != "applied" {
             break;
         }
     }
@@ -134,6 +137,10 @@ async fn run_page(
         reconcile::scan(db, domain).await?;
     }
     Ok(applied)
+}
+
+fn stop_explicit_batch(kind: &str) -> bool {
+    matches!(kind, "history_comment" | "history_work_reuse")
 }
 
 async fn finish(db: &Database, change: &Change, state: &str, reason: &str) -> sqlx::Result<()> {
@@ -155,6 +162,9 @@ enum Outcome {
 
 async fn process(db: &Database, change: &Change, discover: bool) -> sqlx::Result<Outcome> {
     let mut tx = db.pool().begin().await?;
+    if change.kind == "history_work_reuse" {
+        return historical_core::process_reuse(db, tx, change).await;
+    }
     let row = sqlx::query(
         "SELECT p.profile_ref,p.visible,(e.facts->>'channel_a_auto')::boolean AS qualified,
             live.role,active.policy_revision,active.purpose

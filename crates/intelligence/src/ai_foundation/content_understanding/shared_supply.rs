@@ -11,6 +11,7 @@ pub(crate) use deep_manifest::{SubQuestion, default_sub_questions};
 pub(crate) const CORE_METHOD: &str = METHOD;
 pub(crate) const DEEP_METHOD: &str = "content-understanding.l2.model.v2";
 
+#[derive(Clone)]
 pub(crate) struct Attempt {
     pub request: Uuid,
     pub command: Uuid,
@@ -152,6 +153,70 @@ pub(crate) async fn core(
     .fetch_one(&mut **tx)
     .await?;
     Ok(CoreLookup::Missing { snapshot_changed })
+}
+
+/// Find earlier published cards whose complete frozen material still appears in
+/// the current packet. A component must independently check each cited passage.
+pub(crate) async fn compatible_saved_cores(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    packet: &Packet,
+) -> Result<Vec<CoreSupply>, FoundationError> {
+    let work = packet.snapshot.work_ref;
+    let rows = sqlx::query(
+        "SELECT r.request_ref,r.command_ref,r.batch_ref,r.item_ref,c.state,c.invocation_ref,
+                r.input_hash AS input_fingerprint,coalesce(c.failure_code,c.wait_reason) AS reason,
+                r.input_manifest,r.material_snapshot_identity
+         FROM linggan_content_understanding_request r
+         JOIN linggan_content_understanding_saved_core s USING(request_ref)
+         JOIN linggan_ai_research_item_outcome c USING(item_ref)
+         JOIN linggan_content_understanding_result result ON result.request_ref=r.request_ref
+              AND result.invocation_ref=c.invocation_ref AND result.work_ref=r.work_ref
+              AND result.material_snapshot_identity=r.material_snapshot_identity
+              AND result.method_version=r.method_version AND result.result IS NOT NULL
+         JOIN linggan_model_invocation i ON i.invocation_ref=c.invocation_ref AND i.batch_ref=r.batch_ref
+         JOIN linggan_model_egress_event e ON e.event_ref=i.egress_event_ref AND e.task_key=i.task_key
+         WHERE r.work_ref=$1 AND r.domain_ref=$2 AND r.method_version=$3
+           AND r.material_snapshot_identity<>$4
+           AND NOT s.offline_recovery AND c.state='succeeded'
+           AND i.task_key='content_understanding' AND i.state='succeeded' AND i.dispatch_state='started'
+           AND e.allowed AND e.material_class='note_material'
+           AND NOT EXISTS(
+             SELECT FROM linggan_content_understanding_request prior
+             JOIN linggan_ai_research_item_outcome o USING(item_ref)
+             LEFT JOIN linggan_model_invocation p ON p.invocation_ref=o.invocation_ref
+             WHERE prior.work_ref=r.work_ref AND (o.state IN ('pending','running')
+                 OR o.failure_code='ai_dispatch_unknown' OR p.dispatch_state='unknown')
+           )
+         ORDER BY s.created_at DESC,r.request_ref DESC",
+    )
+    .bind(work)
+    .bind(domain)
+    .bind(CORE_METHOD)
+    .bind(&packet.snapshot.material_snapshot_identity)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut compatible = Vec::new();
+    for row in rows {
+        let Ok(saved) = serde_json::from_value::<Packet>(row.try_get("input_manifest")?) else {
+            continue;
+        };
+        let identity: &str = row.try_get("material_snapshot_identity")?;
+        if saved.snapshot.material_snapshot_identity != identity
+            || !source::saved_sources_available(&saved, packet)
+        {
+            continue;
+        }
+        let attempt = Attempt::from_row(&row)?;
+        if let Some((card, basis)) = deep::current_card_basis_in(tx, work, attempt.request, identity).await?
+            && basis["kind"] == "base"
+            && card["core"]["knowledgeUnits"].is_array()
+            && card["evidence"].is_array()
+        {
+            compatible.push(CoreSupply { attempt, card, basis });
+        }
+    }
+    Ok(compatible)
 }
 
 pub(crate) struct DeepRequest<'a> {

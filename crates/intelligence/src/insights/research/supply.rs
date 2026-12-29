@@ -2,7 +2,10 @@
 mod publish;
 pub(super) use publish::satisfies;
 mod asset;
+mod preview;
 mod recipe;
+
+pub(super) use preview::{apply_historical, current_need as historical_need, preview_work};
 
 use super::scope;
 use crate::ai_foundation::{
@@ -16,15 +19,81 @@ use linggan_storage_postgres::Database;
 use recipe::{Candidate, Plan};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction};
+use std::ops::Range;
 use uuid::Uuid;
 
-struct Need<'a> {
-    domain: Uuid,
-    profile: Uuid,
-    work: Uuid,
-    reference: Uuid,
-    slot: &'a str,
-    change: Uuid,
+pub(super) struct Need<'a> {
+    pub(super) domain: Uuid,
+    pub(super) profile: Uuid,
+    pub(super) work: Uuid,
+    pub(super) reference: Uuid,
+    pub(super) slot: &'a str,
+    pub(super) change: Uuid,
+}
+
+struct SupplyBinding {
+    producer: &'static str,
+    attempt: Attempt,
+    result: Option<Uuid>,
+    gap: Option<&'static str>,
+    fragments: Range<usize>,
+}
+
+#[derive(Default)]
+struct Resolution {
+    candidates: Vec<Candidate>,
+    bindings: Vec<SupplyBinding>,
+}
+
+impl Resolution {
+    fn add(
+        &mut self,
+        producer: &'static str,
+        attempt: &Attempt,
+        result: Uuid,
+        found: Vec<Candidate>,
+    ) {
+        let start = self.candidates.len();
+        self.candidates.extend(found);
+        self.bindings.push(SupplyBinding {
+            producer,
+            attempt: attempt.clone(),
+            result: Some(result),
+            gap: None,
+            fragments: start..self.candidates.len(),
+        });
+    }
+
+    fn wait(&mut self, producer: &'static str, attempt: &Attempt, gap: Option<&'static str>) {
+        self.bindings.push(SupplyBinding {
+            producer,
+            attempt: attempt.clone(),
+            result: None,
+            gap,
+            fragments: 0..0,
+        });
+    }
+
+    async fn record(self, tx: &mut PgConnection, need: &Need<'_>) -> sqlx::Result<Vec<Candidate>> {
+        let mut candidates = self.candidates;
+        for supply in self.bindings {
+            let binding = bind(
+                tx,
+                need,
+                supply.producer,
+                &supply.attempt,
+                supply.result,
+                supply.gap,
+            )
+            .await?;
+            if let Some(result) = supply.result {
+                for candidate in &mut candidates[supply.fragments] {
+                    candidate.link(binding, result, supply.attempt.invocation);
+                }
+            }
+        }
+        Ok(candidates)
+    }
 }
 
 pub(super) async fn resolve(
@@ -115,8 +184,19 @@ pub(super) async fn resolve(
         .await?;
         return tx.commit().await;
     };
-    let (plan, candidates) =
-        resolve_candidates(&mut tx, &need, &packet, &previous, refresh_expression).await?;
+    let core = shared_supply::core(&mut tx, domain, &packet)
+        .await
+        .map_err(storage_error)?;
+    let (plan, resolution) = resolve_candidates(
+        &mut tx,
+        &need,
+        &packet,
+        &previous,
+        refresh_expression,
+        &core,
+    )
+    .await?;
+    let candidates = resolution.record(&mut tx, &need).await?;
     tx.commit().await?;
 
     let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
@@ -131,24 +211,22 @@ async fn resolve_candidates(
     packet: &Packet,
     previous: &publish::Previous,
     refresh_expression: bool,
-) -> sqlx::Result<(Plan, Vec<Candidate>)> {
+    core: &CoreLookup,
+) -> sqlx::Result<(Plan, Resolution)> {
     let mut plan = Plan::new(need.slot, packet, previous, refresh_expression);
     if previous.has_content() {
         plan.origin("reuse_published");
     }
-    let core = shared_supply::core(tx, need.domain, packet)
-        .await
-        .map_err(storage_error)?;
-    let current_core = match &core {
+    let current_core = match core {
         CoreLookup::Published(core) => Some(core),
         _ => None,
     };
-    let mut candidates = Vec::new();
-    consult_deep(tx, need, packet, current_core, &mut plan, &mut candidates).await?;
-    candidates.extend(consult_core(tx, need, packet, core, &mut plan).await?);
+    let mut resolution = Resolution::default();
+    consult_deep(tx, need, packet, current_core, &mut plan, &mut resolution).await?;
+    consult_core(tx, need, packet, core, &mut plan, &mut resolution).await?;
     if need.slot == "expression"
         && !previous.has_title_suggestion()
-        && !candidates.iter().any(|candidate| {
+        && !resolution.candidates.iter().any(|candidate| {
             candidate.claim_kind == "editorial_suggestion"
                 && candidate
                     .asset
@@ -159,10 +237,10 @@ async fn resolve_candidates(
         let local = recipe::local(tx, need, packet).await?;
         if !local.is_empty() {
             plan.origin("local_projection");
-            candidates.extend(local);
+            resolution.candidates.extend(local);
         }
     }
-    Ok((plan, candidates))
+    Ok((plan, resolution))
 }
 
 async fn active_change(
@@ -198,22 +276,17 @@ async fn consult_core(
     tx: &mut Transaction<'_, Postgres>,
     need: &Need<'_>,
     packet: &Packet,
-    core: CoreLookup,
+    core: &CoreLookup,
     plan: &mut Plan,
-) -> sqlx::Result<Vec<Candidate>> {
-    let mut candidates = Vec::new();
+    resolution: &mut Resolution,
+) -> sqlx::Result<()> {
     match core {
         CoreLookup::Published(core) if plan.needs_core() => {
-            let mut core_candidates = recipe::from_core(tx, need, packet, &core).await?;
+            let core_candidates = recipe::from_core(tx, need, packet, core).await?;
             if !core_candidates.is_empty() {
-                let binding =
-                    bind(tx, need, "core", &core.attempt, Some(core.result()), None).await?;
-                for candidate in &mut core_candidates {
-                    candidate.link(binding, core.result(), core.attempt.invocation);
-                }
                 plan.core_covers(&core_candidates);
                 plan.origin("reuse_core");
-                candidates.append(&mut core_candidates);
+                resolution.add("core", &core.attempt, core.result(), core_candidates);
             }
         }
         CoreLookup::Published(_) => {}
@@ -223,12 +296,12 @@ async fn consult_core(
                 (_, true) => "joined",
                 _ => "core_attempt_finished",
             };
-            bind(tx, need, "core", &attempt, None, Some(gap)).await?;
+            resolution.wait("core", attempt, Some(gap));
             plan.core_wait(gap);
         }
         CoreLookup::Attempted(_) => {}
         CoreLookup::Missing { snapshot_changed } => {
-            plan.core_wait(if snapshot_changed {
+            plan.core_wait(if *snapshot_changed {
                 "core_snapshot_changed"
             } else if packet.coverage["materialReadiness"]["state"] != "ready" {
                 "missing_material"
@@ -237,7 +310,7 @@ async fn consult_core(
             });
         }
     }
-    Ok(candidates)
+    Ok(())
 }
 
 async fn consult_deep(
@@ -246,7 +319,7 @@ async fn consult_deep(
     packet: &Packet,
     core: Option<&CoreSupply>,
     plan: &mut Plan,
-    candidates: &mut Vec<Candidate>,
+    resolution: &mut Resolution,
 ) -> sqlx::Result<()> {
     for question in plan.questions.clone() {
         let request = DeepRequest {
@@ -283,14 +356,14 @@ async fn consult_deep(
                 plan.wait_for(&question, "incompatible_deep_basis");
                 continue;
             }
-            found.retain(|candidate| !candidates.iter().any(|prior| prior.key == candidate.key));
+            found.retain(|candidate| {
+                !resolution
+                    .candidates
+                    .iter()
+                    .any(|prior| prior.key == candidate.key)
+            });
             if !found.is_empty() {
-                let result = supply.attempt.request;
-                let binding = bind(tx, need, "deep", &supply.attempt, Some(result), None).await?;
-                for candidate in &mut found {
-                    candidate.link(binding, result, supply.attempt.invocation);
-                }
-                candidates.append(&mut found);
+                resolution.add("deep", &supply.attempt, supply.attempt.request, found);
                 plan.origin("reuse_deep");
             }
             answered = true;
@@ -325,7 +398,7 @@ async fn consult_deep(
             } else {
                 ("deep_attempt_finished", None)
             };
-            bind(tx, need, "deep", attempt, None, binding_gap).await?;
+            resolution.wait("deep", attempt, binding_gap);
             plan.wait_for(&question, gap);
         }
     }

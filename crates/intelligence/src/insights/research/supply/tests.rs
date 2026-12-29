@@ -14,6 +14,196 @@ use std::path::PathBuf;
 const BODY: &str = "合成说明🙂：先摆出材料，再按步骤核对；只用于流程测试。";
 
 #[tokio::test]
+#[ignore = "isolated PostgreSQL, synthetic saved Core receipt and local media root"]
+async fn explicitly_approved_core_reuse_survives_addition_without_new_demand_or_dispatch() {
+    use crate::insights::{advance, research::schedule};
+    let db =
+        dossier::fixture::proof_database(&format!("a_reuse_{}", Uuid::new_v4().simple())).await;
+    advance(&db, None).await.unwrap();
+    let model = saved::model(&db).await;
+    let package = dossier::fixture::submit_package(
+        &db, "content_detail", json!({"contentExternalId":"dossier-note"}), json!({
+        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+        "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author",
+                   "likeCount":390,"collectCount":31,"commentCount":0}}),
+    ).await;
+    let work = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    dossier::register_research_use(&db, work, package).await;
+    let (requests, _) = open_cover_requests(&db, work).await;
+    let packet = fixture_packet(&db, work).await;
+    let core = saved::seed_core(
+        &db,
+        dossier::DOMAIN,
+        model,
+        &packet.snapshot,
+        &json!(packet),
+    )
+    .await;
+    let invocation = saved::publish_core(&db, dossier::DOMAIN, &core, &packet.snapshot).await;
+    let mut tx = db.pool().begin().await.unwrap();
+    let event: Uuid = sqlx::query_scalar(
+        "INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
+         SELECT gen_random_uuid(),ep.endpoint_ref,i.task_key,'note_material',true,'human','Synthetic historical test receipt'
+         FROM linggan_model_invocation i JOIN linggan_ai_connection_endpoint ep ON ep.version_ref=i.connection_version_ref
+         WHERE i.invocation_ref=$1 RETURNING event_ref",
+    ).bind(invocation).fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role='replica'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE linggan_model_invocation SET egress_event_ref=$2 WHERE invocation_ref=$1")
+        .bind(invocation)
+        .bind(event)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    acquire_cover(&db).await;
+    for _ in 0..3 {
+        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    }
+    let preview = schedule::preview_historical_work_supply(&db, dossier::DOMAIN, &[work])
+        .await
+        .unwrap();
+    assert_eq!(preview[0]["core"]["snapshot_changed"], true);
+    let approvals: Vec<_> = preview[0]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| {
+            Some(schedule::HistoricalWorkReuseApproval {
+                work_ref: work,
+                slot: c["slot"].as_str()?.to_owned(),
+                version: c["historical_reuse"]["version"].as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    assert_eq!(approvals.len(), 2);
+    let unapproved: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO insights_research_change(source_kind,source_key,event_version,domain_ref,
+           work_ref,profile_ref,target_key,received_at)
+         SELECT 'history_work_reuse',$2::uuid::text,'unapproved', $1,$2,$3, s.slot,
+          scope_001_now() + s.ord * interval '1 second'
+         FROM unnest(array['conclusion','construction']) WITH ORDINALITY s(slot,ord)
+         RETURNING change_ref",
+    )
+    .bind(dossier::DOMAIN)
+    .bind(work)
+    .bind(requests.profile)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    let states =
+        "SELECT state FROM insights_research_change WHERE change_ref=ANY($1) ORDER BY received_at";
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(states)
+            .bind(&unapproved)
+            .fetch_all(db.pool())
+            .await
+            .unwrap(),
+        ["received", "received"]
+    );
+    assert_eq!(
+        schedule::tick_changes(&db, dossier::DOMAIN, &unapproved)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(states)
+            .bind(&unapproved)
+            .fetch_all(db.pool())
+            .await
+            .unwrap(),
+        ["blocked", "received"]
+    );
+    let counts = "SELECT (SELECT count(*) FROM insights_research_need),
+        (SELECT count(*) FROM insights_research_demand),
+        (SELECT count(*) FROM linggan_model_invocation),
+        (SELECT count(*) FROM insights_research_dispatch_job),
+        (SELECT count(*) FROM collection_work_order)";
+    let before: (i64, i64, i64, i64, i64) =
+        sqlx::query_as(counts).fetch_one(db.pool()).await.unwrap();
+    let rejected = [schedule::HistoricalWorkReuseApproval {
+        work_ref: work,
+        slot: approvals[0].slot.clone(),
+        version: "0".repeat(64),
+    }];
+    assert!(
+        schedule::intake_historical_work_reuse(
+            &db,
+            dossier::DOMAIN,
+            requests.viewer.member,
+            &rejected,
+        )
+        .await
+        .is_err()
+    );
+    let run = schedule::intake_historical_work_reuse(
+        &db,
+        dossier::DOMAIN,
+        requests.viewer.member,
+        &approvals,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run["applied"], 2);
+    let actors: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT actor_ref FROM insights_research_event WHERE profile_ref=$1 AND event_kind='historical_core_reuse_approved'",
+    ).bind(requests.profile).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(actors, vec![requests.viewer.member; 2]);
+    let rerun = schedule::intake_historical_work_reuse(
+        &db,
+        dossier::DOMAIN,
+        requests.viewer.member,
+        &approvals,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rerun["new_changes"], 0);
+    assert_eq!(rerun["applied"], 0);
+    let after: (i64, i64, i64, i64, i64) =
+        sqlx::query_as(counts).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(after, before);
+    let sources: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT pr.invocation_ref FROM insights_research_brief_item b
+         JOIN insights_research_provenance pr USING(revision_ref) WHERE b.profile_ref=$1",
+    )
+    .bind(requests.profile)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(sources, [invocation]);
+    let readback = schedule::preview_historical_work_supply(&db, dossier::DOMAIN, &[work])
+        .await
+        .unwrap();
+    assert_eq!(readback[0]["components"][0]["prior_satisfies"], true);
+    assert_eq!(readback[0]["components"][1]["prior_satisfies"], true);
+
+    dossier::fixture::submit_package(
+        &db, "content_detail", json!({"contentExternalId":"dossier-note"}), json!({
+        "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+        "payload":{"title":"合成底稿验收","bodyText":"正文有实质改动，只核对合成日期。",
+                   "authorId":"synthetic-author","likeCount":390,"collectCount":31,"commentCount":0}}),
+    ).await;
+    let changed = fixture_packet(&db, work).await;
+    let mut tx = db.pool().begin().await.unwrap();
+    assert!(
+        shared_supply::compatible_saved_cores(&mut tx, dossier::DOMAIN, &changed)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 #[ignore = "isolated PostgreSQL, synthetic saved Core and L2 records, and local media root"]
 async fn historical_deep_reuses_published_subset_and_independent_cover_evidence() {
     let db =
@@ -75,6 +265,44 @@ async fn historical_deep_reuses_published_subset_and_independent_cover_evidence(
     saved::publish_core(&db, dossier::DOMAIN, &current_core, &packet.snapshot).await;
     let question = recipe::cover_question();
     let visual = seed_deep(&db, model, &packet, question.mode, &[question.value], true).await;
+    let mut preview_tx = db.pool().begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *preview_tx)
+        .await
+        .unwrap();
+    let current_scope = scope::source_scope(&mut preview_tx, dossier::DOMAIN, work)
+        .await
+        .unwrap()
+        .unwrap();
+    let read_only = preview_work(
+        &mut preview_tx,
+        dossier::DOMAIN,
+        requests.profile,
+        work,
+        &current_scope,
+    )
+    .await
+    .unwrap();
+    let construction = read_only["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["slot"] == "construction")
+        .unwrap();
+    assert!(
+        construction["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["producer"] == "deep"
+                    && item["request_ref"] == json!(visual)
+                    && item["verified"] == true
+            })
+    );
+    assert!(!read_only.to_string().contains(BODY));
+    preview_tx.rollback().await.unwrap();
+
     let proof = check_cover_projection(&db, &requests, cover, body, visual).await;
     check_cover_withdrawal(&db, &requests, cover, current_core.reference, proof).await;
 }
