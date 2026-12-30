@@ -13,6 +13,14 @@ function run(title: string, body: string, pages: string[] = []) {
   return result.map(r => r.code);
 }
 describe('本地审稿', () => {
+  it('按相邻分句识别先、再、最后，不合并重复说明或无关句子', () => {
+    const title = '交作业前核对三步';
+    const body = '我把核对分成三步。先摊开作业单，再把要交的纸翻到背面，最后一起放进透明袋。';
+    expect(run(title, body)).not.toContain('count');
+    expect(run(title, '先摊开作业单，最后一起放进透明袋。')).toContain('count');
+    expect(run(title, '先摊开作业单，再翻到背面。孩子跑出门了。最后一节是数学。')).toContain('count');
+    expect(run('整理书包四步', body, ['先摊开作业单，再翻到背面，最后装袋。'])).toContain('count');
+  });
   it('将前提提醒定位到要求家长执行的句子，跳过练习用品和反问', () => {
     const scene = '孩子出门前发现练习纸没写。';
     expect(run('周末作业', scene)).toEqual([]);
