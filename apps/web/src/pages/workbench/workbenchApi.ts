@@ -1,3 +1,4 @@
+import { originQuery, type PlanOrigin } from './planOrigin';
 import { ApiError, requestJson, requestBinaryJson } from '../../shared/api';
 import { parseTitleStatus, parseMaterialDocument, parseMaterialCollection, type MaterialSelection, type MaterialKind, object, parseAiStatus, parseAnchor, parseAsset, parseContext, parseEnvelope, parseExportRecord, parseFrozen, parseHistory, parsePreview, parseReadiness, parseRevision, parseSaveReceipt, parseSourceList, parseWorkList, parseIdeaBoxList, parseOpenedIdeaDrafts, parseDeskCardPosition, parseDeskCardPositions, parseDeskPosition, parseDeskPositions, uuid, WorkbenchContractError, type Citation, type UseTarget, type WorkDocument, type WritingAction, type WritingSelection } from './workbenchModel';
 import { listAccounts as listCreationAccounts } from './assets/assetsApi';
@@ -44,8 +45,8 @@ export async function create(body: {
   requestId: string;
   domainRef: string;
   document: WorkDocument;
-}) {
-  return receipt(await post(`${base}/works`, body), body.requestId);
+}, origin?: PlanOrigin) {
+  return receipt(await post(`${base}/works` + originQuery(origin), body), body.requestId);
 }
 export async function save(id: string, body: {
   requestId: string;

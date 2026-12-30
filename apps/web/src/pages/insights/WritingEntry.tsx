@@ -88,7 +88,7 @@ function MemberWritingEntry({ member, targetDomain, origin, children }: {
 export function WritingNavigation() {
   const writing = useContext(WritingEntryContext);
   if (!writing) return null;
-  return <WritingLink to={writingUrl(writing.targetDomain)} origin={writing.origin}>我的写案</WritingLink>;
+  return <WritingLink to={writingUrl(writing.targetDomain)} origin={writing.origin}>我的创作</WritingLink>;
 }
 
 export function CurrentWriting() {
@@ -256,11 +256,11 @@ function ExistingPlans({ member, domain, disabled, pick }: { member: string; dom
     gcTime: 0, retry: false, networkMode: 'always',
   });
   return <div className={s.plans}>
-    {plans.isPending && <p role="status">正在读取我的写案…</p>}
+    {plans.isPending && <p role="status">正在读取个人写案…</p>}
     {plans.isError && <InlineNotice action={<ActionButton size="compact" onClick={() => {
       if (plans.isFetchNextPageError) void plans.fetchNextPage();
       else void plans.refetch();
-    }}>重新读取</ActionButton>}>暂时无法读取我的写案。</InlineNotice>}
+    }}>重新读取</ActionButton>}>暂时无法读取个人写案。</InlineNotice>}
     {plans.isSuccess && !plans.data.pages.some(page => page.items.length > 0) && <p>当前领域还没有写案。</p>}
     {plans.data?.pages.flatMap(page => page.items).map(plan =>
       <ActionButton key={plan.plan_ref} size="compact" className={s.fullLabel} disabled={disabled} onClick={() => pick(plan.plan_ref)}>

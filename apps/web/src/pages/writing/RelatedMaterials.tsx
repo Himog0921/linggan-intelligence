@@ -2,51 +2,18 @@ import { useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
-import { page as readWorks, type Note } from '../insights/api';
-import { borrowPreview, queryOf } from '../insights/model';
-import { readMaterialPage, supportsQuote, type ReaderMaterial } from '../insights/materialsApi';
+import { page as readWorks } from '../insights/api';
+import { queryOf } from '../insights/model';
+import { fromQuote, fromWork } from './library/candidate';
+import { readMaterialPage } from '../insights/materialsApi';
 import { pickKey, type ExpressionRef, type Material, type Plan, type Resolved } from './api';
-import { materialLabel, slotLabel } from './presentation';
+import { displayLimits, materialLabel, slotLabel } from './presentation';
 import styles from './Writing.module.css';
 
 export type Candidate = { material: Material; source?: Resolved; pin?: ExpressionRef; historical?: boolean };
 
 function candidateLabel(candidate: Candidate) {
   return candidate.source?.title || materialLabel(candidate.material);
-}
-
-function fromQuote(item: ReaderMaterial, quote: ReaderMaterial['quotes'][number]): Candidate {
-  const matches = item.uses.filter(use => supportsQuote(use, quote.ref));
-  const use = matches.find(value => value.editorialUse);
-  const material: Material = {
-    id: quote.ref,
-    usage: item.counter ? 'reference_only' : 'candidate',
-    source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
-  };
-  return {
-    material,
-    source: {
-      material_id: quote.ref, state: 'available', profile_ref: item.profile, title: item.workTitle,
-      text: quote.text, context: quote.context, expression_only: item.counter,
-      editorial_use: use?.editorialUse,
-      limits: use ? use.limits : matches.find(value => value.limits)?.limits,
-    },
-  };
-}
-
-function fromWork(note: Note, domain: string): Candidate | null {
-  const summary = note.workSummary;
-  if (summary && summary.allowedUse !== 'content' && summary.allowedUse !== 'expression_only'
-      && !(note.own && summary.allowedUse === 'review_only')) return null;
-  const preview = borrowPreview(summary);
-  const reference = note.own || note.domain !== domain || summary?.allowedUse === 'expression_only';
-  return {
-    material: { id: note.ref, usage: reference ? 'reference_only' : 'candidate',
-      source: { kind: 'work', profile_ref: note.ref, evaluation_ref: note.evaluation } },
-    source: { material_id: note.ref, state: 'available', profile_ref: note.ref, title: note.title, text: null, context: null,
-      editorial_use: preview?.shortAction, expression_only: reference },
-    pin: preview ? { revision_ref: preview.revision, fragment_key: preview.fragment } : undefined,
-  };
 }
 
 export function CandidateSummary({ candidate }: { candidate: Candidate }) {
@@ -58,7 +25,7 @@ export function CandidateSummary({ candidate }: { candidate: Candidate }) {
     {historical && <p>同一片段有新修订。确认替换后会核对该修订的内容及使用限制。</p>}
     {source?.text && !reference && <blockquote className={styles.quote}>{source.text}</blockquote>}
     {source?.editorial_use && <p>{source.editorial_use}</p>}
-    {source?.limits && <p className={styles.status}>{source.limits}</p>}
+    {source?.limits && <p className={styles.status}>{displayLimits(source.limits)}</p>}
   </>;
 }
 

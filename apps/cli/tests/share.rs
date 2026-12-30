@@ -103,8 +103,17 @@ fn legacy_research_producers_are_absent() {
     for command in ["research", "l1 run", "l1 preview", "batch submit"] {
         assert!(!commands.iter().any(|row| row["command"] == command));
     }
-    let collect = commands.iter().find(|row| row["command"] == "works collect").unwrap();
-    assert!(!collect["options"].as_array().unwrap().iter().any(|option| option == "l1"));
+    let collect = commands
+        .iter()
+        .find(|row| row["command"] == "works collect")
+        .unwrap();
+    assert!(
+        !collect["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option == "l1")
+    );
 }
 
 #[test]

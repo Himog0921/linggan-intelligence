@@ -1,6 +1,6 @@
 import { ActionButton } from '../../shared/ActionButton';
 import type { Material, Plan } from './api';
-import { materialLabel, slotLabel } from './presentation';
+import { displayLimits, materialLabel, slotLabel } from './presentation';
 import styles from './Writing.module.css';
 
 export function WritingSourceIndex({ plan, open }: { plan: Plan; open: (id: string) => void }) {
@@ -14,7 +14,7 @@ export function WritingSourceIndex({ plan, open }: { plan: Plan; open: (id: stri
   }
   if (!groups.size) return null;
   const limits = new Set(plan.sources.filter(source => ids.has(source.material_id) && source.state === 'available')
-    .flatMap(source => (source.limits ?? '').replace(/。{2,}/g, '。').split('\n')).map(part => part.trim()).filter(Boolean));
+    .flatMap(source => displayLimits(source.limits ?? '').split('\n')).map(part => part.trim()).filter(Boolean));
   return <section aria-label="本篇出处">
     {limits.size > 0 && <aside className={styles.card} aria-label="写作边界">
       <h3>动笔前核对</h3>

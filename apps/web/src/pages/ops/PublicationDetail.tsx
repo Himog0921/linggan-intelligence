@@ -24,13 +24,14 @@ export type PublicationAuthorAction = {
   run: () => void;
 };
 
-export function PublicationDetail({ review, datePending, detail, isAdmin, snapshotLinks, close, correctLink, authorAction }: {
+export function PublicationDetail({ review, datePending, detail, isAdmin, snapshotLinks, close, editData, correctLink, authorAction }: {
   review?: React.ReactNode;
   datePending?: boolean;
   detail: api.Publication;
   isAdmin: boolean;
   snapshotLinks?: PublicationCreationLink[];
   close: () => void;
+  editData?: () => void;
   correctLink?: () => void;
   authorAction?: PublicationAuthorAction;
 }) {
@@ -40,6 +41,7 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
   const issue = repairLabel(detail.sync.issue);
   const differences = comparedFields(detail);
   const authorMismatch = detail.sync.state === 'author_mismatch';
+  const unavailable = detail.sync.state === 'detail_page_unavailable';
   const missingAuthor = detail.sync.decisionCode === api.missingSyncAuthorCode;
   const expiredAuthorization = detail.sync.decisionCode === f.expiredSyncAuthorizationCode;
   const syncLabel = missingAuthor ? '缺少作者身份'
@@ -50,6 +52,59 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
     link.linkRef === creation.linkRef && link.workId === creation.workId && link.revisionId === creation.revisionId));
   const canViewRevision = isAdmin && creation && snapshotMatch;
   const revisionLabel = creation?.registeredWithDraft ? '登记时稿件' : '关联时稿件';
+
+  const needsAttention = !!issue || differences.length > 0 || authorMismatch || missingAuthor || expiredAuthorization || unavailable || conflictingFields(detail.fieldAdoption).length > 0;
+  const syncDetails = (
+    <details className={c('ops-detail-status')} open={needsAttention} data-attention={needsAttention}>
+      <summary>登记与采集状态 {issue ? <Tag tone="warning">{issue}</Tag> : authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : unavailable ? <Tag tone="warning">{syncLabel}</Tag> : <MediaTag media={detail.media} />}</summary>
+      {issue ? <div className={c('ops-link-correction')}>
+        <p>{detail.sync.issue === "ops_sync_duplicate_note"
+          ? "该笔记已有更早的登记。请核对本条原笔记，重复记录不计入概览。"
+          : detail.sync.issue === "ops_sync_execution_locator_unavailable"
+            ? "请打开原笔记并复制带签名的完整分享链接。短链或仅有笔记编号的链接可以登记，暂时不能同步。"
+            : "平台已拒绝旧地址。请打开原笔记，重新分享并复制完整链接。"}</p>
+        {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
+      </div> : null}
+      {authorMismatch && !issue ? <div className={c('ops-link-correction')}>
+        <p>登记账号为「{detail.account?.name ?? '未知'}」。
+          {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
+          请核对登记账号和发布链接，改正后重新同步。</p>
+        {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
+      </div> : null}
+      {missingAuthor && !issue ? <div className={c('ops-link-correction')}>
+        <p>{authorAction?.label === '重试这条发布'
+          ? '账号主页已补齐，可以重新提交这条发布。'
+          : `请补全「${detail.account?.name ?? '登记账号'}」的${f.platformLabel[detail.platform]}主页，再同步这条发布。`}</p>
+        {authorAction ? <ActionButton onClick={authorAction.run}>{authorAction.label}</ActionButton> : null}
+      </div> : null}
+      {expiredAuthorization && <p>{f.expiredSyncAuthorizationDetail}</p>}
+      {detail.sync.submittedAt ? <p className={c('ops-note')}>
+        最新同步 {syncLabel} · <time dateTime={detail.sync.submittedAt}>{humanMoment(detail.sync.submittedAt)}</time>
+      </p> : null}
+      {detail.sync.lastProjectedAt ? <p className={c('ops-note')}>
+        上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
+      </p> : null}
+      <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'detail_page_unavailable'
+        ? f.visibilityGuidance : detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
+      {detail.sync.publicationTimeText && <p className={c('ops-note')}>抖音页面显示的发布时间 · {detail.sync.publicationTimeText}（仅核对日期）</p>}
+      {detail.cover.previous && <p className={c('ops-note')}>上次预览 · 当前图片来自上一次成功同步</p>}
+      {differences.length > 0 && <div className={c('ops-field-comparison')}>
+        <table aria-label="台账与平台差异">
+          <thead><tr><th>待核对项</th><th>当前采用</th><th>平台观察</th></tr></thead>
+          <tbody>{differences.map(row => <tr key={row.name}>
+            <th scope="row">{row.name}</th><td>{row.current}</td><td>{row.observed}</td>
+          </tr>)}</tbody>
+        </table>
+        <p className={c('ops-note')}>保留登记日期和手填值
+          {detail.sync.platformObservedAt && <> · 采集于 {humanMoment(detail.sync.platformObservedAt)}</>}
+        </p>
+      </div>}
+      {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
+      <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>
+      <FieldAdoptionNotice adoption={detail.fieldAdoption} hasTimeText={!!detail.sync.publicationTimeText} />
+      {detail.duplicates.length ? <p className={c('ops-note')}>合并的重复登记日期：{detail.duplicates.map(row => row.businessDate).join('、')}</p> : null}
+    </details>
+  );
 
   return <>
     <Dialog label="发布记录详情" className="ops-publication-detail" outsideClose onClose={close}>
@@ -67,7 +122,9 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
             {viewRevision ? '返回发布记录详情' : `查看${revisionLabel}`}
           </ActionButton> : null}
         </div>
-        <ActionButton variant="quiet" onClick={close} aria-label="关闭详情" title="关闭详情"><IntelligenceIcon name="close" size={16}/></ActionButton>
+        <button type="button" className={c('ops-detail-close')} onClick={close} aria-label="关闭详情" title="关闭详情">
+          <IntelligenceIcon name="close" size={20}/>
+        </button>
       </header>
       <div className={c('ops-dialog-body')}>
         {viewRevision && canViewRevision ? <LinkedRevision workId={creation.workId} revisionId={creation.revisionId} /> : <>
@@ -75,88 +132,47 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
           {snapshotLinks !== undefined && !snapshotMatch ? <p className={c('ops-note')}>
             {snapshotLinks.length === 0 ? '此快照未记录稿件关联。' : '快照中的稿件关联在当前台账已不可用。'}
           </p> : null}
+          <section aria-label="发布表现" className={c('ops-detail-performance')}>
+            <dl className={c('ops-detail-facts')}>
+              <div><dt>阅读量</dt><dd>{detail.views.state === 'value' ? f.count(detail.views.value).text : detail.views.state === 'pending' ? '待补' : '选填，未知'}</dd></div>
+              <div><dt>封面点击率</dt><dd><CoverClickRate value={detail.coverClickRate} source={detail.coverClickRateSource} /></dd></div>
+              <div><dt>点赞</dt><dd>{f.count(detail.likes).text}</dd></div>
+              <div><dt>收藏</dt><dd>{f.count(detail.collects).text}</dd></div>
+              <div><dt>评论</dt><dd>{f.count(detail.comments).text}</dd></div>
+            </dl>
+            {editData && <ActionButton size="compact" variant="ink" onClick={editData}>补填数据</ActionButton>}
+          </section>
+          {needsAttention && syncDetails}
           {review}
-          <dl className={c('ops-detail-facts')}>
-            <div><dt>阅读量</dt><dd>{detail.views.state === 'value' ? f.count(detail.views.value).text : detail.views.state === 'pending' ? '待补' : '选填，未知'}</dd></div>
-            <div><dt>点赞</dt><dd>{f.count(detail.likes).text}</dd></div>
-            <div><dt>收藏</dt><dd>{f.count(detail.collects).text}</dd></div>
-            <div><dt>评论</dt><dd>{f.count(detail.comments).text}</dd></div>
-            <div><dt>封面点击率</dt><dd><CoverClickRate value={detail.coverClickRate} source={detail.coverClickRateSource} /></dd></div>
-          </dl>
-          <div className={c('ops-detail-content')}>
-            <figure className={c('ops-detail-preview')}>
-              {detail.cover.available ? <PublicationPreview publication={detail} onOpen={() => setPreviewOpen(true)} /> :
-                <div className={c('ops-detail-preview-empty')}>
-                  <span className={c('ops-cover-glyph')} aria-hidden="true">▧</span>
-                  <span>暂无可预览图片</span>
-                </div>}
-              {detail.cover.available ? <figcaption>{previewLabel(detail)}</figcaption> : null}
-            </figure>
+          <div className={c('ops-detail-content')} data-cover={detail.cover.available}>
             <section className={c('ops-detail-reading')}>
-              <h3>发布正文</h3>
-              <p className={c('ops-full-text', ...(detail.body ? [] : ['ops-note']))}>{detail.body || '暂无正文'}</p>
-              <div className={c('ops-detail-links')}>
+              <div className={c('ops-detail-reading-head')}>
+                <h3>发布正文</h3>
                 <External href={detail.url} title="原发布链接"><IntelligenceIcon name="external" size={16}/> 查看原发布链接</External>
-                {snapshotLinks === undefined && creation ? <Link to={`/ops/creation?${new URLSearchParams({ domain: creation.domainRef, work: creation.workId, view: "body" })}`}>
-                  {isAdmin ? '打开当前稿件' : '查看关联稿件'}
-                </Link> : null}
               </div>
+              <p className={c('ops-full-text', ...(detail.body ? [] : ['ops-note']))}>{detail.body ? publicationBody(detail.body, detail.platform) : '暂无正文'}</p>
+              {snapshotLinks === undefined && creation ? <Link to={`/ops/creation?${new URLSearchParams({ domain: creation.domainRef, work: creation.workId, view: "body" })}`}>
+                {isAdmin ? '打开当前稿件' : '查看关联稿件'}
+              </Link> : null}
+              {!detail.cover.available && <p className={c('ops-note')}>暂无可预览图片</p>}
             </section>
+            {detail.cover.available && <figure className={c('ops-detail-preview')}>
+              <PublicationPreview publication={detail} onOpen={() => setPreviewOpen(true)} />
+              <figcaption>{previewLabel(detail)}</figcaption>
+            </figure>}
           </div>
-          <details className={c('ops-detail-status')} open={!!issue || differences.length > 0 || authorMismatch || missingAuthor || expiredAuthorization || conflictingFields(detail.fieldAdoption).length > 0}>
-            <summary>登记与采集状态 {issue ? <Tag tone="warning">{issue}</Tag> : authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
-            {issue ? <div className={c('ops-link-correction')}>
-              <p>{detail.sync.issue === "ops_sync_duplicate_note"
-                ? "该笔记已有更早的登记。请核对本条原笔记，重复记录不计入概览。"
-                : detail.sync.issue === "ops_sync_execution_locator_unavailable"
-                  ? "请打开原笔记并复制带签名的完整分享链接。短链或仅有笔记编号的链接可以登记，暂时不能同步。"
-                  : "平台已拒绝旧地址。请打开原笔记，重新分享并复制完整链接。"}</p>
-              {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
-            </div> : null}
-            {authorMismatch && !issue ? <div className={c('ops-link-correction')}>
-              <p>登记账号为「{detail.account?.name ?? '未知'}」。
-                {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
-                请核对登记账号和发布链接，改正后重新同步。</p>
-              {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
-            </div> : null}
-            {missingAuthor && !issue ? <div className={c('ops-link-correction')}>
-              <p>{authorAction?.label === '重试这条发布'
-                ? '账号主页已补齐，可以重新提交这条发布。'
-                : `请补全「${detail.account?.name ?? '登记账号'}」的${f.platformLabel[detail.platform]}主页，再同步这条发布。`}</p>
-              {authorAction ? <ActionButton onClick={authorAction.run}>{authorAction.label}</ActionButton> : null}
-            </div> : null}
-            {expiredAuthorization && <p>{f.expiredSyncAuthorizationDetail}</p>}
-            {detail.sync.submittedAt ? <p className={c('ops-note')}>
-              最新同步 {syncLabel} · <time dateTime={detail.sync.submittedAt}>{humanMoment(detail.sync.submittedAt)}</time>
-            </p> : null}
-            {detail.sync.lastProjectedAt ? <p className={c('ops-note')}>
-              上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
-            </p> : null}
-            <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'detail_page_unavailable'
-              ? f.visibilityGuidance : detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
-            {detail.sync.publicationTimeText && <p className={c('ops-note')}>抖音页面显示的发布时间 · {detail.sync.publicationTimeText}（仅核对日期）</p>}
-            {detail.cover.previous && <p className={c('ops-note')}>上次预览 · 当前图片来自上一次成功同步</p>}
-            {differences.length > 0 && <div className={c('ops-field-comparison')}>
-              <table aria-label="台账与平台差异">
-                <thead><tr><th>待核对项</th><th>当前采用</th><th>平台观察</th></tr></thead>
-                <tbody>{differences.map(row => <tr key={row.name}>
-                  <th scope="row">{row.name}</th><td>{row.current}</td><td>{row.observed}</td>
-                </tr>)}</tbody>
-              </table>
-              <p className={c('ops-note')}>保留登记日期和手填值
-                {detail.sync.platformObservedAt && <> · 采集于 {humanMoment(detail.sync.platformObservedAt)}</>}
-              </p>
-            </div>}
-            {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
-            <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>
-            <FieldAdoptionNotice adoption={detail.fieldAdoption} hasTimeText={!!detail.sync.publicationTimeText} />
-            {detail.duplicates.length ? <p className={c('ops-note')}>合并的重复登记日期：{detail.duplicates.map(row => row.businessDate).join('、')}</p> : null}
-          </details>
+          {!needsAttention && syncDetails}
         </>}
       </div>
     </Dialog>
     {previewOpen ? <PublicationCover publication={detail} close={() => setPreviewOpen(false)} /> : null}
   </>;
+}
+
+function publicationBody(body: string, platform: api.Publication['platform']) {
+  if (platform !== 'xhs') return body;
+  return body.split(/(#[^#\r\n]+\[话题\]#)/g).map((part, index) =>
+    index % 2 === 0 ? part : <span className={c('ops-detail-topic')} key={index}>{part.replace(/\[话题\]#$/, '')}</span>);
 }
 
 function LinkedRevision({ workId, revisionId }: { workId: string; revisionId: string }) {

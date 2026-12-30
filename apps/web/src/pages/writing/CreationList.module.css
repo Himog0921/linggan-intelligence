@@ -1,0 +1,77 @@
+.bar, .tools, .links, .meta, .more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-2) var(--lgi-space-3);
+}
+.bar {
+  justify-content: space-between;
+  align-items: end;
+  border-block-end: var(--lgi-action-border-width) solid var(--lgi-hairline);
+}
+.bar .find {
+  width: min(100%, calc(4 * var(--lgi-space-24)));
+  margin-block-end: var(--lgi-space-2);
+}
+.tools {
+  padding-block: var(--lgi-space-2);
+  min-height: var(--lgi-space-10);
+}
+.meta, .info, .status, .links {
+  color: var(--lgi-muted);
+  font-size: var(--lgi-text-label);
+  font-variant-numeric: tabular-nums;
+}
+.info { margin-inline-end: auto; }
+.list { list-style: none; padding: 0; margin: 0; }
+.row {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--lgi-space-3);
+  border-block-start: var(--lgi-action-border-width) solid var(--lgi-hairline);
+  padding: var(--lgi-space-4) var(--lgi-space-3);
+}
+.row:hover, .row:focus-within { background: var(--lgi-canvas-low); }
+.status {
+  display: flex;
+  gap: var(--lgi-space-2);
+  align-items: center;
+  color: var(--lgi-ink);
+}
+.status::before {
+  content: '';
+  inline-size: var(--lgi-space-2);
+  block-size: var(--lgi-space-2);
+  background: var(--lgi-ink);
+}
+.status[data-kind='delivery']::before { background: var(--lgi-signal-mark); }
+.status[data-kind='published']::before { background: var(--lgi-muted); }
+.status[data-kind='unknown']::before { background: var(--lgi-border); }
+.details { min-width: 0; overflow-wrap: anywhere; }
+.details .title {
+  font-weight: var(--lgi-weight-semibold);
+  color: var(--lgi-ink);
+  font-size: var(--lgi-text-body);
+  text-decoration: none;
+}
+.details .title:hover { text-decoration: underline; }
+.summary {
+  margin: var(--lgi-space-1) 0 0;
+  font-size: var(--lgi-text-label);
+  color: var(--lgi-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.summary mark { color: var(--lgi-signal-ink); background: var(--lgi-focus-warm); }
+.meta { margin-block-start: var(--lgi-space-2); }
+.meta strong { color: var(--lgi-signal-ink); font-weight: var(--lgi-weight-semibold); }
+.links { justify-content: end; gap: var(--lgi-space-2); }
+.links a[class] { color: var(--lgi-ink); text-decoration: none; }
+.more { justify-content: center; padding-block: var(--lgi-space-4); }
+@media (max-width: 820px) {
+  .bar .find { order: -1; width: 100%; margin: 0; }
+  .row { grid-template-columns: minmax(0, 1fr); gap: var(--lgi-space-2); padding-inline: 0; }
+  .links { justify-content: start; }
+}

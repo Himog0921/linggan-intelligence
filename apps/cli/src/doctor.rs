@@ -24,12 +24,13 @@ fn outcome(checks: &[Value], required: &[&str]) -> &'static str {
 fn report(mut data: Value, checks: Vec<Value>, intent: &str) -> Value {
     let common = ["service", "identity", "domain", "jobs"];
     let mut caps = json!({"offlinePreview":"ok"});
-    for (name, extra) in [
-        ("targets", &[][..]),
-        ("collect", &["station", "media"][..]),
-    ] {
+    for (name, extra) in [("targets", &[][..]), ("collect", &["station", "media"][..])] {
         caps[name] = json!(outcome(&checks, &[common.as_slice(), extra].concat()));
     }
+    caps["research"] = json!(outcome(
+        &checks,
+        &["service", "identity", "domain", "python"]
+    ));
     let status = match caps[intent].as_str() {
         Some("ok") => "succeeded",
         Some("blocked") => "blocked",
@@ -42,6 +43,35 @@ fn report(mut data: Value, checks: Vec<Value>, intent: &str) -> Value {
     result(status, data)
 }
 
+fn inspect_local(intent: &str, checks: &mut Vec<Value>) {
+    if intent == "research" {
+        if python::interpreter(false).is_ok() {
+            checks.push(check(
+                "python",
+                "本机研究",
+                "ok",
+                "当前助手完成研究，不调用站内模型",
+            ));
+        } else {
+            checks.push(check(
+                "python",
+                "本机研究",
+                "blocked",
+                "需要 Python 3.10 或更高版本",
+            ));
+        }
+        if python::interpreter(true).is_ok() {
+            checks.push(check("excel", "表格导出", "ok", "表格环境就绪"));
+        } else {
+            checks.push(check(
+                "excel",
+                "表格导出",
+                "warn",
+                "请重新运行安装程序准备 openpyxl",
+            ));
+        }
+    }
+}
 pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
     let source = if args.server.is_some() {
         "--server"
@@ -54,6 +84,7 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
         "serverSource":source,"domain":args.domain,"domainRef":null,"role":null,
         "migration":null,"contract":null});
     let mut checks = vec![];
+    inspect_local(intent, &mut checks);
     let member = api.auth(&Auth::Status);
     let role = member
         .as_ref()
@@ -101,6 +132,21 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
         return Ok(report(data, checks, intent));
     }
     inspect_service(api, args, &mut data, &mut checks);
+    if intent == "research" {
+        let ok = api
+            .get("/api/insights/domains")
+            .is_ok_and(|v| v["domains"].is_array());
+        checks.push(if ok {
+            check(
+                "insights",
+                "洞察列表",
+                "ok",
+                "洞察服务可访问，详情以作品权限为准",
+            )
+        } else {
+            check("insights", "洞察列表", "unknown", "无法确认洞察访问权限")
+        });
+    }
     inspect_workers(api, &mut data, &mut checks);
     Ok(report(data, checks, intent))
 }
@@ -234,6 +280,7 @@ pub fn display(data: &Value) {
         ("offlinePreview", "离线识别"),
         ("targets", "目标登记"),
         ("collect", "单篇采集"),
+        ("research", "助手研究"),
     ] {
         let mark = if data["intent"] == name { " ←" } else { "" };
         println!("{}  {title}{mark}", label(&data["capabilities"][name]));
@@ -255,13 +302,16 @@ mod tests {
     #[test]
     fn collection_and_target_readiness_are_independent() {
         let mut checks = ready();
-        assert_eq!(report(json!({}), checks.clone(), "collect")["status"], "succeeded");
+        assert_eq!(
+            report(json!({}), checks.clone(), "collect")["status"],
+            "succeeded"
+        );
         checks.retain(|row| row["key"] != "station");
         let report = report(json!({}), checks, "collect");
         assert_eq!(report["status"], "partial");
         assert_eq!(
             report["data"]["capabilities"],
-            json!({"offlinePreview":"ok","targets":"ok","collect":"unknown"})
+            json!({"offlinePreview":"ok","targets":"ok","collect":"unknown","research":"unknown"})
         );
     }
 }

@@ -1,5 +1,8 @@
+import { useFocusMode } from './useFocusMode';
+import { ManuscriptFocus } from './ManuscriptFocus';
+import focusStyles from './ManuscriptFocus.module.css';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useBeforeUnload, useBlocker, useNavigate, useSearchParams } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { ApiError } from '../../shared/api';
@@ -12,6 +15,8 @@ import { newDocument, type WorkDocument } from './workbenchModel';
 import * as api from './memberWorkbenchApi';
 import type { Workspace, Draft } from './memberWorkbenchApi';
 import styles from './WorkbenchPage.module.css';
+import { ReviewPanel } from './review/ReviewPanel';
+import type { DraftLine } from './review/inspectDraft';
 
 type Submission = { requestId: string; document: WorkDocument };
 
@@ -87,24 +92,27 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
     }
   }
 
+  const { focusRequested, setFocus } = useFocusMode(memberRef, domain, draft.data?.domainRef === domain ? work : null);
+  const focused = focusRequested && activeDomain && !!work && draft.data?.domainRef === domain &&
+    draft.data.editable && !draft.data.restricted && !draft.data.sourceWithdrawn;
   const firstAccount = workspace.data?.accounts[0];
-  return <OpsFrame section="creation" domain={domain} restricted creationPageKey={section} onNavigate={href => { void navigate(href); }}
+  return <OpsFrame immersive={focused} section="creation" domain={domain} restricted creationPageKey={section} onNavigate={href => { void navigate(href); }}
     scope={<OpsScopePicker creation options={domains.data ?? []} value={domain} loading={domains.isPending} failed={domains.isError}
       disabled={creating || unconfirmed} onChange={next => { setAssetAccount(null); setParams({ domain: next, section }); }} />}
-    meta={<><OriginalWritingLink domain={domain} work={work}/>{firstAccount ? <ActionButton variant="outline" onClick={() => setAssetAccount(assetAccount ? null : firstAccount.ref)}>账号资产</ActionButton> : null}</>}>
-    <main className={styles.workspace} aria-label="运营创作">
+    meta={<><OriginalWritingLink memberRef={memberRef} domain={domain} work={work}/>{firstAccount ? <ActionButton variant="outline" onClick={() => setAssetAccount(assetAccount ? null : firstAccount.ref)}>账号资产</ActionButton> : null}</>}>
+    <main className={focused ? focusStyles.main : styles.workspace} aria-label="运营创作">
       {domains.isError ? <p role="alert">创作领域读取失败。</p> : domains.isPending ? <p role="status">正在读取创作领域…</p>
         : !activeDomain ? <section className={styles.library}><h1>选择创作领域</h1><p>从页面上方选择领域，查看稿件或开始写作。</p></section>
-        : <section className={styles.library}>
-          {assetAccount && workspace.data?.accounts.some(account => account.ref === assetAccount) ?
+        : <section className={focused ? focusStyles.stack : styles.library}>
+          {!focused && assetAccount && workspace.data?.accounts.some(account => account.ref === assetAccount) ?
             <AccountAssets key={assetAccount} memberRef={memberRef} accountRef={assetAccount} accounts={workspace.data.accounts} onChange={setAssetAccount} /> : null}
           {error ? <p role="alert" className={styles.error}>{error}</p> : null}
           {workspace.isError ? <p role="alert">创作列表暂时无法读取。<ActionButton onClick={() => void workspace.refetch()}>重新读取</ActionButton></p> : null}
           {work ? <>
-            <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>返回运营稿件</Link>
+            {!focused && <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>返回运营稿件</Link>}
             {draft.isPending ? <p role="status">正在读取稿件…</p> : draft.isError ? <p role="alert">{errorMessage(draft.error)}</p> :
               draft.data.domainRef !== domain ? <p role="alert">稿件不属于当前领域。</p> :
-              <MemberDraft key={work} draft={draft.data} accounts={workspace.data?.accounts ?? []}
+              <MemberDraft key={work} focused={focused} onFocusMode={setFocus} memberRef={memberRef} draft={draft.data} accounts={workspace.data?.accounts ?? []}
                 refresh={() => { void client.invalidateQueries({ queryKey: draftKey }); void workspace.refetch(); }} />}
           </> : section === 'today' ? <>
             <h1>今日选题</h1>
@@ -153,12 +161,55 @@ function CreationNavigationGuard({ hasPendingCreation }: { hasPendingCreation: (
   </div> : null;
 }
 
-export function MemberDraft({ draft, accounts, refresh }: { draft: Draft; accounts: Workspace['accounts']; refresh: () => void }) {
+// Match the blank lines used by saveCurrent. The textarea selection API counts UTF-16 offsets.
+function memberReviewLines(title: string, body: string): DraftLine[] {
+  const lines: DraftLine[] = [{ id: 'title', kind: 'title', text: title }];
+  for (const match of body.matchAll(/[^\n]+(?:\n[^\n]+)*/g)) {
+    lines.push({ id: String(match.index), kind: 'body', text: match[0] });
+  }
+  return lines;
+}
+
+export function MemberDraft({ draft, accounts, refresh, memberRef, focused, onFocusMode }: {
+  draft: Draft;
+  accounts: Workspace['accounts'];
+  refresh: () => void;
+  memberRef?: string;
+  focused?: boolean;
+  onFocusMode?: (next: boolean) => void;
+}) {
   const [title, setTitle] = useState(draft.document.title);
-  const [body, setBody] = useState(draft.document.paragraphs.map(item => item.text).join('\n\n'));
+  const [paragraphs, setParagraphs] = useState(draft.document.paragraphs);
+  const body = paragraphs.map(item => item.text).join('\n\n');
+  function setBody(text: string) {
+    setParagraphs(text ? text.split('\n\n').map((value, i) => ({ text: value, id: paragraphs[i]?.id ?? crypto.randomUUID() })) : []);
+  }
   const [tags, setTags] = useState(draft.document.tags.join(' '));
   const [account, setAccount] = useState(draft.document.accountRef ?? '');
   const [revision, setRevision] = useState(draft.revisionId);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const titleField = useRef<HTMLInputElement>(null);
+  const bodyField = useRef<HTMLTextAreaElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const canReview = draft.editable && !draft.restricted && !draft.sourceWithdrawn;
+  const lines = canReview && reviewOpen ? memberReviewLines(title, body) : null;
+  function locate(anchor: string) {
+    if (composing) return;
+    if (anchor === 'title') {
+      titleField.current?.focus();
+      return;
+    }
+    const line = lines?.find(item => item.id === anchor);
+    if (!line) return;
+    bodyField.current?.focus();
+    bodyField.current?.setSelectionRange(Number(anchor), Number(anchor) + line.text.length);
+  }
+  function closeReview() {
+    const button = reviewButton.current;
+    if (button?.nextElementSibling?.contains(button.ownerDocument.activeElement)) button.focus();
+    setReviewOpen(false);
+  }
   const [busy, setBusy] = useState(false);
   const [unknown, setUnknown] = useState(false);
   const [message, setMessage] = useState('');
@@ -172,7 +223,13 @@ export function MemberDraft({ draft, accounts, refresh }: { draft: Draft; accoun
   const snapshot = JSON.stringify([title, body, tags, account]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const dirty = draft.editable && snapshot !== savedSnapshot;
-  const blocker = useBlocker(dirty || busy || unknown);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (!dirty && !busy && !unknown) return false;
+    // Changing the layout keeps the same mounted draft, including unsaved changes.
+    const next = new URLSearchParams(nextLocation.search);
+    return currentLocation.pathname !== nextLocation.pathname || next.get('work') !== draft.workId ||
+      next.get('domain') !== draft.domainRef || next.get('focus') === new URLSearchParams(currentLocation.search).get('focus');
+  });
   useBeforeUnload(useCallback((event: BeforeUnloadEvent) => {
     if (dirty || busy || unknown) event.preventDefault();
   }, [dirty, busy, unknown]));
@@ -182,7 +239,7 @@ export function MemberDraft({ draft, accounts, refresh }: { draft: Draft; accoun
     const document = {
       ...newDocument(title.trim()),
       accountRef: account || null,
-      paragraphs: body ? body.split(/\n\n+/).map((text, index) => ({ text, id: draft.document.paragraphs[index]?.id ?? crypto.randomUUID() })) : [],
+      paragraphs,
       tags: tags.split(/[\s，,]+/).filter(Boolean),
     };
     const command = pending.current ?? { requestId: crypto.randomUUID(), expectedRevision: revision, document };
@@ -218,20 +275,47 @@ export function MemberDraft({ draft, accounts, refresh }: { draft: Draft; accoun
     return { revisionId: draft.revisionId, title: draft.document.title, account: savedAccount ?? null };
   }
 
+  const autoSave = useEffectEvent(() => { void saveCurrent().catch(() => undefined); });
+  useEffect(() => {
+    if (!focused || !canReview || !title.trim() || composing || busy || unknown || failed || !dirty) return;
+    const timer = window.setTimeout(() => autoSave(), 900);
+    return () => window.clearTimeout(timer);
+  }, [focused, canReview, title, snapshot, composing, busy, unknown, failed, dirty]);
+
+  const navigationWarning = blocker.state === 'blocked' ? <div role="alert" className={styles.warning}>
+      <p>{busy || unknown ? '稿件保存结果尚未确认，请留在当前页面。' : '稿件有未保存的编辑。'}</p>
+      <ActionButton onClick={() => blocker.reset()}>继续编辑</ActionButton>
+      {busy || unknown ? null : <ActionButton onClick={() => blocker.proceed()}>丢弃编辑并离开</ActionButton>}
+    </div> : null;
+  if (focused && canReview && onFocusMode) {
+    const exit = () => onFocusMode(false);
+    return <ManuscriptFocus domain={draft.domainRef} work={draft.workId} memberRef={memberRef} role="operator"
+      revisionId={revision} ownText={draft.ownership === 'mine'}
+      accountName={accounts.find(option => option.ref === account)?.name} draft={{ ...newDocument(title), paragraphs }}
+      edit={next => { setTitle(next.title); setParagraphs(next.paragraphs); }}
+      compose={setComposing} composing={composing} saved={!dirty && !busy && !unknown}
+      readOnly={unknown} saveDisabled={busy || !title.trim() || (!dirty && !unknown)}
+      saveText={unknown ? '沿用原请求重试' : busy ? '保存中' : failed ? '重试保存' : dirty ? '未保存' : '已保存'}
+      onSave={() => void saveCurrent().catch(() => undefined)} onExit={exit} onDelivery={exit}
+      notices={<>{navigationWarning}{failed && <p role="alert">{message}</p>}</>} />;
+  }
+
   return <article>
     <h1>{draft.editable ? '编辑稿件' : draft.document.title || '未命名稿件'}</h1>
     {draft.ownership === 'unknown' ? <p>创建人未知</p> : null}
     {draft.sourceWithdrawn ? <p>已撤回</p> : null}
-    {blocker.state === 'blocked' ? <div role="alert" className={styles.warning}>
-      <p>{busy || unknown ? '稿件保存结果尚未确认，请留在当前页面。' : '稿件有未保存的编辑。'}</p>
-      <ActionButton onClick={() => blocker.reset()}>继续编辑</ActionButton>
-      {busy || unknown ? null : <ActionButton onClick={() => blocker.proceed()}>丢弃编辑并离开</ActionButton>}
-    </div> : null}
+    {navigationWarning}
     {draft.editable ? <>
       <form id={form} onSubmit={event => { event.preventDefault(); void saveCurrent().catch(() => undefined); }}>
-        <fieldset disabled={busy || unknown} className={styles.editingSurface}>
-          <label>标题<input value={title} onChange={event => setTitle(event.target.value)} /></label>
-          <label>正文<textarea rows={10} value={body} onChange={event => setBody(event.target.value)} /></label>
+        <fieldset disabled={busy || unknown} className={styles.editingSurface}
+          onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}>
+          {canReview && onFocusMode && <ActionButton variant="quiet" size="compact" disabled={composing}
+            onClick={() => onFocusMode(true)}>专注写作</ActionButton>}
+          {canReview && <ActionButton ref={reviewButton} data-review-toggle="" variant="quiet" size="compact"
+            aria-expanded={reviewOpen} disabled={composing} onClick={() => setReviewOpen(!reviewOpen)}>发布前审稿</ActionButton>}
+          {lines && <ReviewPanel textOnly lines={lines} onLocate={locate} onClose={closeReview} />}
+          <label>标题<input ref={titleField} value={title} onChange={event => setTitle(event.target.value)} /></label>
+          <label>正文<textarea ref={bodyField} rows={10} value={body} onChange={event => setBody(event.target.value)} /></label>
           <label>话题<input value={tags} onChange={event => setTags(event.target.value)} /></label>
           <label>发布账号<select aria-label="发布账号" value={account} onChange={event => setAccount(event.target.value)}>
             <option value="">未选账号</option>
@@ -272,8 +356,6 @@ function AccountAssets({ accountRef, accounts, memberRef, onChange }: {
     </select></label>
     {assets.isPending ? <p role="status">正在读取账号资产…</p> : assets.isError ? <p role="alert">{errorMessage(assets.error)}</p> : <>
       <p>账号身份 · {assets.data.identity ? relations[assets.data.identity.orgRelation] : '未登记'}</p>
-      <h3>人设事实</h3>
-      {assets.data.facts.filter(fact => fact.text).map(fact => <p key={fact.id}>{fact.key} · {fact.text}</p>)}
       <h3>经历</h3>
       {assets.data.experiences.filter(item => item.body).map(item => <details key={item.id}><summary>{item.title || item.code}</summary><p>{item.body}</p></details>)}
     </>}

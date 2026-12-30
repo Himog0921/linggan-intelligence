@@ -394,17 +394,61 @@ async fn check_input(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WritingOriginQuery {
+    writing_plan_ref: Option<Uuid>,
+    writing_plan_revision: Option<i32>,
+}
+
+impl WritingOriginQuery {
+    pub(super) async fn resolve(
+        self,
+        db: &linggan_storage_postgres::Database,
+        member: &AuthenticatedMember,
+        domain: Uuid,
+    ) -> Result<Option<workbench::WritingOrigin>, Response> {
+        let (plan_ref, revision) = match (self.writing_plan_ref, self.writing_plan_revision) {
+            (None, None) => return Ok(None),
+            (Some(plan), Some(revision)) if revision > 0 => (plan, revision),
+            _ => {
+                return Err(content_workbench_api::error(WorkbenchError::Invalid(
+                    "writing_origin",
+                )));
+            }
+        };
+        // A member who can read a shared work may no longer have access to research in its domain.
+        let members = super::ops_api::member_scope(db.pool(), member)
+            .await
+            .map_err(|_| unavailable())?;
+        let viewer = linggan_intelligence::insights::discovery::Viewer::new(
+            db.clone(),
+            member.member_ref,
+            members,
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        if !viewer.domains.contains(&domain) {
+            return Err(forbidden());
+        }
+        Ok(Some(workbench::WritingOrigin { plan_ref, revision }))
+    }
+}
+
 async fn create(
     State(state): State<LocalWebState>,
     Extension(member): Extension<AuthenticatedMember>,
+    Query(origin): Query<WritingOriginQuery>,
     Json(body): Json<CreateRequest>,
 ) -> Api {
     let db = state.database.database().ok_or_else(unavailable)?;
+    let origin = origin.resolve(db, &member, body.domain_ref).await?;
     let mut tx = transaction(db.pool(), &member).await?;
     check_input(&mut tx, &member, body.domain_ref, &body.document).await?;
-    let receipt = workbench::create_work_as_in(&mut tx, &body, Some(member.member_ref))
-        .await
-        .map_err(content_workbench_api::error)?;
+    let receipt =
+        workbench::create_work_with_origin_in(&mut tx, &body, Some(member.member_ref), origin)
+            .await
+            .map_err(content_workbench_api::error)?;
     tx.commit().await.map_err(|_| unavailable())?;
     Ok(Json(json!(receipt)))
 }

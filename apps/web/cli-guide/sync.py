@@ -25,6 +25,14 @@ def inputs():
                     p.relative_to(CLI).as_posix().encode() + b"\0" + p.read_bytes()
                 )
     digest.update((CLI / "Cargo.toml").read_bytes())
+    lib = REPO / "crates/intelligence/src"
+    for name in ("l1", "comment", "discovery", "system"):
+        digest.update(
+            (
+                lib / f"ai_foundation/content_understanding/frozen_r21/{name}.md"
+            ).read_bytes()
+        )
+    digest.update((lib / "insights/research/work_lane/method.txt").read_bytes())
     return digest.hexdigest()
 
 
@@ -52,6 +60,11 @@ def refresh():
 
 def catalog():
     value = json.loads(SNAPSHOT.read_text())
+    if (
+        f"# lgi-version: {value['version']}"
+        not in (CLI / "install/install.sh").read_text().splitlines()
+    ):
+        raise SystemExit("请同步正式安装器版本")
     if value["source"] != inputs():
         raise SystemExit(
             "CLI 已变化。请同步团队手册的操作步骤与提问示例，再运行 python3 apps/web/cli-guide/sync.py --update 并提交 catalog.json。"

@@ -16,6 +16,7 @@ export function materialLabel(material: Material) {
 export function writingError(cause: unknown) {
   if (cause instanceof ApiError && cause.failure.kind === 'http') {
     switch (cause.failure.code) {
+      case 'creation_writing_plan_changed': return '原写案已更新，尚未交付。请关闭窗口并重新打开写案，确认最新正文。';
       case 'writing_material_limit': return '本篇最多保留 64 份素材。请先移出一份再重试。';
       case 'invalid_material_binding': return '素材引用未通过核对。请重新选择可用的原作、原话或修订。';
     }
@@ -52,4 +53,9 @@ export function recheckedSources(plan: Plan, latest: Plan) {
 export function readableParagraphs(plan: Plan, sources: readonly Resolved[] = plan.sources) {
   const available = new Set(sources.filter(source => source.state === 'available' && !source.expression_only).map(source => source.material_id));
   return plan.document.paragraphs.filter(paragraph => !paragraph.material_id || available.has(paragraph.material_id));
+}
+
+// Normalize joined research notes only for display. Keep quotations intact.
+export function displayLimits(text: string) {
+  return text.replace(/。{2,}/g, '。');
 }

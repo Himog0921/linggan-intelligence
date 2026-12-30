@@ -26,10 +26,11 @@ pub use source_usage::{
     propagate_adopted_sources_in, redact_revision_in, redact_revision_with_statuses_in,
 };
 pub use store::{
-    IDEA_ACCOUNT_LIMIT, adopt_in, create_work, create_work_as_in, desk_card_positions,
-    desk_positions, list_idea_boxes, list_idea_boxes_in, list_works, list_works_in, lock_save_in,
-    place, read_revision_in, read_work, reset_withdrawn, restore, revision, revision_index,
-    revisions, save, save_as_in, save_desk_card_position, save_desk_position, withdrawn_ideas_in,
+    IDEA_ACCOUNT_LIMIT, WritingOrigin, adopt_in, create_work, create_work_as_in,
+    create_work_with_origin_in, desk_card_positions, desk_positions, list_idea_boxes,
+    list_idea_boxes_in, list_works, list_works_in, lock_save_in, place, read_revision_in,
+    read_work, reset_withdrawn, restore, revision, revision_index, revisions, save, save_as_in,
+    save_desk_card_position, save_desk_position, withdrawn_ideas_in,
 };
 pub use types::*;
 pub(crate) use validation::document as validate_document;

@@ -137,9 +137,14 @@ async fn place_desk_card(
 async fn create(
     State(state): State<LocalWebState>,
     axum::Extension(member): axum::Extension<super::ops_auth::AuthenticatedMember>,
+    Query(origin): Query<super::creation_members::WritingOriginQuery>,
     Json(r): Json<CreateRequest>,
 ) -> Response {
     let db = database!(state);
+    let origin = match origin.resolve(db, &member, r.domain_ref).await {
+        Ok(origin) => origin,
+        Err(response) => return response,
+    };
     let mut tx = match db.pool().begin().await {
         Ok(tx) => tx,
         Err(err) => return error(err.into()),
@@ -147,7 +152,8 @@ async fn create(
     if let Err(response) = super::creation_members::require_active(&mut tx, &member).await {
         return response;
     }
-    let result = core::create_work_as_in(&mut tx, &r, Some(member.member_ref)).await;
+    let result =
+        core::create_work_with_origin_in(&mut tx, &r, Some(member.member_ref), origin).await;
     if result.is_ok()
         && let Err(err) = tx.commit().await
     {
@@ -341,6 +347,9 @@ pub(super) fn error(e: WorkbenchError) -> Response {
             StatusCode::CONFLICT,
             "creation_writing_template_unavailable",
         ),
+        WorkbenchError::Invalid("writing_plan_changed") => {
+            (StatusCode::CONFLICT, "creation_writing_plan_changed")
+        }
         WorkbenchError::Invalid("idea_anchor") => (StatusCode::CONFLICT, "creation_idea_anchor"),
         WorkbenchError::Invalid("idea_not_found") => {
             (StatusCode::CONFLICT, "creation_idea_not_found")

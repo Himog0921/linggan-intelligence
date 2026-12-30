@@ -1,7 +1,7 @@
 use super::*;
 use std::process::{Command, Stdio};
 
-fn workbook(out: &Path, data: &Value) -> Result<()> {
+pub(crate) fn workbook(out: &Path, data: &Value) -> Result<()> {
     use std::io::Write;
     if out.exists()
         || out
@@ -37,7 +37,7 @@ fn workbook(out: &Path, data: &Value) -> Result<()> {
     Ok(())
 }
 
-fn card(api: &Api, d: Uuid, w: Uuid, r: Uuid) -> Result<Value> {
+pub(super) fn card(api: &Api, d: Uuid, w: Uuid, r: Uuid) -> Result<Value> {
     let doc = api.get(&format!(
         "{}/requests/{r}?domainRef={d}&workRef={w}",
         read::CU

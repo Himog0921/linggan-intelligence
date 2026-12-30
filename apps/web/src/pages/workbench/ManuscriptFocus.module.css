@@ -1,0 +1,24 @@
+.main, .stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+.main > div:not([hidden]), .stack, .frame {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.frame, .frame > section { height: 100%; }
+.frame button:disabled { cursor: default; }
+.frame button:disabled:not([role]) { opacity: .7; }
+.frame textarea { scroll-margin-block: var(--lgi-space-12); }
+.source {
+  margin-block-start: var(--lgi-space-1);
+  color: var(--lgi-muted);
+  font-size: var(--lgi-text-label);
+}
+@media (max-width: 640px) {
+  .detail { display: none; }
+}

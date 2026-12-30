@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 每日发现"
+  short_description: "查看指定领域的每日发现与研究证据"
+  default_prompt: "请用 $lgi-discovery 查看指定领域的每日发现与研究证据。"

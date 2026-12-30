@@ -150,6 +150,7 @@ export function LedgerPage({
   const publicationRef = kind === "publications" ? params.get("publication_ref") : null;
   const [dates, setDates] = useState(false);
   const [cover, setCover] = useState<api.Publication | null>(null);
+  const [detailBasis, setDetailBasis] = useState(false);
   const [openedItem, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
@@ -586,7 +587,7 @@ export function LedgerPage({
                   item={item}
                   repeatDate={i > 0 && list[i - 1]?.businessDate === item.businessDate}
                   openCover={setCover}
-                  openDetail={setDetail}
+                  openDetail={(item, basis = false) => { setDetailBasis(basis); setDetail(item); }}
                   edit={item => { setPublicationNotice(""); setCorrectedPublication(null); setEditedPublication({ item }); }}
                   lifecycle={item => { setPublicationNotice(""); setCorrectedPublication(null); setPublicationLifecycle(item); }}
                   authorKnown={hasAuthor(syncAccounts.get(item.accountRef ?? ""))}
@@ -706,7 +707,7 @@ export function LedgerPage({
           }}
         />
       ) : null}
-      {openedItem && !detail && <Dialog label="发布记录详情" onClose={() => setDetail(null)}>
+      {openedItem && !detail && <Dialog label="发布记录详情" className="ops-publication-detail" onClose={() => setDetail(null)}>
         <div className={c("ops-dialog-body")}>
           <p role="status">{readDetail.isError ? "暂时无法读取这条发布。" : readDetail.isSuccess ? "这条发布已不可用。" : "正在读取发布记录…"}</p>
           {readDetail.isError && <ActionButton onClick={() => void readDetail.refetch()}>重试</ActionButton>}
@@ -714,8 +715,8 @@ export function LedgerPage({
         </div>
       </Dialog>}
       {detail ? <PublicationDetail detail={detail} datePending={detailReview?.summary?.evaluation?.maturity === "date_pending"}
-        review={<PublicationReview review={detailReview} member={viewerRef} item={detail}
-          edit={() => { setDetail(null); setEditedPublication({ item: detail, returnToDetail: true }); }}/> }
+        review={<PublicationReview review={detailReview} member={viewerRef} item={detail} showBasis={detailBasis}/>}
+        editData={detailReview && detail.account ? () => { setDetail(null); setEditedPublication({ item: detail, returnToDetail: true }); } : undefined}
         isAdmin={role === "admin"} close={() => setDetail(null)}
         authorAction={detail.source === "native" && !detail.deleted && detail.sync.decisionCode === api.missingSyncAuthorCode ? recoverAuthor(choice(detail)) : undefined}
         correctLink={detail.source === "native" && !detail.deleted && detail.account &&
@@ -797,7 +798,7 @@ function PublicationRow({
   toggle: (value: boolean) => void;
   showHistoricalOwner: boolean;
   openCover: (publication: api.Publication) => void;
-  openDetail: (item: api.Publication) => void;
+  openDetail: (item: api.Publication, basis?: boolean) => void;
   edit: (item: api.Publication) => void;
   lifecycle: (item: api.Publication) => void;
   openSync?: (requestRef: string) => void;
@@ -861,7 +862,7 @@ function PublicationRow({
       </td>
       <td className={c("ops-review-cell")}>
         {review ? review.summary?.evaluation ? (
-          <WorkMark summary={review.summary} dimension="diagnosis" onClick={() => openDetail(item)}/>
+          <WorkMark summary={review.summary} dimension="diagnosis" onClick={() => openDetail(item, true)}/>
         ) : review.previous || review.failed ? (
           <ActionButton size="compact" variant="quiet" onClick={() => openDetail(item)}
             title={review.previous ? "上次判定 " + humanMoment(review.previous) : undefined}>

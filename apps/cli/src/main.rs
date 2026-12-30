@@ -1,3 +1,4 @@
+mod agent;
 mod args;
 mod batch;
 mod client;
@@ -226,8 +227,10 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 continue;
             }
             let effect = match name.as_str() {
-                "collect" | "works collect" | "keywords collect"
-                | "keywords archive" => "external_capture",
+                "research prepare" | "research finish" => "local_file",
+                "collect" | "works collect" | "keywords collect" | "keywords archive" => {
+                    "external_capture"
+                }
                 "batch plan" | "batch status" | "batch report" | "insights prepare"
                 | "insights build" => "local_file",
                 "jobs resume" => "resume",
@@ -239,6 +242,9 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 _ => "read",
             };
             let role = match group.get_name() {
+                "research" if name == "research prepare" => "researcher",
+                "discovery" => "member",
+                "research" | "update" => "public",
                 "insights" if name == "insights build" => "public",
                 "insights" => "researcher",
                 "whoami" | "use" | "domains" | "ops" => "member",
@@ -246,8 +252,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 "works" if name == "works find" => "admin",
                 "keywords" if name != "keywords archive" => "researcher",
                 "targets" if name == "targets show" => "admin",
-                "targets" | "watch" | "collect" | "result" | "jobs" | "works"
-                | "batch" | "l1" | "search" | "comments" => "researcher",
+                "targets" | "watch" | "collect" | "result" | "jobs" | "works" | "batch" | "l1"
+                | "search" | "comments" => "researcher",
                 _ => "admin",
             };
             let options: Vec<_> = leaf

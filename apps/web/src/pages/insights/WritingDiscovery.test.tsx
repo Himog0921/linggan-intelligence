@@ -91,7 +91,7 @@ it('从首页选整篇和一条准确原话，明确起题后才创建写案', a
       return plan(url.pathname.split('/').at(-1)!, input.title, input.document, 2);
     }
   });
-  expect(await screen.findByRole('link', { name: '我的写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=' + domain);
+  expect(await screen.findByRole('link', { name: '我的创作' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=' + domain);
   const work = await screen.findByText(note.title, { selector: 'span' });
   click('整篇加入待用');
   const rail = await screen.findByRole('region', { name: '读者原话' });
@@ -196,7 +196,7 @@ it('从个人写案返回时保留发现筛选，重新加载读过的分页后�
   fireEvent.click(await screen.findByRole('button', { name: '继续加载' }));
   await screen.findByText(nextNote.title);
   screen.getByRole('main').scrollTop = 480;
-  fireEvent.click(screen.getByRole('link', { name: '我的写案' }));
+  fireEvent.click(screen.getByRole('link', { name: '我的创作' }));
   const link = await screen.findByRole('link', { name: '回发现找素材' });
   const params = new URL(link.getAttribute('href')!, 'http://local.test').searchParams;
   expect(params.get('view')).toBe('peers');

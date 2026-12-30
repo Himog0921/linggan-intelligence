@@ -319,3 +319,158 @@ async fn creation_members_share_reads_and_keep_writes_and_assets_scoped() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; private delivery receipts and shared work creation"]
+async fn writing_handoffs_are_atomic_private_and_replayable() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url,
+        &format!("writing_handoff_{}", Uuid::new_v4().simple()),
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
+    let domain: Uuid = sqlx::query_scalar(
+        "SELECT domain_ref FROM observation_domain WHERE status='active' ORDER BY domain_ref LIMIT 1",
+    )
+    .fetch_one(db.pool()).await.unwrap();
+    let (admin, admin_cookie) = credentials(&db, "handoff-admin", "admin").await;
+    let (writer, writer_cookie) = credentials(&db, "handoff-writer", "operator").await;
+    sqlx::query(
+        "INSERT INTO linggan_cli_research(grant_ref,member_ref,domain_ref,granted_by)
+         VALUES(gen_random_uuid(),$1,$2,$3)",
+    )
+    .bind(writer)
+    .bind(domain)
+    .bind(admin)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let app = app_with_database(db.clone());
+    let path = format!("/api/insights/writing-handoffs?domain_ref={domain}");
+    for (owner, cookie, route, other) in [
+        (
+            writer,
+            &writer_cookie,
+            "/api/local/ops/creation/works",
+            &admin_cookie,
+        ),
+        (
+            admin,
+            &admin_cookie,
+            "/ops/api/creation/works",
+            &writer_cookie,
+        ),
+    ] {
+        let plan = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO insights_personal_writing_plan(plan_ref,owner_member_ref,domain_ref,title,document)
+             VALUES($1,$2,$3,'私人写案','{}'::jsonb)",
+        )
+        .bind(plan).bind(owner).bind(domain).execute(db.pool()).await.unwrap();
+        let origin = format!("writing_plan_ref={plan}&writing_plan_revision=1");
+        let create = format!("{route}?{origin}");
+        let document = WorkDocument {
+            title: "交付作品".into(),
+            ..Default::default()
+        };
+        let command = json!({"requestId": Uuid::new_v4(), "domainRef":domain, "document":document});
+        let (status, receipt) = request(
+            &app,
+            Method::POST,
+            &create,
+            Some(cookie),
+            Some(command.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        let work = receipt["workId"].as_str().unwrap();
+        assert!(!receipt.to_string().contains(&plan.to_string()));
+
+        // Even when the writing plan changes, replaying a successful delivery returns its original work.
+        sqlx::query("UPDATE insights_personal_writing_plan SET revision=2 WHERE plan_ref=$1")
+            .bind(plan)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let (status, replay) = request(
+            &app,
+            Method::POST,
+            &create,
+            Some(cookie),
+            Some(command.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["workId"], work);
+        let (status, _) = request(
+            &app,
+            Method::POST,
+            route,
+            Some(cookie),
+            Some(command.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        let mut stale = command;
+        stale["requestId"] = json!(Uuid::new_v4());
+        let (status, _) = request(
+            &app,
+            Method::POST,
+            &create,
+            Some(cookie),
+            Some(stale.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, _) = request(
+            &app,
+            Method::POST,
+            &format!("/api/local/ops/creation/works?{origin}"),
+            Some(other),
+            Some(stale),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let second_cookie = ops_auth_tests::stored_session(
+            db.pool(),
+            owner,
+            &Uuid::new_v4().to_string(),
+            "0 seconds",
+            "1 hour",
+        )
+        .await;
+        let (status, list) = request(&app, Method::GET, &path, Some(&second_cookie), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(
+            list,
+            json!({"items":[{"work":work,"plan":plan,"revision":1}]})
+        );
+        let (status, list) = request(&app, Method::GET, &path, Some(other), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(!list.to_string().contains(&plan.to_string()));
+    }
+    let works: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_creation_work")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(works, 2);
+    sqlx::query("UPDATE linggan_cli_research SET revoked_at=scope_001_now(),revoked_by=$2 WHERE member_ref=$1")
+        .bind(writer)
+        .bind(admin)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        request(&app, Method::GET, &path, Some(&writer_cookie), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN,
+    );
+}
+
+mod writing_assets;
