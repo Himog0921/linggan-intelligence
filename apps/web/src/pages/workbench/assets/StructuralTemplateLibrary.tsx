@@ -96,16 +96,19 @@ export function StructuralTemplateLibrary({ domainRef, onPendingChange, onDirtyC
         <p>从稿件或证据库提炼的结构。样板不保存正文，来源不可用时会标记。</p>
       </div>
     </header>
-    <div className="lib-tools">
+    {(!!items.length || !!submittedSearch) && <div className="lib-tools">
       <form className={styles.templateSearch} onSubmit={event => { event.preventDefault(); if (validSearch && !busy && !pending) setSubmittedSearch(searchText); }}>
         <div className="find"><input aria-label="搜索样板" placeholder="编码、名称或标签" maxLength={120} value={search} onChange={event => setSearch(event.target.value)} /></div>
         <ActionButton variant="outline" type="submit" disabled={busy || !!pending || !validSearch}>搜索</ActionButton>
       </form>
       <label className="lbl">状态<SelectField label="样板状态" value={status} options={[{ value: 'all', label: '全部' }, { value: 'review', label: '待审核' }, { value: 'ok', label: '已通过' }, { value: 'off', label: '已停用' }, { value: 'unavailable', label: '来源不可用' }]} onChange={setStatus} /></label>
-    </div>
+    </div>}
     {!validSearch ? <p role="status">搜索词最多 60 字。</p> : null}
     {query.isPending ? <p role="status">正在读取…</p> : null}{query.isError ? <p role="alert">读取失败。<ActionButton variant="quiet" onClick={() => void query.refetch()}>重试</ActionButton></p> : null}
-    {query.isSuccess && !items.length && !submittedSearch ? <p className="lib-empty">还没有样板，可在写稿页保存结构。</p> : query.isSuccess && !filtered.length ? <p className="lib-empty">没有符合条件的样板。</p> : null}
+    {query.isSuccess && !items.length && !submittedSearch ? <div className="lib-empty">
+      <p>还没有样板。打开一篇运营稿，在底栏选择「存为样板」，按顺序记录段落写法。</p>
+      <Link to={'/ops/creation?' + new URLSearchParams({ domain: domainRef, section: 'works' })}>去选择运营稿 ↗</Link>
+    </div> : query.isSuccess && !filtered.length ? <p className="lib-empty">没有符合条件的样板。</p> : null}
     {filtered.length || current ? <div className="lib">
       <div className="lib-table">
         <table className="ledger">

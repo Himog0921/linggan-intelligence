@@ -150,7 +150,7 @@
 .gm-studio .q-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--lgi-space-1) var(--lgi-space-2);margin-top:var(--lgi-space-1);font-size:var(--t-aux);color:var(--lgi-muted);line-height:1.6}
 .gm-studio .q-state{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:var(--t-aux);line-height:1.6;color:var(--lgi-body)}
 .gm-studio .q-foot{margin-top:auto;padding:var(--lgi-space-4);font-size:var(--t-aux);line-height:1.75;color:var(--lgi-muted);border-top:1px solid var(--lgi-hairline)}
-.gm-studio .editor{min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.gm-studio .editor{min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
 .gm-studio .ed-head{padding:14px var(--lgi-space-6);border-bottom:1px solid var(--lgi-border);display:flex;flex-wrap:wrap;align-items:center;gap:var(--lgi-space-2) var(--lgi-space-3);min-height:57px}
 .gm-studio .acc-btn{display:flex;align-items:center;gap:var(--lgi-space-2);border:0;background:transparent;padding:0;font:600 var(--lgi-type-body-size)/1.5 var(--lgi-font-ui)}
 .gm-studio .ed-head .grow{flex:1}
@@ -175,7 +175,7 @@
 .gm-studio .bg-sea{background:linear-gradient(180deg,var(--lgi-studio-cover-sea-1) 0%,var(--lgi-studio-cover-sea-2) 40%,var(--lgi-studio-cover-sea-3) 65%,var(--lgi-studio-cover-sea-4) 100%)}
 .gm-studio .bg-night{background:linear-gradient(180deg,var(--lgi-studio-cover-night-1) 0%,var(--lgi-studio-cover-night-2) 50%,var(--lgi-studio-cover-night-3) 80%,var(--lgi-studio-cover-night-4) 100%)}
 .gm-studio .bg-forest{background:linear-gradient(180deg,var(--lgi-studio-cover-forest-1) 0%,var(--lgi-studio-cover-forest-2) 40%,var(--lgi-studio-cover-forest-3) 70%,var(--lgi-studio-cover-forest-4) 100%)}
-.gm-studio .cover-fields{display:grid;gap:var(--lgi-space-4);align-content:start}
+.gm-studio .cover-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--lgi-space-4);align-content:start}
 .gm-studio .field-row{display:flex;align-items:center;gap:var(--lgi-space-2)}
 .gm-studio .field-row .input{flex:1}
 .gm-studio .cands{display:flex;flex-wrap:wrap;gap:var(--lgi-space-2);margin-top:var(--lgi-space-2)}
@@ -567,16 +567,7 @@
 .gm-studio .lib-tools .find{width:100%}
 .gm-studio .d-insp{width:100%}}
 .gm-studio .only-narrow{display:none!important}
-@media (max-width:1279px){.gm-studio .write{grid-template-columns:232px minmax(0,1fr)}
-.gm-studio .right{position:fixed;top:0;right:0;bottom:0;width:min(400px,100vw);z-index:var(--lgi-z-drawer);border-left:2px solid var(--lgi-ink);box-shadow:var(--lgi-shadow-overlay);transform:translateX(105%);transition:transform 240ms var(--lgi-ease-ui)}
-.gm-studio .right.open{transform:none}
-.gm-studio .r-tabs .r-close{display:inline-flex;margin-left:auto;align-self:center}
-.gm-studio .drawer-btn{display:inline-flex!important}}
-@media (min-width:1280px){.gm-studio .drawer-btn{display:none!important}}
-@media (max-width:1023px){.gm-studio .write{grid-template-columns:minmax(0,1fr)}
-.gm-studio .queue{position:fixed;left:0;top:0;bottom:0;width:min(300px,100vw);z-index:var(--lgi-z-drawer);background:var(--lgi-canvas);border-right:2px solid var(--lgi-ink);transform:translateX(-105%);transition:transform 240ms var(--lgi-ease-ui)}
-.gm-studio .queue.open{transform:none}
-.gm-studio .only-narrow{display:inline-flex!important}
+@media (max-width:1023px){.gm-studio .only-narrow{display:inline-flex!important}
 .gm-studio .bcols{grid-template-columns:minmax(0,1fr)}
 .gm-studio .id-grid{grid-template-columns:minmax(0,1fr)}
 .gm-studio .desk{grid-template-columns:0 minmax(0,1fr)}
@@ -623,7 +614,7 @@
 .gm-studio .para-text:focus-visible{outline:2px solid var(--lgi-focus);outline-offset:3px}
 .gm-studio .cover-fields .input:focus{background:var(--lgi-focus-warm)}
 .gm-studio .cover-fields .input:focus-visible{outline:2px solid var(--lgi-focus);outline-offset:2px}
-@media (min-width:1280px) and (max-width:1439px){.gm-studio .write{grid-template-columns:220px minmax(0,1fr) 304px;--writing-gutter:var(--lgi-studio-write-gutter-compact)}
+@container manuscript (max-width:1230px){.gm-studio .write{grid-template-columns:220px minmax(0,1fr) 304px;--writing-gutter:var(--lgi-studio-write-gutter-compact)}
 .gm-studio .q-head{padding:var(--lgi-space-4) var(--lgi-space-3) var(--lgi-space-3)}
 .gm-studio .q-head h2{font-size:var(--lgi-type-label-size)}
 .gm-studio .q-head .btn.sm{padding:0 6px}

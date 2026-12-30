@@ -85,7 +85,7 @@ export function PublicationLinker({ workId, domainRef, saveCurrent, disabled, pe
     if (pending) void start();
     else setConfirming(true);
   }}><IntelligenceIcon name="link" size={16}/>关联发布记录</ActionButton>
-    {confirming ? <OpsConfirmDialog title="关联运营发布记录" confirmLabel="保存稿件并继续" onCancel={() => setConfirming(false)} onConfirm={() => {
+    {confirming ? <OpsConfirmDialog title="关联运营发布记录" confirmLabel="保存版本并选择发布记录" onCancel={() => setConfirming(false)} onConfirm={() => {
       setConfirming(false);
       if (!disabled) void start();
     }}>

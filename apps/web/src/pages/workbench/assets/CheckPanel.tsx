@@ -19,7 +19,7 @@ import { TitlesTab, type TitleTools } from './TitlesTab';
 import styles from './Assets.module.css';
 import { SelectField } from '../../../shared/SelectField';
 
-export type PanelView = 'checks' | 'materials' | 'titles' | 'preview';
+export type PanelView = 'review' | 'checks' | 'materials' | 'titles' | 'preview';
 type SaveState = 'saved' | 'dirty' | 'saving' | 'failed' | 'unknown' | 'conflict';
 const CHECK_DELAY_MS = 450;
 
@@ -49,11 +49,12 @@ function useSettled(document: WorkDocument, hold: boolean) {
  * shows what they found, applies the fixes the server offered through the normal save, and only
  * copies the saved revision once nothing is left in 必改.
  */
-export function CheckPanel({ workId, domainRef, document, revision, saveState, composing, locked, active, pendingConfirmation, setPendingConfirmation, confirmationIdentities, tagsDraft, onTagsChange, edit, saveCurrent, onGoCover, onOpenSource, view, onViewChange, onGoDesk = () => undefined, onPlaceCard = () => undefined, onOpenAssets = () => undefined, titleTools, copyContainer, titleContainer, sensitiveVisible = true, withdrawalInvalidated = false }: {
+export function CheckPanel({ workId, domainRef, document, revision, saveState, composing, locked, active, pendingConfirmation, setPendingConfirmation, confirmationIdentities, tagsDraft, onTagsChange, edit, saveCurrent, onGoCover, onOpenSource, view, onViewChange, onGoDesk = () => undefined, onPlaceCard = () => undefined, onOpenAssets = () => undefined, titleTools, copyContainer, titleContainer, onReviewMount, sensitiveVisible = true, withdrawalInvalidated = false }: {
   workId: string; domainRef: string; document: WorkDocument; revision: Revision; saveState: SaveState; composing: boolean; locked: boolean; active: boolean;
   pendingConfirmation: string | null; setPendingConfirmation: (receipt: string | null) => void; confirmationIdentities: RequestIdentities;
   tagsDraft: string; onTagsChange: (value: string) => void; edit: (next: WorkDocument) => void; saveCurrent: () => Promise<Revision>; onGoCover: () => void;
   copyContainer?: HTMLElement | null;
+  onReviewMount?: (node: HTMLDivElement | null) => void;
   titleContainer?: HTMLElement | null;
   onOpenSource?: (source: Citation) => void;
   /** Which sidebar tab is showing, when the page wants to drive it (e.g. 找标题 in the editor). */
@@ -364,6 +365,7 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
     <nav className="r-tabs" aria-label="写稿侧栏">
       {([['checks','检查'],['materials','素材'],['titles','标题'],['preview','预览']] as const).map(([value,label]) => <button type="button" key={value} aria-current={panelView === value ? 'page' : undefined} onClick={() => setPanelView(value)}>{label}{value === 'checks' && reportOk && findings.length > 0 ? <span className={counts.must ? 'n bad' : 'n'} aria-label={`${findings.length} 条检查结果`}>{findings.length}</span> : null}</button>)}
     </nav>
+    {onReviewMount && <div ref={onReviewMount} className="r-body review-rail" hidden={panelView !== 'review'} />}
     <div className="r-body" hidden={panelView !== 'checks'}>
     <section aria-label="检查结果" aria-live="polite">
       {report.isPending ? <p>正在检查…</p> : report.isError ? <p role="alert" className={styles.problem}>检查读取失败。{api.assetsErrorText(report.error)}<ActionButton variant="quiet" onClick={() => void report.refetch()}>重试</ActionButton></p> : <>

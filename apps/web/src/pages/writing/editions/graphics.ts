@@ -62,3 +62,17 @@ export function copyText(plan: Plan, tags: string) {
   const topics = tags.trim().split(/\s+/).filter(Boolean).map(word => word.startsWith('#') ? word : '#' + word).join(' ');
   return [plan.title, ...printable(plan).map(p => p.text), topics].filter(text => text.trim()).join('\n\n');
 }
+
+export function storeDeck(plan: Plan, deck: Deck) {
+  try {
+    localStorage.setItem(key(plan, 'graphics'), JSON.stringify(deck));
+    return true;
+  } catch { return false; }
+}
+
+export function prepareSplit(plan: Plan) {
+  const previous = readDeck(plan);
+  if (previous.pages.length) return { deck: previous, replacing: true, localFailed: false };
+  const deck = { ...previous, pages: splitPages(printable(plan)) };
+  return { deck, replacing: false, localFailed: !storeDeck(plan, deck) };
+}

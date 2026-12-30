@@ -37,7 +37,11 @@ function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number) {
   const y = rect.top + cursor.offsetTop - field.scrollTop;
   const below = y + cursor.offsetHeight + 8;
   mirror.remove();
-  const top = below + menu.offsetHeight > window.innerHeight && y > menu.offsetHeight ? y - menu.offsetHeight - 8 : below;
+  const aboveSpace = y - 16;
+  const belowSpace = window.innerHeight - below - 16;
+  const above = menu.scrollHeight > belowSpace && aboveSpace > belowSpace;
+  menu.style.maxHeight = Math.min(window.innerHeight * .65, Math.max(120, above ? aboveSpace : belowSpace)) + 'px';
+  const top = above ? y - menu.offsetHeight - 8 : below;
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
 }

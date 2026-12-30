@@ -255,7 +255,7 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, collect
       </p>}
       {profile && !active && <ReaderUses profile={profile} items={items.filter(item => item.ref !== blocked)}/>}
       <ul className={preview ? s.previewList : s.list}>
-        {items.filter(item => item.ref !== blocked).map(item => <li key={item.ref}>
+        {items.filter(item => item.ref !== blocked).map(item => <li key={item.ref} className={item === active ? s.expanded : undefined}>
           <MaterialCard item={item} active={item === active} saving={bookmark.isPending}
             open={event => { setNotice(null); pick({ item, trigger: event }); }} close={hideSelection}
             onBookmark={() => save(item)} openSource={profile === item.profile ? undefined : openSource}>
@@ -277,12 +277,16 @@ function MaterialCard({ item, active, saving, open, close, onBookmark, openSourc
   const id = useId();
   const work = item.workTitle || '作品标题待核';
   return <article className={s.card} aria-labelledby={id + '-work'}>
-    <h4 id={id + '-work'}>{work}</h4>
     <p className={s.muted}>{item.counter ? '相反情况' : label(kinds, item.kind, '评论材料')}</p>
     {!active && (item.quotes[0] ? <blockquote className={s.quote}>{item.quotes[0].text}</blockquote>
       : <p className={s.muted}>当前原话待核。</p>)}
+    <h4 id={id + '-work'} className={s.source}>
+      {openSource ? <button type="button" title="查看来源作品" aria-label="查看来源作品" onClick={() => openSource(item.profile)}>
+        <span>{item.workTitle ? '来自作品 ↗' : '核对来源作品 ↗'}</span>{work}
+      </button> : work}
+    </h4>
     <div className={s.actions}>
-      <ActionButton size="compact" aria-expanded={active} aria-controls={active ? id : undefined}
+      <ActionButton size="compact" variant={item.workTitle || active ? 'quiet' : 'outline'} aria-expanded={active} aria-controls={active ? id : undefined}
         onClick={event => active ? close() : open(event.currentTarget)}>
         {active ? '收起经历与原声' : '看完整经历与原声'}
       </ActionButton>
@@ -290,7 +294,6 @@ function MaterialCard({ item, active, saving, open, close, onBookmark, openSourc
       {item.quotes.length > 0 && <ActionButton size="compact" variant="quiet" aria-pressed={item.bookmarked}
         title={item.bookmarked ? '取消收藏这份素材' : '收藏这份素材'}
         disabled={saving} onClick={onBookmark}>{item.bookmarked ? '取消收藏原话' : '收藏原话'}</ActionButton>}
-      {openSource && <ActionButton size="compact" variant="quiet" onClick={() => openSource(item.profile)}>查看来源作品</ActionButton>}
     </div>
     <div id={id} hidden={!active}>{children}</div>
   </article>;
@@ -305,18 +308,26 @@ function QuotePick({ item, quote }: { item: ReaderMaterial; quote: ReaderMateria
   }} label="加入待用" selectedLabel="已加入待用"/>;
 }
 
-function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialEpisode; includeUnknown?: boolean }) {
+function EpisodeFields({ episode }: { episode: MaterialEpisode }) {
   const facts = [
     ['场景', episode.scene], ['触发', episode.trigger], ['行动', episode.action],
     ['条件', episode.condition], ['转折', episode.turn], ['结果', episode.outcome],
   ];
   return <>
-    {facts.filter(([, value]) => includeUnknown || value).map(([name, value]) =>
-      <div key={name}><dt>{name}</dt><dd className={value ? undefined : s.muted}>{value || '未知'}</dd></div>)}
-    {(episode.occurredAt || includeUnknown) && <div>
+    {facts.filter(([, value]) => value).map(([name, value]) =>
+      <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    {episode.occurredAt && <div>
       <dt>发生时间</dt><dd className={s.numeric}><Moment at={episode.occurredAt}/></dd>
     </div>}
   </>;
+}
+
+function MissingFacts({ item }: { item: ReaderMaterial }) {
+  const missing = [
+    ['参与者', item.participants?.length], ['场景', item.scene], ['触发', item.trigger], ['行动', item.action],
+    ['条件', item.condition], ['转折', item.turn], ['结果', item.outcome], ['发生时间', item.occurredAt], ['观测时间', item.observedAt],
+  ].filter(([, value]) => !value).map(([name]) => name);
+  return missing.length ? <p className={s.muted}>未提供 · {missing.join('、')}</p> : null;
 }
 
 const roleLabels: Readonly<Record<string, string>> = {
@@ -357,14 +368,6 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
       暂时无法读取这一条材料。
     </InlineNotice>}
     {detail && <>
-      {!detail.quotes.some(quote => quote.text === detail.statement) && <p><strong>研究整理</strong> · {detail.statement}</p>}
-      <dl className={s.facts}>
-        <div><dt>参与者</dt><dd className={detail.participants?.length ? undefined : s.muted}>
-          {detail.participants?.join('、') || '未知'}
-        </dd></div>
-        <EpisodeFields episode={detail} includeUnknown/>
-        <div><dt>观测时间</dt><dd className={s.numeric}><Moment at={detail.observedAt}/></dd></div>
-      </dl>
       <section>
         <h5>原声与证据</h5>
         <p className={s.muted}>{label(relations, detail.relation, '发言关系待核')}</p>
@@ -388,6 +391,13 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
           </dl>
         </details>
       </section>
+      {!detail.quotes.some(quote => quote.text === detail.statement) && <p><strong>研究整理</strong> · {detail.statement}</p>}
+      <dl className={s.facts}>
+        {!!detail.participants?.length && <div><dt>参与者</dt><dd>{detail.participants.join('、')}</dd></div>}
+        <EpisodeFields episode={detail}/>
+        {detail.observedAt && <div><dt>观测时间</dt><dd className={s.numeric}><Moment at={detail.observedAt}/></dd></div>}
+      </dl>
+      <MissingFacts item={detail}/>
       {detail.uses.some(use => use.topic) && <section>
         <h5>引用这条材料的选题</h5>
         {detail.uses.map((use, index) => {

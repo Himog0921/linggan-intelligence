@@ -9,13 +9,14 @@ interface FocusDeskProps {
   notices?: ReactNode;
   aside?: ReactNode;
   asideLabel?: string;
+  paired?: boolean;
   expanded?: boolean;
   footer: ReactNode;
   children: ReactNode;
 }
 
 /** Full-window work surface with a separately scrolling reference rail. */
-export function FocusDesk({ label, heading, tabs, actions, notices, aside, asideLabel, expanded, footer, children }: FocusDeskProps) {
+export function FocusDesk({ label, heading, tabs, actions, notices, aside, asideLabel, paired, expanded, footer, children }: FocusDeskProps) {
   return <section className={styles.desk} aria-label={label}>
     <header className={styles.bar}>
       <div className={styles.identity}>{heading}</div>
@@ -25,7 +26,7 @@ export function FocusDesk({ label, heading, tabs, actions, notices, aside, aside
     {notices}
     <div className={styles.stage}>
       <div className={styles.page}>{children}</div>
-      {aside && <aside className={styles.side} data-wide={expanded} aria-label={asideLabel}>{aside}</aside>}
+      {aside && <aside className={styles.side} data-wide={expanded} data-paired={paired} aria-label={asideLabel}>{aside}</aside>}
     </div>
     <footer className={styles.foot}>{footer}</footer>
   </section>;

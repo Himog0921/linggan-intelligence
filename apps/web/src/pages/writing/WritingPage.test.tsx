@@ -75,6 +75,7 @@ it('复用真实无限画布，键盘移动卡片并通过私有写案保存布�
   open();
   fireEvent.click(await screen.findByRole('button', { name: '看画布' }));
   const canvas = within(await screen.findByRole('region', { name: '写案无限画布' }));
+  fireEvent.click(canvas.getByRole('button', { name: '自由白板' }));
   const first = canvas.getByRole('group', { name: /^读者原话：周日/ });
   expect(first).toHaveStyle({ left: '224px', top: '108px' });
   fireEvent.keyDown(first, { key: 'ArrowRight', altKey: true });
@@ -250,12 +251,15 @@ it('另存成稿经显式确认，且只带选中的自写正文', async () => {
 });
 
 it('自行起题会创建空的私有写案，而不是运营稿件', async () => {
-  const empty = { ...plan, title: '', document: { paragraphs: [], materials: [], layout: {} }, sources: [] };
+  const empty = { ...plan, title: '周一早上', document: { paragraphs: [], materials: [], layout: {} }, sources: [] };
   vi.mocked(createPlan).mockResolvedValue(empty);
   vi.mocked(getPlan).mockResolvedValue(empty);
   const router = open('');
   fireEvent.click(await screen.findByRole('button', { name: '自己起题' }));
-  expect(await screen.findByRole('heading', { name: '未命名写案' })).toBeVisible();
+  expect(createPlan).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '周一早上' } });
+  fireEvent.click(screen.getByRole('button', { name: '开始写' }));
+  expect(await screen.findByRole('heading', { name: '周一早上' })).toBeVisible();
   expect(router.state.location.search).toContain(`plan=${planId}`);
   expect(createMemberWork).not.toHaveBeenCalled();
 });
@@ -598,5 +602,51 @@ it('应用写法后离开纸面，交付不含写法提示', async () => {
   expect(changeWritingAssets).toHaveBeenCalledWith(domain,'put',[expect.objectContaining({kind:'guide',key:planId})]);
   fireEvent.click(screen.getByRole('button',{name:'交付 →'}));
   expect(await screen.findByLabelText('写案内容')).not.toHaveTextContent('从场景到做法');
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('调图和备选标题在正文旁互斥展开，进入交付后仍能返回写作', async () => {
+  open();
+  const paper = await screen.findByRole('textbox', { name: '第 2 段' });
+  fireEvent.click(screen.getByRole('button', { name: '标题' }));
+  expect(screen.getByLabelText('本次写作的标题草案')).toHaveValue(plan.title);
+  expect(paper).toBeVisible();
+  const tray = within(screen.getByRole('complementary', { name: '写作参考' }));
+  fireEvent.click(tray.getByRole('button', { name: '图文' }));
+  expect(screen.queryByLabelText('本次写作的标题草案')).toBeNull();
+  fireEvent.click(tray.getByRole('button', { name: '从正文一键拆出图文内页' }));
+  expect(paper).toHaveValue(plan.document.paragraphs[1]!.text);
+  fireEvent.click(screen.getByRole('button', { name: '交付 →' }));
+  expect(await screen.findByText('交付检查')).toBeVisible();
+  expect(screen.getByRole('button', { name: /下载图文包 · 2 张图/ })).toBeVisible();
+  expect(screen.queryByRole('complementary')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '返回正文调图 ↗' }));
+  expect(screen.getByRole('textbox', { name: '第 2 段' })).toHaveValue(plan.document.paragraphs[1]!.text);
+  expect(createMemberWork).not.toHaveBeenCalled();
+});
+
+it('没有手排布局时展示分段画布，各列的取材入口记住目标段落', async () => {
+  vi.mocked(getPlan).mockResolvedValue({ ...plan, document: { ...plan.document, layout: {} } });
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '看画布' }));
+  expect(screen.getByText('视角转折')).toBeVisible();
+  fireEvent.click(screen.getAllByRole('button', { name: '＋ 选材料' })[2]!);
+  expect(screen.getByText('为「对照」选材料')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '返回画布' }));
+  expect(screen.getByText('场景共鸣')).toBeVisible();
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('纸面一键拆图直接打开第一张内页，再次拆图先确认替换', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '一键拆图' }));
+  expect(screen.getByLabelText('内页正文')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('内页正文'), { target: { value: '手动调整的内页' } });
+  fireEvent.click(screen.getByRole('button', { name: '← 回到写作' }));
+  fireEvent.click(screen.getByRole('button', { name: '一键拆图' }));
+  const modal = within(screen.getByRole('dialog', { name: '重新拆出图文内页' }));
+  fireEvent.click(modal.getByRole('button', { name: '关闭' }));
+  fireEvent.click(screen.getByRole('button', { name: '内页 1' }));
+  expect(screen.getByLabelText('内页正文')).toHaveValue('手动调整的内页');
   expect(savePlan).not.toHaveBeenCalled();
 });

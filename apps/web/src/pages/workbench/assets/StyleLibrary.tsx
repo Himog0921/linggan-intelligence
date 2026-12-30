@@ -61,6 +61,7 @@ export function StyleLibrary({ domainRef, onPendingChange, onDirtyChange = () =>
       setNotice(assetsErrorText(error));
     } finally { setBusy(false); onPendingChange(false); }
   }
+  const addStyle = <div className={styles.actions}><ActionButton variant="outline" disabled={busy || !accounts.data?.length} onClick={() => { setSelected(null); setStale(false); setNotice(''); setForm({ ...blank }); onDirtyChange(false); }}>新增风格</ActionButton></div>;
   const itemCards = items.length ? <div className="grid-cards">{items.map(item => {
     const traits = ([['结构', item.structure, false], ['节奏', item.rhythm, false], ['用词', item.wording, false], ['不学', item.skip, true]] as const);
     return <article className="card" key={item.code}>
@@ -83,11 +84,14 @@ export function StyleLibrary({ domainRef, onPendingChange, onDirtyChange = () =>
         <h1 className="h-obj">风格</h1>
         <p>一个账号怎么写：结构、节奏、用词和明确不用的写法。写稿页按账号显示正在用的风格。</p>
       </div>
-      <div className={styles.actions}><ActionButton variant="outline" disabled={busy || !accounts.data?.length} onClick={() => { setSelected(null); setStale(false); setNotice(''); setForm({ ...blank }); onDirtyChange(false); }}>新增风格</ActionButton></div>
+      {!!items.length && !form && addStyle}
     </header>
     {query.isPending ? <p role="status">正在读取…</p> : null}{query.isError ? <p role="alert">读取失败。<ActionButton variant="quiet" onClick={() => void query.refetch()}>重试</ActionButton></p> : null}
     {accounts.isError ? <p role="alert">账号读取失败，暂时不能新增风格。</p> : null}
-    {query.isSuccess && !items.length ? <p className="lib-empty">还没有风格。新增一条，写稿页就会显示这个账号在用的风格。</p> : null}
+    {query.isSuccess && !items.length && !form ? <div className="lib-empty">
+      <p>{accounts.isSuccess && !accounts.data.length ? '当前领域还没有可用账号。' : '还没有风格。选一个账号，记录常用的开头、节奏与用词。'}</p>
+      {addStyle}
+    </div> : null}
     {form ? <section aria-label={current ? `修改 ${current.code}` : '新增风格'}>
       <h3>{current ? `${current.code} 第 ${current.revision} 版 → 新版本` : '新增风格'}</h3>
       <label className="lbl">账号<SelectField label="风格所属账号" value={form.accountRef} disabled={!!current || busy} options={[{ value: '', label: '选择账号' }, ...(accounts.data ?? []).map(item => ({ value: item.accountRef, label: item.accountName }))]} onChange={value => change({ accountRef: value })} /></label>

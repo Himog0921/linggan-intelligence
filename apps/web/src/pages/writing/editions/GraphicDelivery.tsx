@@ -5,19 +5,19 @@ import shared from '../Writing.module.css';
 import { palettes } from './card';
 import { deliver } from './download';
 import { key, missingPrompt, readLocal, type EditorProps } from './editions';
-import { artwork, copyText, printable, readDeck, splitPages, type Deck, type Page } from './graphics';
+import { artwork, copyText, printable, readDeck, splitPages, storeDeck, type prepareSplit, type Deck, type Page } from './graphics';
 import { MemoAction } from './MemoAction';
 import { Preview } from './Preview';
 import styles from './Editions.module.css';
 
-export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
-  const [deck, setDeck] = useState(() => readDeck(plan));
-  const [current, setCurrent] = useState(0);
+export function GraphicDelivery({ plan, save, recheck, compact, prepared, onAdjust }: EditorProps & { prepared?: ReturnType<typeof prepareSplit>; compact?: boolean; onAdjust?: () => void }) {
+  const [deck, setDeck] = useState(() => prepared?.deck ?? readDeck(plan));
+  const [current, setCurrent] = useState(prepared && !prepared.replacing && deck.pages.length ? 1 : 0);
   const [mode, setMode] = useState<'detail' | 'feed'>('detail');
   const [message, setMessage] = useState('');
-  const [localFailed, setLocalFailed] = useState(false);
+  const [localFailed, setLocalFailed] = useState(prepared?.localFailed ?? false);
   const [busy, setBusy] = useState(false);
-  const [replacing, setReplacing] = useState(false);
+  const [replacing, setReplacing] = useState(prepared?.replacing ?? false);
   const pages = artwork(plan, deck);
   const page = pages[current];
   const paragraphs = printable(plan);
@@ -28,11 +28,8 @@ export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
   function change(patch: Partial<Deck>) {
     const next = { ...deck, ...patch };
     setDeck(next);
+    setLocalFailed(!storeDeck(plan, next));
     setMessage('');
-    try {
-      localStorage.setItem(key(plan, 'graphics'), JSON.stringify(next));
-      setLocalFailed(false);
-    } catch { setLocalFailed(true); }
   }
 
   function select(index: number) { setCurrent(index); setMode('detail'); }
@@ -79,12 +76,23 @@ export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
     finally { setBusy(false); }
   }
 
-  return <section aria-label="图文卡片工作室" className={styles.studio}>
+  const packet = (
+        <div className={styles.packet}>
+          <div className={styles.row}><MemoAction plan={plan} onSaved={value => setMessage(value ? '已保存备忘。' : '已清空备忘。')} />
+            <span className={styles.meta}>{memo.trim() ? '单独文本文件' : '可选'}</span>
+          </div>
+          <p className={styles.meta}>文案含标题、自写正文和话题。关联素材段留在写案里。图文设置和备忘仅存本机浏览器。</p>
+          <ActionButton data-delivery-download="" variant="primary" busy={busy} onClick={() => void run()}>下载图文包 · {pages.length} 张图</ActionButton>
+          {localFailed && <p role="status">图文设置未能保存到本机，请在离开前下载。</p>}
+          {message && <p role="status">{message}</p>}
+        </div>
+  );
+  return <section aria-label="图文卡片工作室" data-compact={compact} data-inner={current > 0} className={styles.studio}>
     <div className={styles.layout}>
       <div className={styles.visual}>
         <div className={styles.row} role="group" aria-label="效果预览">
           <ActionButton size="compact" variant="quiet" aria-pressed={mode === 'detail'} onClick={() => setMode('detail')}>详情页</ActionButton>
-          <ActionButton size="compact" variant="quiet" aria-pressed={mode === 'feed'} onClick={() => { setMode('feed'); setCurrent(0); }}>双列发现页</ActionButton>
+          <ActionButton size="compact" variant="quiet" aria-pressed={mode === 'feed'} onClick={() => { setMode('feed'); setCurrent(0); }}>双列发现页 · 配色对比</ActionButton>
           <span className={styles.meta}>3∶4 1080 × 1440</span>
         </div>
         {mode === 'feed' ? <div className={styles.feed}>
@@ -102,6 +110,22 @@ export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
         </details>}
       </div>
       <div className={styles.tools}>
+        {onAdjust && <>
+          <h3>{plan.title || '待写标题'}</h3>
+          <div className={styles.meta}>小红书图文 · {Array.from(text).length} 字 · {pages.length} 张图</div>
+          <div className={styles.row}>
+            <strong>交付包内容</strong>
+            <ActionButton size="compact" variant="quiet" onClick={onAdjust}>返回正文调图 ↗</ActionButton>
+          </div>
+          {packet}
+          <strong>交付检查</strong>
+          <ul className={styles.checks}>
+            <li>{!plan.title.trim() ? '待补标题' : Array.from(plan.title).length > 20 ? '标题超过 20 字' : '✓ 笔记标题'} · {Array.from(plan.title).length} / 20</li>
+            <li>{paragraphs.some(p => p.text.trim()) ? '✓ 已有自写正文' : '待补自写正文'}</li>
+            <li>{pages.every(Boolean) ? '✓ 图页来源可用' : '原段缺失，需重新拆页'}</li>
+            <li>{missingPrompt(text) ? '仍有未替换的写作提示' : '✓ 文案中未发现模板占位符'}</li>
+          </ul>
+        </>}
         <div className={styles.row}>
           <h3>图文卡片工作室</h3>
           <ActionButton size="compact" variant="quiet" disabled={busy || !page} onClick={() => void run(current)}>下载当前页</ActionButton>
@@ -112,6 +136,13 @@ export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
             <svg viewBox="0 0 48 46" aria-hidden><rect width={48} height={46} rx={5} fill={paper}/>
               <text x={24} y={31} fontSize={24} textAnchor="middle" fill={ink}>文</text></svg>{name}
           </button>)}
+        </div>
+        <div className={styles.row}>
+          <ActionButton size="compact" disabled={!paragraphs.some(p => p.text.trim())}
+            onClick={() => deck.pages.length ? setReplacing(true) : split()}>从正文一键拆出图文内页</ActionButton>
+          <ActionButton size="compact" variant="quiet" onClick={() => {
+            change({ pages: [...deck.pages, { title: '', body: '' }] }); select(pages.length);
+          }}>＋ 新增内页</ActionButton>
         </div>
         {current === 0 ? <>
           <label className={shared.formField}>封面大字
@@ -136,25 +167,10 @@ export function GraphicDelivery({ plan, save, recheck }: EditorProps) {
             </label>
           </>}
         </>}
-        <div className={styles.row}>
-          <ActionButton size="compact" disabled={!paragraphs.some(p => p.text.trim())}
-            onClick={() => deck.pages.length ? setReplacing(true) : split()}>从正文一键拆出图文内页</ActionButton>
-          <ActionButton size="compact" variant="quiet" onClick={() => {
-            change({ pages: [...deck.pages, { title: '', body: '' }] }); select(pages.length);
-          }}>＋ 新增内页</ActionButton>
-        </div>
         <label className={shared.formField}>发布话题
           <input placeholder="多个话题用空格分开" value={deck.tags} onChange={event => change({ tags: event.target.value })} />
         </label>
-        <div className={styles.packet}>
-          <div className={styles.row}><MemoAction plan={plan} onSaved={value => setMessage(value ? '已保存备忘。' : '已清空备忘。')} />
-            <span className={styles.meta}>{memo.trim() ? '单独文本文件' : '可选'}</span>
-          </div>
-          <p className={styles.meta}>文案含标题、自写正文和话题。关联素材段留在写案里。图文设置和备忘仅存本机浏览器。</p>
-          <ActionButton variant="primary" busy={busy} onClick={() => void run()}>下载图文包 · {pages.length} 张图</ActionButton>
-          {localFailed && <p role="status">图文设置未能保存到本机，请在离开前下载。</p>}
-          {message && <p role="status">{message}</p>}
-        </div>
+        {!onAdjust && packet}
       </div>
     </div>
     {replacing && <WritingDialog title="重新拆出图文内页" onClose={() => setReplacing(false)}>

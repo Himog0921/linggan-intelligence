@@ -1955,6 +1955,8 @@ it('opens a stretched frame zoomed out far enough to show its whole width, and a
   // jsdom lays nothing out: the desk is not shown yet, so it opens at 100% rather than at the smallest zoom.
   show('desk');
   await screen.findByLabelText('选题框：真实选题');
+  fireEvent.click(screen.getByRole('button', { name: '从材料库挑选' }));
+  expect(screen.getByLabelText('搜索材料')).toBeVisible();
   await waitFor(() => expect(parseInt((document.querySelector('.desk .frame') as HTMLElement).style.width, 10)).toBe(2000));
   expect(zoomText()).toBe('100%');
 });
@@ -1983,6 +1985,14 @@ it('专注写作在原稿光标插入手记，分段保留来源和结构，交�
   </QueryClientProvider>);
   const field = await screen.findByRole('textbox', { name: '正文第 1 段' }) as HTMLTextAreaElement;
   expect(screen.queryByText('检查面板')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '图文' }));
+  expect(screen.getByRole('complementary', { name: '运营稿图文' })).toBeVisible();
+  expect(field).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '标题' }));
+  expect(screen.getByRole('complementary', { name: '备选标题' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '前三行' }));
+  expect(screen.getByText('前三行预览')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '写作' }));
   fireEvent.select(field, { target: { selectionStart: 3, selectionEnd: 3 } });
   fireEvent.keyDown(field, { key: 'k', ctrlKey: true });
   const insert = screen.getByRole('button', { name: '插入手记' });
@@ -1999,7 +2009,7 @@ it('专注写作在原稿光标插入手记，分段保留来源和结构，交�
   expect(saved.canvas).toEqual(current.revision.document.canvas);
   expect(saved.paragraphSteps).toEqual(saved.paragraphs.map(p => ({ paragraphId: p.id, step: 'scene' })));
   expect(saved.derivedSources.map(row => row.target)).toEqual(saved.paragraphs.map(p => ({ kind: 'paragraph', paragraphId: p.id })));
-  fireEvent.click(screen.getByRole('button', { name: '交付 →' }));
+  fireEvent.click(screen.getByRole('button', { name: '检查与复制 →' }));
   expect(await screen.findByText('检查面板')).toBeInTheDocument();
   expect(screen.getByLabelText('正文第 1 段')).toHaveValue('甲😀我的手记');
   fireEvent.click(screen.getByRole('button', { name: '专注写作' }));

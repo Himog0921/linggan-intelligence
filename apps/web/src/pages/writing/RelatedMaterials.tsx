@@ -1,3 +1,4 @@
+import { Frame } from '../insights/Notes';
 import { useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
@@ -10,7 +11,7 @@ import { pickKey, type ExpressionRef, type Material, type Plan, type Resolved } 
 import { displayLimits, materialLabel, slotLabel } from './presentation';
 import styles from './Writing.module.css';
 
-export type Candidate = { material: Material; source?: Resolved; pin?: ExpressionRef; historical?: boolean };
+export type Candidate = { cover?: string | null; material: Material; source?: Resolved; pin?: ExpressionRef; historical?: boolean };
 
 function candidateLabel(candidate: Candidate) {
   return candidate.source?.title || materialLabel(candidate.material);
@@ -24,6 +25,9 @@ export function CandidateSummary({ candidate }: { candidate: Candidate }) {
     <p><strong>{candidateLabel(candidate)}</strong>{material.slot && ' · ' + slotLabel[material.slot]}{reference && ' · 只作参考'}</p>
     {historical && <p>同一片段有新修订。确认替换后会核对该修订的内容及使用限制。</p>}
     {source?.text && !reference && <blockquote className={styles.quote}>{source.text}</blockquote>}
+    {!reference && source?.context && source.context !== source.text && <details>
+      <summary>原话上下文</summary><p>{source.context}</p>
+    </details>}
     {source?.editorial_use && <p>{source.editorial_use}</p>}
     {source?.limits && <p className={styles.status}>{displayLimits(source.limits)}</p>}
   </>;
@@ -41,12 +45,15 @@ export function RelatedMaterials({ plan, onPick, replacing }: {
       if (kind === 'quotes') {
         const result = await readMaterialPage({ domain: plan.domain_ref },
           { field: '', q: '', counter: false, bookmarked: bookmarks }, pageParam, signal);
-        return { next: result.next, items: result.items.flatMap(item => item.quotes.map(quote => fromQuote(item, quote))) };
+        return { next: result.next, items: result.items.flatMap(item => item.quotes.map((quote): Candidate => fromQuote(item, quote))) };
       }
       const query = new URLSearchParams({ view: 'all', featured: 'false' });
       if (bookmarks) query.set('bookmarked', 'true');
       const result = await readWorks(queryOf(query, plan.domain_ref), pageParam, signal);
-      return { next: result.next, items: result.notes.flatMap(note => fromWork(note, plan.domain_ref) ?? []) };
+      return { next: result.next, items: result.notes.flatMap(note => {
+        const candidate = fromWork(note, plan.domain_ref);
+        return candidate ? [{ ...candidate, cover: note.cover }] : [];
+      }) };
     },
     initialPageParam: null as string | null, getNextPageParam: page => page.next,
     enabled: mode !== null, gcTime: 0, retry: false,
@@ -78,6 +85,7 @@ export function RelatedMaterials({ plan, onPick, replacing }: {
         </p>
         : <p>这里暂无可选材料。</p>)}
       <ul className={styles.materialList}>{available.map(candidate => <li className={styles.card} key={candidate.material.id}>
+        {candidate.cover && <div className={styles.cover}><Frame url={candidate.cover} alt="" /></div>}
         <CandidateSummary candidate={candidate}/>
         <ActionButton size="compact" onClick={() => onPick(candidate)}>{replacing ? '比较这项材料' : '加入备选'}</ActionButton>
       </li>)}</ul>

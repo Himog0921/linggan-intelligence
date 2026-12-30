@@ -2,7 +2,7 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { humanMoment } from '../../shared/formatting';
 import { newImagePage as newPage } from './imagePageFactory';
 import { ActionButton } from '../../shared/ActionButton';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AssetRecord, Citation, ExportRecord, ImagePage, Revision, WorkDocument } from './workbenchModel';
 import { ExportWorkflow, exportPackageUrl, exportPageUrl } from './exportWorkflow';
 import type { ExportProgress, ExportTransport } from './exportWorkflow';
@@ -14,6 +14,7 @@ import { SelectField } from '../../shared/SelectField';
 export type ImagePagesStep = 'cover' | 'inner' | 'export';
 interface Props {
   step?: ImagePagesStep;
+  handoff?: ReactNode;
   onStepChange?: (step: 'body' | ImagePagesStep) => void;
   onOpenSource?: (excerptId: string) => void;
   document: WorkDocument;
@@ -126,7 +127,6 @@ export function ImagePages(props: Props) {
       if (!documentValue.title.trim()) issues.push('补上笔记标题');
       if (!documentValue.paragraphs.some(item => item.text.trim())) issues.push('补上正文内容');
       if (!documentValue.pages.some(item => item.kind === 'cover')) issues.push('添加封面');
-      if (!documentValue.pages.length) issues.push('添加图页');
       for (const item of documentValue.pages) {
         try {
           const result = await renderPage(item, {signal: controller.signal,
@@ -292,6 +292,9 @@ export function ImagePages(props: Props) {
     const excerpt = documentValue.excerpts.find(item => item.id === (use.excerptId ?? canvas?.excerptId));
     return excerpt ? [{use, excerpt, canvas}] : [];
   }).filter((item,index,items) => items.findIndex(value => value.excerpt.id === item.excerpt.id) === index) : [];
+  const needsCover = !documentValue.pages.some(item => item.kind === 'cover');
+  const showStrip = !!page && (props.step === 'inner' || !props.step);
+  const handoff = <div className={styles.handoff}>{props.handoff}</div>;
   const exportActions = <>
     <ActionButton busy={busy} variant="primary" disabled={locked || exportUnconfirmed || !props.onSave || !props.exportTransport || !documentValue.accountRef || !documentValue.pages.length || (showingExport && (currentValidation === null || currentValidation.length > 0))}
       onClick={() => { void runExport('new'); }}>保存并生成图文包</ActionButton>
@@ -311,18 +314,35 @@ export function ImagePages(props: Props) {
     {pendingUpload && <ActionButton disabled={locked} onClick={() => { void upload(pendingUpload.file, pendingUpload.pageId); }}>核实并重试原图片上传</ActionButton>}
     {message && <p role="status" className={styles.note}>{lastGeneratedDocument && JSON.stringify(lastGeneratedDocument) !== JSON.stringify(documentValue) ? "作品有新编辑，当前版本尚未导出。历史图文包保留原内容。" : message}</p>}
     {showingExport ? <>
-      <div className={styles.exportHeading}><h2>最后看一遍。</h2><p>共 {documentValue.pages.length} 张图片 · 点击放大检查</p></div>
+      {!needsCover && handoff}
+      {documentValue.pages.length > 0 && <div className={styles.exportHeading}><h2>整组预览</h2><p>共 {documentValue.pages.length} 张图片 · 点击放大检查</p></div>}
       <div className={styles.exportLayout}>
-        <div className={styles.previewGrid}>{documentValue.pages.map((item,index) => <div key={item.id} className={styles.previewItem}>
+        <div>
+          {needsCover && <div className={styles.empty}>
+            <h3>这篇运营稿还没有封面</h3>
+            {handoff}
+            <p>制作封面后可以预览整组图片。只需要文字时，回正文检查并复制。</p>
+            <div className={styles.actions}>
+              <ActionButton variant="primary" disabled={locked || (!props.onStepChange && documentValue.pages.length >= 30)}
+                onClick={() => {
+                  setAllPreview(false);
+                  if (props.onStepChange) props.onStepChange('cover');
+                  else addPage('cover');
+                }}>制作封面</ActionButton>
+              {props.onStepChange && <ActionButton onClick={() => props.onStepChange?.('body')}>回正文检查与复制</ActionButton>}
+            </div>
+          </div>}
+          <div className={styles.previewGrid}>{documentValue.pages.map((item,index) => <div key={item.id} className={styles.previewItem}>
           <button className={styles.previewButton} onClick={() => setInspectionId(item.id)} aria-label={`放大${LABELS[item.kind]}：${item.title || '尚未填写'}`}>
             <CanvasPreview page={item} workId={workId} compact/>
             <span className={styles.previewLabel}>{String(index + 1).padStart(2,'0')} · {LABELS[item.kind]} <span><IntelligenceIcon name="zoom-in" size={16}/> 放大</span></span>
           </button>
           <ActionButton variant="quiet" onClick={() => { setSelectedId(item.id); setAllPreview(false); props.onStepChange?.(item.kind === 'cover' ? 'cover' : 'inner'); }}>编辑此页</ActionButton>
         </div>)}</div>
+        </div>
         <aside className={styles.exportPanel}>
           <section><h3>笔记正文</h3><div className={styles.exportCopy}><strong>{documentValue.title || '尚未填写标题'}</strong><p>{documentValue.paragraphs.map(item => item.text).join('\n\n')}</p>{documentValue.tags.length > 0 && <p>{documentValue.tags.map(tag => `#${tag}`).join(' ')}</p>}</div>
-            <ActionButton disabled={!props.onStepChange} onClick={() => props.onStepChange?.('body')}>前往正文检查与复制</ActionButton>
+            {!needsCover && <ActionButton disabled={!props.onStepChange} onClick={() => props.onStepChange?.('body')}>前往正文检查与复制</ActionButton>}
           </section>
           <section><h3>导出前检查</h3>{currentValidation === null ? <p className={styles.note} role="status">正在检查字体、图片与文字画幅…</p> : currentValidation.length ? currentValidation.map(issue => <p key={issue} className={styles.error}>{issue}</p>) : <>
             <p className={styles.check}>✓ 标题与正文已填写</p><p className={styles.check}>✓ {documentValue.pages.length} 张图片完整，文字未溢出</p></>}
@@ -331,15 +351,22 @@ export function ImagePages(props: Props) {
         </aside>
       </div>
     </> : <>
-      {(props.step === 'inner' || !props.step) && <div className={styles.stripHeading}><span>封面之后的 {documentValue.pages.filter(item => item.kind !== 'cover').length} 张内页</span><span>点击切换，调整顺序</span></div>}
-      {(props.step === 'inner' || !props.step) && <nav aria-label="图页顺序" className={styles.pageTabs}>{editablePages.map(item => {
+      {page && handoff}
+      {showStrip && <div className={styles.stripHeading}><span>封面之后的 {documentValue.pages.filter(item => item.kind !== 'cover').length} 张内页</span><span>点击切换，调整顺序</span></div>}
+      {showStrip && <nav aria-label="图页顺序" className={styles.pageTabs}>{editablePages.map(item => {
         const index = documentValue.pages.indexOf(item);
         return <button key={item.id} aria-current={item.id === selected ? 'page' : undefined} onClick={() => { setSelectedId(item.id); setTitleProposal(null); setSplit(null); }}>
           <CanvasPreview page={item} workId={workId} compact/>
           <span>{String(index + 1).padStart(2, '0')} {LABELS[item.kind]} · {item.title || '尚未填写'}{bodyChanges.some(change => change.pageId === item.id) ? ' · 正文已更新' : ''}</span>
         </button>;
       })}<button className={styles.addThumb} disabled={locked || documentValue.pages.length >= 30} onClick={() => addPage('opinion')}><span className={styles.plus}>＋</span>添加内页</button></nav>}
-      {!page ? <div className={styles.empty}><p>{props.step === 'cover' ? '从一个标题开始制作封面。' : '添加内页，展开这一篇的表达。'}</p><ActionButton disabled={locked} variant="primary" onClick={() => addPage(props.step === 'cover' ? 'cover' : 'opinion')}>{props.step === 'cover' ? '添加封面' : '添加内页'}</ActionButton></div> : <div className={styles.editorLayout}>
+      {!page ? <div className={styles.empty}>
+        <h3>{props.step === 'cover' ? '为这篇运营稿制作封面' : '这篇运营稿还没有内页'}</h3>
+        {handoff}
+        <p>{props.step === 'cover' ? '可以沿用正文标题，也可以为封面另写一句。' : '从一张观点页开始，也可以改成原声或步骤。'}</p>
+        <ActionButton disabled={locked || documentValue.pages.length >= 30} variant="primary"
+          onClick={() => addPage(props.step === 'cover' ? 'cover' : 'opinion')}>{props.step === 'cover' ? '添加封面' : '添加内页'}</ActionButton>
+      </div> : <div className={styles.editorLayout}>
         <div className={styles.controls}>
           <fieldset disabled={locked}>
             <legend>{page.kind === 'cover' ? '封面' : `第 ${editablePages.indexOf(page) + 1} 张内页`}</legend>

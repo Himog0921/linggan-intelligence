@@ -24,6 +24,7 @@ export function WritingMethods({ memberRef, domain, role, onDirty, onPending, on
   const navigate = useNavigate();
   const assets = useWritingAssets(memberRef, domain);
   const saved = assets.items.flatMap(asset => asset.kind === 'method' ? [asset.value] : []);
+  const [creating, setCreating] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
   const [name, setName] = useState('');
   const [chosen, setChosen] = useState<Guide>();
@@ -120,7 +121,13 @@ export function WritingMethods({ memberRef, domain, role, onDirty, onPending, on
   }
 
   return <div className={css.root}>
-    <p>写法只在标题下提示段落顺序，预览和交付会自动隐藏。</p>
+    <div className={css.heading}>
+      <p>写法只在标题下提示段落顺序，预览和交付会自动隐藏。</p>
+      {!onApply && !chosen && <ActionButton variant="outline" size="compact" disabled={busy}
+        aria-expanded={creating} onClick={() => setCreating(value => !value)}>
+        {creating ? '收起编辑' : composing ? '继续编辑写法' : '新增写法'}
+      </ActionButton>}
+    </div>
     {assets.isPending && <p role="status">正在读取个人写法…</p>}
     {assets.error && <InlineNotice tone="error" action={<ActionButton size="compact" onClick={assets.retry}>重新读取</ActionButton>}>
       个人写法暂时无法读取。
@@ -142,16 +149,16 @@ export function WritingMethods({ memberRef, domain, role, onDirty, onPending, on
           setChosen(undefined); setRequest(undefined); setTitle(''); setError(''); onDirty?.(false);
         }}>取消</ActionButton>}
     </form>}
-    <div className={onApply ? undefined : css.split}>
+    <div className={creating && !chosen ? css.split : undefined}>
       <div>
         {saved.map(item => row(item, '个人写法', true))}
         {row(start, '起步结构')}
         {reviewed?.map((t, i) => row({ name: t.labels?.name || '样板 ' + (i + 1), steps: t.steps }, '已核准 · ' + (i + 1)))}
         {role === 'admin' && templates.isError && <p>样板暂时无法读取，仍可使用起步结构。</p>}
       </div>
-      {!onApply && !chosen && <form className={css.compose} onSubmit={e => { e.preventDefault(); void save(); }}>
+      {creating && !chosen && <form className={css.compose} onSubmit={e => { e.preventDefault(); void save(); }}>
         <strong>存一套自己的写法</strong>
-        <input aria-label="写法名称" placeholder="给这个顺序起个名字" disabled={busy} maxLength={40} value={name}
+        <input autoFocus aria-label="写法名称" placeholder="给这个顺序起个名字" disabled={busy} maxLength={40} value={name}
           onChange={e => change(steps, e.target.value)} />
         <div className={css.steps}>{(Object.keys(stepNames) as Step[]).map(step =>
           <ActionButton size="compact" variant="outline" key={step} disabled={busy || steps.length >= maxSteps}

@@ -93,6 +93,7 @@ export function FactCardLibrary() {
   const set = (key: FieldKey, value: string) => setDraft(current => current ? { ...current, [key]: value } : current);
   const viewValue = (key: FieldKey) => key === 'allowed' ? (card?.allowedNames ?? []).join('、')
     : key === 'banned' ? (card?.bannedNames ?? []).join('、') : card?.[key] ?? '';
+  const missing = GROUPS.flatMap(group => group.fields.filter(key => !viewValue(key).trim()).map(key => FIELD_LABEL[key]));
   const head = <div className={`product-head${editing ? ' editing' : ''}`}>
     <div className="product-heading">
       <h1 className="product-title">{editing && draft ? draft.name.trim() || '未填写产品名称' : card?.name ?? '未填写产品名称'}</h1>
@@ -111,8 +112,11 @@ export function FactCardLibrary() {
   </div>;
   const body = <>
     {head}
-    {GROUPS.map(group => <section key={group.label} className="product-group" aria-label={group.label}>
-      <dl>{group.fields.filter(key => editing || key !== 'name').map(key => {
+    {card && !editing && missing.length > 0 && <p className={styles.hint}>
+      未填写 · {missing.join('、')}
+    </p>}
+    {GROUPS.filter(group => editing || group.fields.some(key => key !== 'name' && viewValue(key).trim())).map(group => <section key={group.label} className="product-group" aria-label={group.label}>
+      <dl>{group.fields.filter(key => editing || (key !== 'name' && viewValue(key).trim())).map(key => {
         const id = `prod-${key}`;
         const value = editing ? draft?.[key] ?? '' : viewValue(key);
         const lined = key === 'name' || key === 'allowed' || key === 'banned';
@@ -123,7 +127,7 @@ export function FactCardLibrary() {
               ? <input id={id} className="input" value={value} required={key === 'name'} disabled={busy} maxLength={2000}
                 placeholder={key === 'name' ? '例如：3V1 家庭干预陪跑' : '多个叫法用顿号分隔'} onChange={event => set(key, event.target.value)} />
               : <textarea id={id} className="input" rows={2} value={value} disabled={busy} maxLength={2000} onChange={event => set(key, event.target.value)} />
-            : <p className={`product-text${value.trim() ? '' : ' empty'}`}>{value.trim() || '未填写'}</p>}</dd>
+            : <p className="product-text">{value.trim()}</p>}</dd>
         </div>;
       })}</dl>
     </section>)}

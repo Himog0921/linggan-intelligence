@@ -6,8 +6,8 @@ export interface PickerAccount { ref: string; name: string }
  * The account of the draft, in the editor head (the demo's account button). The name is a button: it opens the accounts of
  * the domain with a search, so a draft that has none yet can be given one right where it is written.
  */
-export function AccountPicker({ accounts, value, mark, name, onPick }: {
-  accounts: PickerAccount[]; value: string | null; mark: string; name: string; onPick: (ref: string | null) => void;
+export function AccountPicker({ accounts, value, mark, name, onPick, clearable = true }: {
+  accounts: PickerAccount[]; clearable?: boolean; value: string | null; mark: string; name: string; onPick: (ref: string | null) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -29,7 +29,7 @@ export function AccountPicker({ accounts, value, mark, name, onPick }: {
   return <span className="acc-pick" ref={root} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); close(); } }}>
     <button ref={trigger} type="button" className="acc-btn" aria-haspopup="true" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`写作账号：${name}`}
       onClick={() => { setQuery(''); setOpen(current => !current); }}>
-      <span className="avatar">{mark}</span>{name}
+      <span className="avatar">{mark}</span><span className="acc-name" title={name}>{name}</span>
     </button>
     {open ? <div className="acc-panel" id={id} role="group" aria-label="选择写作账号">
       <div className="find">
@@ -42,7 +42,7 @@ export function AccountPicker({ accounts, value, mark, name, onPick }: {
         : <div className="acc-picks">
           {shown.map(account => <button key={account.ref} type="button" aria-pressed={account.ref === value} onClick={() => pick(account.ref)}>{account.name}</button>)}
         </div>}
-      {value ? <button type="button" className="btn quiet sub" onClick={() => pick(null)}>不指定账号</button> : null}
+      {clearable && value ? <button type="button" className="btn quiet sub" onClick={() => pick(null)}>不指定账号</button> : null}
     </div> : null}
   </span>;
 }

@@ -57,6 +57,7 @@ it('filters samples and retries a version edit with the same request', async () 
   vi.mocked(api.listTemplates).mockResolvedValue([template, { ...template, code: 'YB-0002', status: 'ok' }]);
   vi.mocked(api.reviseTemplate).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ template: { ...template, revision: 2 }, replayed: true });
   wrap(<StructuralTemplateLibrary domainRef={work} onPendingChange={() => {}} />);
+  await screen.findByRole('combobox', { name: '样板状态' });
   chooseOption('样板状态', '待审核');
   fireEvent.click(await screen.findByRole('button', { name: /YB-0001/ }));
   expect(screen.queryByRole('button', { name: /YB-0002/ })).not.toBeInTheDocument();
@@ -144,4 +145,11 @@ it('retains unsaved name and tags when a search excludes the selection and histo
   await screen.findByRole('button', { name: '重新读取样板' });
   expect(screen.getByRole('textbox', { name: '样板标签' })).toHaveValue('未保存标签');
   expect(screen.getByRole('button', { name: '保存新版本' })).toBeDisabled();
+});
+
+it('样板库为空时直接引导选择运营稿，避免显示无用的筛选', async () => {
+  vi.mocked(api.listTemplates).mockResolvedValue([]);
+  wrap(<StructuralTemplateLibrary domainRef={work} onPendingChange={() => {}} />);
+  expect(await screen.findByRole('link', { name: /去选择运营稿/ })).toHaveAttribute('href', '/ops/creation?domain=' + work + '&section=works');
+  expect(screen.queryByRole('combobox', { name: '样板状态' })).toBeNull();
 });

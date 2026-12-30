@@ -19,6 +19,5 @@
   color: var(--lgi-muted);
   font-size: var(--lgi-text-label);
 }
-@media (max-width: 640px) {
-  .detail { display: none; }
-}
+.cover { aspect-ratio:3/4; width:min(100%, calc(3 * var(--lgi-space-24))); margin:auto; }
+.origin { text-decoration:none; text-shadow:none; white-space:nowrap; }

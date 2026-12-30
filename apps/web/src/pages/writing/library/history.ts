@@ -4,6 +4,8 @@ import { detail } from '../../insights/api';
 import { readDraft, type Workspace } from '../../workbench/memberWorkbenchApi';
 import { listWorks, readWork } from '../../workbench/workbenchApi';
 import { getPlan, listPlans } from '../api';
+import { useHandoffs } from '../handoffHistory';
+import { resolveClips } from './workClips';
 import { compactTitle, publicationLines } from './extracts';
 import { historyItems, sceneTerms, workItems, type LibraryItem } from './model';
 import { creationPublicationHref, readPublication, readPublications, type Publication } from './publications';
@@ -16,6 +18,7 @@ export function publicationItems(row: Publication, domain: string): LibraryItem[
     label: heading ? '已发布 · 标题' : '已发布 · 正文', text, title: label, referenceOnly: true,
     context: [row.account?.name, row.publisher, row.businessDate].filter(Boolean).join(' · '),
     href: creationPublicationHref(domain, row.ref),
+    images: row.cover?.available && !row.cover.previous ? ['/ops/covers/' + encodeURIComponent(row.ref)] : undefined,
   }));
 }
 
@@ -38,7 +41,7 @@ export async function draftItems(domain: string, ref: string, admin: boolean, si
     }] : []);
 }
 
-async function readSource(source: string, domain: string, admin: boolean, signal: AbortSignal) {
+async function readSource(source: string, domain: string, admin: boolean, signal: AbortSignal, refs: string[]) {
   const [kind, ref, version] = source.split(':');
   if (!ref) return [];
   if (kind === 'plan') {
@@ -52,7 +55,10 @@ async function readSource(source: string, domain: string, admin: boolean, signal
   }
   if (kind === 'work' && version) {
     const note = await detail(ref, version, signal, domain);
-    if (note.ref === ref && note.evaluation === version && note.domain === domain && !note.own) return workItems(note, domain);
+    if (note.ref === ref && note.evaluation === version && note.domain === domain && !note.own) {
+      const lines = workItems(note, domain);
+      return [...lines, ...resolveClips(note, lines, refs)];
+    }
   }
   return [];
 }
@@ -70,6 +76,9 @@ type HistoryScope = {
 };
 
 export function useHistory({ key, domain, owner, enabled, discover, admin, works, planId, workId, pins, topic, publication }: HistoryScope) {
+  const { receipts } = useHandoffs(owner, domain, enabled && discover);
+  const origin = (work: string) => receipts.find(row => row.work === work)?.plan;
+  const editing = planId || (workId && origin(workId));
   const [current, open] = useState('');
   const [limit, setLimit] = useState({ plan: 3, draft: 3 });
   const [visited, setVisited] = useState<string[]>([]);
@@ -97,11 +106,11 @@ export function useHistory({ key, domain, owner, enabled, discover, admin, works
     ? publications.data.pages.flatMap(p => p.items.flatMap(row => row.ref === publication ? [] : publicationItems(row, domain))) : [],
   [publications.data, publications.isSuccess, publication, domain]);
   const choices = plans.isSuccess ? plans.data.pages.flatMap(p => p.items
-    .filter(item => item.plan_ref !== planId && item.domain_ref === domain)) : [];
+    .filter(item => item.plan_ref !== editing && item.domain_ref === domain)) : [];
   const drafts = (admin ? (operations.isSuccess ? operations.data : []).filter(item =>
     item.domainRef === domain && item.listSummary?.state !== 'legacy_reference_unavailable' &&
     item.listSummary?.hasBody !== false) : works.filter(item => !item.sourceWithdrawn))
-    .filter(item => item.workId !== workId);
+    .filter(item => item.workId !== workId && (!editing || origin(item.workId) !== editing));
   const options = [
     ...choices.map(plan => ({ value: 'plan:' + plan.plan_ref, label: compactTitle(plan.title) || '未命名写案' })),
     ...drafts.map(work => ({ value: 'draft:' + work.workId, label: '运营稿 · ' + (compactTitle(work.title) || '未命名稿件') })),
@@ -119,8 +128,8 @@ export function useHistory({ key, domain, owner, enabled, discover, admin, works
   const sources = [...new Set([...visited, ...recent, ...saved.map(sourceKey)])]
     .filter(value => value !== 'plan:' + planId && value !== 'draft:' + workId);
   const entries = useQueries({ queries: sources.map(source => ({
-    ...queryDefaults, enabled, queryKey: [...key, 'source', source],
-    queryFn: ({ signal }: { signal: AbortSignal }) => readSource(source, domain, admin, signal),
+    ...queryDefaults, enabled, queryKey: [...key, 'source', source, source.startsWith('work:') && pins.filter(id => id.startsWith(source + ':') && id.includes('.'))],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readSource(source, domain, admin, signal, pins),
   })) });
   const problem = entries.find(q => q.error)?.error;
   function channel(group: string) {
@@ -148,7 +157,8 @@ export function useHistory({ key, domain, owner, enabled, discover, admin, works
     };
   }
   return {
-    plans, channel, operations, publications, current, original, publication,
+    replacements: entries.flatMap((q, index) => q.isSuccess && /^(plan|draft):/.test(sources[index]!) ? q.data : []),
+    origin, editing, plans, channel, operations, publications, current, original, publication,
     originalAvailable: !!originalItems.length,
     items: [...originalItems, ...entries.flatMap((q, i) => q.isSuccess
       ? q.data.filter(item => recent.includes(sources[i]!) || visited.includes(sources[i]!) || pins.includes(item.id)) : []), ...published],

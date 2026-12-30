@@ -118,6 +118,14 @@ const choose = async (trigger, choice) => {
 };
 // The visible name of the fixture account, as the 所属账号 dropdown lists it.
 const fixtureAccountName = async () => (await creationJson(`/accounts?domainRef=${domainRef}`)).items.find(item => item.accountRef === accountRef).accountName;
+async function selectIdentityAccount(name) {
+  const identity = page.getByRole('region', { name: '账号身份' });
+  await identity.getByRole('button', { name: /^写作账号：/ }).click();
+  const picker = identity.getByRole('group', { name: '选择写作账号' });
+  await picker.getByRole('textbox', { name: '搜索账号' }).fill(name);
+  await picker.getByRole('button', { name, exact: true }).click();
+  await identity.getByRole('button', { name: '写作账号：' + name, exact: true }).waitFor();
+}
 const bridgeSentence = '我也是示例营里的家长，和孩子一起慢慢练。';
 async function step(name, run) {
   try { await run(); report.steps.push({name,result:'PASS'}); console.log(`PASS ${name}`); }
@@ -355,7 +363,11 @@ try {
     await area.getByRole('button',{name:'预览带入正文标题'}).click();await area.getByRole('button',{name:'确认带入标题'}).click();
     await area.getByLabel('副标题').fill('先开始两分钟');await area.getByRole('button',{name:/留白大字/}).click();
     await area.getByRole('button',{name:'配色：鼠尾草绿',exact:true}).click();await choose(area.getByRole('combobox',{name:'图页文字对齐',exact:true}),'居中');
-    await assertWholeEditPreview();await screenshot('workbench-1440-cover');await stage('内页');assert.equal(await area.getAttribute('data-step'),'inner');await area.getByRole('navigation',{name:'图页顺序'}).getByRole('button',{name:/添加内页/}).click();
+    await assertWholeEditPreview();await screenshot('workbench-1440-cover');await stage('内页');assert.equal(await area.getAttribute('data-step'),'inner');const firstInner = area.getByRole('button', { name: /添加内页/ });
+    await firstInner.waitFor();
+    assert.equal(await firstInner.count(), 1, 'one add action when there are no inner pages');
+    await firstInner.click();
+    await area.getByRole('navigation', { name: '图页顺序' }).waitFor();
     const definitions=[['观点','把开始缩小','先把练习本放到桌上。'],['原声','听见真实困难','困难常常在第一步。'],['步骤','今天可以这样做','放好练习本。'],['观点','给家庭留出缓冲','允许短暂停顿。']];
     for(const [index,[kind,title,body]] of definitions.entries()){if(index)await area.getByRole('button',{name:`添加${kind}页`,exact:true}).click();await area.getByLabel('图页标题').fill(title);await area.getByLabel(kind==='步骤'?'步骤 1':'文案 1',{exact:true}).fill(body);}
     const dataUrl=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=640;canvas.height=400;const ctx=canvas.getContext('2d');ctx.fillStyle='#d8e6ca';ctx.fillRect(0,0,640,400);ctx.fillStyle='#42683f';ctx.fillRect(80,50,220,300);ctx.fillStyle='#e4b24b';ctx.beginPath();ctx.arc(450,200,100,0,Math.PI*2);ctx.fill();return canvas.toDataURL('image/png');});
@@ -513,7 +525,7 @@ try {
     await page.goto(`${origin}/ops/creation?domain=${domainRef}&section=assets`);
     const kinds=page.getByRole('navigation',{name:'资产类型'});
     await page.getByRole('navigation',{name:'资产类型'}).getByRole('button',{name:'账号身份'}).click();
-    await page.getByRole('region',{name:'账号身份'}).getByRole('group',{name:'账号'}).getByRole('button').filter({hasText:mine.accountName}).click();
+    await selectIdentityAccount(mine.accountName);
     const identity=page.getByRole('form',{name:`${mine.accountName} · 账号身份`});
     await identity.getByLabel('陪跑营学员家长',{exact:true}).check({force:true});await identity.getByLabel('已写明',{exact:true}).check({force:true});
     await identity.getByRole('button',{name:'保存',exact:true}).click();
@@ -622,7 +634,7 @@ try {
     const mine=(await creationJson(`/accounts?domainRef=${domainRef}`)).items.find(item=>item.accountRef===accountRef);
     await page.goto(`${origin}/ops/creation?domain=${domainRef}&section=assets`);
     await page.getByRole('navigation',{name:'资产类型'}).getByRole('button',{name:'账号身份'}).click();
-    await page.getByRole('region',{name:'账号身份'}).getByRole('group',{name:'账号'}).getByRole('button').filter({hasText:mine.accountName}).click();
+    await selectIdentityAccount(mine.accountName);
     const identity=page.getByRole('form',{name:`${mine.accountName} · 账号身份`});
     await identity.getByRole('radiogroup',{name:'背后有没有真人'}).getByLabel('有',{exact:true}).check({force:true});
     await identity.getByLabel('真人的角色（如“妈妈”“老师”）').fill('妈妈');

@@ -100,6 +100,8 @@ it('从原作进入该作品的相关选题并返回，列表使用有范围的�
   fireEvent.click(await within(original).findByRole('button', { name: '查看相关选题' }));
   expect(await screen.findByRole('heading', { name: '这篇作品的相关选题' })).toBeVisible();
   expect(await screen.findByText('评论独立发现')).toBeVisible();
+  expect(screen.getByRole('list', { name: '读者原话预览' })).toHaveTextContent(proof.quote);
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索已读选题' }), { target: { value: '作业' } });
   fireEvent.click(await screen.findByRole('button', { name: decision }));
   expect(await screen.findByRole('heading', { name: decision, level: 2 })).toHaveFocus();
   expect(send.mock.calls.some(([url]) => {
@@ -430,4 +432,19 @@ it('同一作品三条发言只算一个支持来源，两篇表达参考不计�
   expect(await screen.findByText('待用 2 份')).toBeVisible();
   expect(send.mock.calls.some(([url]) => url.includes('writing-plans'))).toBe(false);
   expect(send.mock.calls.filter(([url]) => url === '/api/insights/work-summaries')).toHaveLength(1);
+});
+
+it('同一原声只显示一次，能展开另一条记录并核对各自的出处', async () => {
+  const same = { ...proof, evidence_ref: ref(96), source_version: '源版本二' };
+  mount('&topics=true&topic=' + topic, url => {
+    if (url.startsWith('/api/insights/topics/' + topic)) return json({ ...detail, evidence: [proof, same] });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '回查证据' }));
+  const readers = within(await screen.findByRole('region', { name: '读者怎么说' }));
+  expect(readers.getAllByText(proof.quote).filter(mark => !mark.closest('details'))).toHaveLength(1);
+  expect(readers.getByText('源版本一')).not.toBeVisible();
+  fireEvent.click(readers.getByText('同句另有 1 条记录'));
+  expect(readers.getAllByText(proof.quote)[1]).toBeVisible();
+  fireEvent.click(readers.getAllByText('核对出处')[1]!);
+  expect(readers.getByText('源版本二')).toBeVisible();
 });

@@ -53,10 +53,8 @@
   background: var(--lgi-canvas-low);
 }
 @media (min-width: 851px) {
+  .side[data-paired='true'] { width: min(48vw, calc(9 * var(--lgi-space-24))); }
   .side[data-wide='true'] { width: 58vw; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .side { transition: width 180ms ease-out; }
 }
 @media (max-width: 1100px) {
   .bar { grid-template-columns: 1fr auto auto; }

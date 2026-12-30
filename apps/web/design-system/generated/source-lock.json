@@ -1,5 +1,5 @@
 {
-  "fingerprint": "867adc456445b2e44a0f9d0216f48bbd9a9cecce6a8a320726522e0086fca18c",
+  "fingerprint": "bdd416a28a7968563fc25dc999b81216f3c65c282a0164ce8b96cdc7cea95da7",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -503,19 +503,19 @@
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
-      "sha256": "38dc28919281fe57b6e841fe47ebd8ff253d4fe36991627c7f174c2309e7fa54"
+      "sha256": "a7bf66e2d3fba95a2abee7cc955645fb570cf28481953a17da0721d13b378e3e"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.tsx",
-      "sha256": "fadc4650dc90770d373668b3a6ebe7dc04aa499ef098adf4964f58136771fa1b"
+      "sha256": "27d62522c74c5cfbcd0301e042eec7bee8fdc116318f47e831985a368dd7bd62"
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "dab85d2ae8982426c057020f0b561b731ea9a3e340f3e46ab8320343219f97e7"
+      "sha256": "6ca9b94fbcd4700524d420861f91caf7d5dbe1e592950c5dbfde4c7aa6ab2d23"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "7899518d40cc00c1b03646f8f4c0b272bdb883c8f2b929c090de912d4a9d3275"
+      "sha256": "fc44a0dd744b2f980b77a438f18fec361fbc2f035828635aedb72e19fb9ed80a"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "5c90a631d523455824547a4718dff085b98f593859ac308914b5e83000a7141d"
+      "sha256": "73ea8600525f02c0b677e134d0d9b4c1a8938107699fdfe76c96f2ca04a76f45"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

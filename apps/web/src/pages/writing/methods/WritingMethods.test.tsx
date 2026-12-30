@@ -81,6 +81,8 @@ it('个人写法保存失败时完整保留名字和重复步骤，重试后阻�
   vi.mocked(getWritingAssets).mockResolvedValue([]);
   vi.mocked(changeWritingAssets).mockRejectedValueOnce(failure).mockResolvedValueOnce([method]);
   show();
+  expect(screen.queryByLabelText('写法名称')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '新增写法' }));
   const name = screen.getByLabelText('写法名称');
   fireEvent.change(name, { target: { value: ' 亲历开头 ' } });
   for (const step of ['经历', '行动', '行动']) fireEvent.click(screen.getByRole('button', { name: step }));

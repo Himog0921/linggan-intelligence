@@ -11,10 +11,11 @@ type SavedDraft = {
   account: Pick<Account, 'ref' | 'name' | 'platform'> | null;
 };
 
-export function CreationPublicationButton({ workId, domainRef, disabled, saveCurrent, onRegistered }: {
+export function CreationPublicationButton({ workId, domainRef, disabled, saveCurrent, onRegistered, existingVersion = false }: {
   workId: string;
   domainRef: string;
   disabled?: boolean;
+  existingVersion?: boolean;
   saveCurrent: () => Promise<SavedDraft>;
   onRegistered?: () => void;
 }) {
@@ -51,11 +52,12 @@ export function CreationPublicationButton({ workId, domainRef, disabled, saveCur
     </ActionButton>
     {message ? <span role="status">{message}</span> : null}
     {publicationRef ? <Link to={creationPublicationHref(domainRef, publicationRef)}>查看发布记录</Link> : null}
-    {confirming ? <OpsConfirmDialog title="从稿件登记发布" confirmLabel="保存稿件并继续" onCancel={() => setConfirming(false)} onConfirm={() => {
+    {confirming ? <OpsConfirmDialog title="从稿件登记发布" confirmLabel={existingVersion ? '用已保存版本打开登记表' : '保存版本并打开登记表'} onCancel={() => setConfirming(false)} onConfirm={() => {
       setConfirming(false);
       if (!disabled) void open();
     }}>
-      继续后会先保存当前稿件版本，再打开发布登记表。发布记录将在你填好链接和日期并提交后创建。
+      {existingVersion ? '沿用稿件已保存的版本，不会新建版本。' : '先保存当前稿件版本，再打开发布登记表。'}
+      填好链接和日期并提交后，才会创建发布记录。
     </OpsConfirmDialog> : null}
     {draft?.account ? <NativePublicationDialog
       accounts={[draft.account]}

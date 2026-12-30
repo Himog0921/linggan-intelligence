@@ -1,3 +1,4 @@
+import { Highlights } from '../library/Highlights';
 import { useState } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { WritingDialog } from '../WritingDialogs';
@@ -39,7 +40,7 @@ function match(items: EvidenceItem[], queries: Record<string, string>, title: st
 }
 
 export function Outline({ onApply, onClose }: { onApply: (bindings: Binding[]) => void; onClose: () => void }) {
-  const { draft, paragraphs, library, notes } = useEvidence();
+  const { draft, paragraphs, library, notes, fields } = useEvidence();
   const [original] = useState(paragraphs);
   const [queries, setQueries] = useState(() => Object.fromEntries(paragraphs.map(p => [p.id, p.text])));
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -58,7 +59,7 @@ export function Outline({ onApply, onClose }: { onApply: (bindings: Binding[]) =
       !paragraphs.length ? <p>先在正文写下粗纲，每段一个想法。</p> : !rows ? <>
         <p className={styles.hint}>每段可写多行检索意图。这里的调整只用于匹配，保留原稿和原有分段。</p>
         {paragraphs.map(p => <label className={styles.query} key={p.id}>第 {numbers.get(p.id)} 段
-          <textarea rows={2} value={queries[p.id]} onChange={event => setQueries({ ...queries, [p.id]: event.target.value })}
+          <textarea rows={2} value={queries[p.id]} onFocus={() => fields.current.get(p.id)?.scrollIntoView?.({ block: 'center' })} onChange={event => setQueries({ ...queries, [p.id]: event.target.value })}
             placeholder="想补一个现场，还是找一条反例？" />
         </label>)}
         <ActionButton variant="primary" disabled={!Object.values(queries).some(s => s.trim()) || library.readerLoading}
@@ -82,7 +83,7 @@ export function Outline({ onApply, onClose }: { onApply: (bindings: Binding[]) =
           {row.pool.slice(0, row.count).map(id => {
             const source = sources.get(id);
             return source ? <div className={styles.detail} key={id} data-skip={row.skip}>
-              <blockquote>{source.text}</blockquote>
+              <blockquote><Highlights text={source.text} marks={['时间数字', '动作转折', '追问']} /></blockquote>
               <details><summary>{source.label} · {source.title}</summary>
                 <p>{source.context || '没有更多可读的上下文。'}</p>
               </details>

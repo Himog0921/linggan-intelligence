@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { splitParagraph } from './manuscriptFlow';
 import { formatCountBoundary } from '../../shared/formatting';
 import { ActionButton } from '../../shared/ActionButton';
@@ -14,19 +15,28 @@ import { ReviewPanel } from './review/ReviewPanel';
 import { draftLines } from './review/draftLines';
 const STEP_OPTIONS = [{ value: '', label: '标步骤' }, ...Object.entries(stepNames).map(([key, name]) => ({ value: key, label: name }))];
 
-function ReviewEntry({ draft, isComposing, pendingInput }: {
+interface ReviewRail {
+  container: HTMLElement | null;
+  open: boolean;
+  toggle: (open: boolean) => void;
+}
+
+function ReviewEntry({ draft, isComposing, pendingInput, rail }: {
+  rail?: ReviewRail;
   draft: WorkDocument;
   isComposing: () => boolean;
   pendingInput: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [inline, setInline] = useState(false);
+  const open = rail?.open ?? inline;
+  const setOpen = rail?.toggle ?? setInline;
   const [pageHint, setPageHint] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
   function close() {
     setOpen(false);
     setPageHint('');
     const button = trigger.current;
-    if (button?.parentElement?.contains(button.ownerDocument.activeElement)) button.focus();
+    if (button && (rail?.container ?? button.parentElement)?.contains(button.ownerDocument.activeElement)) button.focus();
   }
   function locate(anchor: string) {
     if (pendingInput || isComposing()) return;
@@ -42,18 +52,19 @@ function ReviewEntry({ draft, isComposing, pendingInput }: {
     }
   }
   const pageNumber = draft.pages.filter(page => page.kind !== 'cover').findIndex(page => 'page:' + page.id === pageHint) + 1;
+  const panel = open && <>
+      <ReviewPanel lines={draftLines(draft)} onLocate={locate} onClose={close} />
+      {pageHint === 'cover-details' && <span className="aux" role="status">请打开「封面」，核对副标题和图中文字。</span>}
+      {pageNumber > 0 && <span className="aux" role="status">请打开「内页」，在第 {formatCountBoundary(pageNumber).display} 张内页核对这句原文。</span>}
+  </>;
   return <>
     <ActionButton data-review-toggle="" ref={trigger} variant="quiet" size="compact" aria-expanded={open}
       disabled={pendingInput} onClick={() => {
         if (isComposing()) return;
         if (open) close();
-        else setOpen(true);
+        else { setPageHint(''); setOpen(true); }
       }}>发布前审稿</ActionButton>
-    {open && <>
-      <ReviewPanel lines={draftLines(draft)} onLocate={locate} onClose={close} />
-      {pageHint === 'cover-details' && <span className="aux" role="status">请打开「封面」，核对副标题和图中文字。</span>}
-      {pageNumber > 0 && <span className="aux" role="status">请打开「内页」，在第 {formatCountBoundary(pageNumber).display} 张内页核对这句原文。</span>}
-    </>}
+    {open && (rail?.container ? createPortal(panel, rail.container) : panel)}
   </>;
 }
 
@@ -71,6 +82,7 @@ export function ManuscriptEditor({
   accountName,
   accounts,
   accountChip,
+  reviewRail,
   edMeta,
   ideas = [], ideaState = 'success', onOpenAnchor = () => {}, draftInputs, onDraftInputs, titleNotes, coverActions, coverCandidates, noteCandidates, noteTitleActions, footer, tools, related, publication,
 }: {
@@ -98,6 +110,7 @@ export function ManuscriptEditor({
   footer?: ReactNode;
   tools?: ReactNode;
   accountChip?: ReactNode;
+  reviewRail?: ReviewRail;
   edMeta?: ReactNode;
   related?: ReactNode;
   /** The recovery card of a published draft; sits first in the body, as in the demo. */
@@ -162,7 +175,7 @@ export function ManuscriptEditor({
       {edMeta}
       <span className="grow" />
       {tools}
-      <ReviewEntry key={workId} draft={document} isComposing={isComposing} pendingInput={bodyInput !== null} />
+      <ReviewEntry key={workId} rail={reviewRail} draft={document} isComposing={isComposing} pendingInput={bodyInput !== null} />
     </div>
     <div className="ed-scroll">
       <div className="ed-inner">
@@ -175,7 +188,7 @@ export function ManuscriptEditor({
               <CoverCanvas page={cover} workId={workId} quiet />
               <span className="cover-tag">{document.coverAi === true ? 'AI 作图' : document.coverAi === false ? '实拍' : '来源未记录'}</span>
             </button> : <button type="button" className="cover empty" onClick={onCover} aria-label="设置封面"><span className="cover-title">设置封面</span></button>}
-            <div className="cover-actions"><ActionButton variant="quiet" onClick={onCover}>{cover?.assetId ? '换一张底图' : '设置封面'}</ActionButton></div>
+            {cover && <div className="cover-actions"><ActionButton variant="quiet" onClick={onCover}>{cover.assetId ? '换一张底图' : '设置封面'}</ActionButton></div>}
           </div>
           <div className="cover-fields">
             <div>

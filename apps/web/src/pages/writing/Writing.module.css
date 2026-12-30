@@ -75,6 +75,7 @@
 .slot { display: flex; align-items: center; gap: var(--lgi-space-2); }
 .slot select { width: auto; max-width: 100%; }
 .dialog {
+  border-radius: var(--lgi-radius-md);
   color: var(--lgi-ink);
   border: var(--lgi-action-border-width) solid var(--lgi-hairline);
   background: var(--lgi-canvas);
@@ -84,7 +85,7 @@
   max-height: calc(100dvh - var(--lgi-space-8));
   overflow: auto;
 }
-.dialog::backdrop { background: var(--lgi-canvas-glass); }
+.dialog::backdrop { backdrop-filter: blur(var(--lgi-space-1)); background: var(--lgi-canvas-glass); }
 .dialog h2 { font-size: var(--lgi-text-section); margin: 0; }
 .dialogBody { display: grid; gap: var(--lgi-space-3); margin-block-start: var(--lgi-space-3); }
 .dialogBody p { margin: 0; overflow-wrap: anywhere; }
@@ -98,3 +99,7 @@
   .tabs { gap: var(--lgi-space-1); }
   .status { margin-inline-start: auto; }
 }
+
+.cover { float:inline-start; margin-inline-end:var(--lgi-space-4); width:var(--lgi-space-24); }
+.cover > span { display:block; width:100%; aspect-ratio:3 / 4; overflow:hidden; }
+.cover img { width:100%; height:100%; object-fit:cover; border-radius:var(--lgi-radius-sm); }

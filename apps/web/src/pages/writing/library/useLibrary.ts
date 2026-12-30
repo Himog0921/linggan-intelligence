@@ -6,6 +6,7 @@ import { queryOf } from '../../insights/model';
 import { bookmarkMaterial, readMaterial, readMaterialPage } from '../../insights/materialsApi';
 import { readAccountAssets, readWorkspace } from '../../workbench/memberWorkbenchApi';
 import type { Plan } from '../api';
+import { resolveClips } from './workClips';
 import { useHistory } from './history';
 import { usePocket } from './pocket';
 import { experienceItems, materialItems, mergeItems, readerItems, workItems, type LibraryItem } from './model';
@@ -53,7 +54,10 @@ function useSearch(key: string[], domain: string, enabled: boolean) {
   };
 }
 
-function useFeed(key: string[], domain: string, enabled: boolean) {
+function useFeed(key: string[], domain: string, enabled: boolean, refs: string[]) {
+  const [frame, setFrame] = useState(0);
+  const [selection, select] = useState('');
+  const [clips, setClips] = useState<string[]>([]);
   const [sort, setSort] = useState('event');
   const [index, setIndex] = useState(0);
   const [visited, setVisited] = useState<Note[]>([]);
@@ -77,13 +81,26 @@ function useFeed(key: string[], domain: string, enabled: boolean) {
       return { note: data, lines: referenceOnly ? [] : workItems(data, domain) };
     },
   })) });
+  const profiles = [...new Set(opened.map(note => note.ref))];
+  const voices = useQueries({ queries: profiles.map(profile => ({
+    queryKey: [...key, 'quotes', 'profile', profile], enabled, retry: false, gcTime: 0,
+    queryFn: ({ signal }: { signal: AbortSignal }) => readMaterialPage({ domain, profile },
+      { q: '', bookmarked: false, field: '', counter: false }, null, signal),
+  })) });
   function move(next: number) {
+    setFrame(0);
     setVisited(opened);
     setIndex(next);
   }
   return {
     works, sort, notes, index: current ? notes.indexOf(current) : 0, current, query: entries[0],
-    items: entries.flatMap(q => q.isSuccess ? q.data.lines : []), move,
+    items: entries.flatMap(q => q.isSuccess ? [...q.data.lines,
+      ...resolveClips(q.data.note, q.data.lines, [...refs, selection])] : []), move,
+    voices: voices.flatMap(q => q.isSuccess ? q.data.items.flatMap(readerItems) : []),
+    voicePage: voices[0], frame, setFrame, select, clips,
+    clip(id: string, saved: boolean) {
+      setClips(rows => saved ? [id, ...rows.filter(row => row !== id)] : rows.filter(row => row !== id));
+    },
     async nextPage() {
       const result = await works.fetchNextPage();
       if (result.isSuccess && result.data.pages.at(-1)?.notes.some(eligible)) move(notes.length);
@@ -93,7 +110,7 @@ function useFeed(key: string[], domain: string, enabled: boolean) {
 }
 
 export function useLibrary(draft: Plan | null, active = true, owner?: string, role = 'operator',
-  options?: { workId?: string; collection?: boolean; hideExperiences?: boolean; publication?: string | null }) {
+  options?: { workId?: string; collection?: boolean; hideExperiences?: boolean; publication?: string | null; focusAsset?: string }) {
   const client = useQueryClient();
   const domain = draft?.domain_ref ?? '';
   const plan = draft?.plan_ref ?? '';
@@ -101,11 +118,12 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const enabled = !!draft && active;
   const [feedOpened, openFeed] = useState(false);
   const [historyOpened, openHistory] = useState(false);
+  const [readersOpened, openReaders] = useState(false);
   const [accountId, setAccount] = useState('');
   const pocket = usePocket(owner, domain);
   const [usage] = useState(() => options?.collection && owner ? usageLinks(owner,domain) : undefined);
   const [pinned] = useState(() => owner && plan ? readNotes(noteKey(owner, plan)).map(note => note.sourceId) : []);
-  const readerPins = [...new Set(pinned.filter(id => id.startsWith('reader_quote:'))
+  const readerPins = [...new Set([...pinned, options?.focusAsset || ''].filter(id => id.startsWith('reader_quote:'))
     .map(id => id.split(':').slice(1, 3).join(':')))];
   const restored = useQueries({ queries: readerPins.map(id => ({
     queryKey: [...key, 'quotes', 'pinned', id], enabled, retry: false, gcTime: 0,
@@ -115,7 +133,7 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
       return readerItems(await readMaterial({ ref, revision, domain }, signal));
     },
   })) });
-  const readers = useReaders(key, domain, enabled && !options?.collection && !options?.workId, false);
+  const readers = useReaders(key, domain, enabled && !options?.collection && (!options?.workId || readersOpened || feedOpened), false);
   const bookmarks = useReaders(key, domain, enabled, true);
   const found = useSearch(key, domain, enabled);
   const workspace = useQuery({
@@ -128,11 +146,12 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
     queryKey: [...key, 'assets', account?.ref], enabled: enabled && !!account, retry: false, gcTime: 0,
     queryFn: ({ signal }) => readAccountAssets(account!.ref, signal),
   });
-  const feed = useFeed(key, domain, enabled && feedOpened);
+  const feed = useFeed(key, domain, enabled && feedOpened, [...pocket.refs, ...pinned]);
   const history = useHistory({
     key, domain, owner, enabled, admin: role === 'admin', discover: historyOpened || (!!owner && !options?.collection),
     works: workspace.isSuccess ? workspace.data.works : [], planId: plan, workId: options?.workId,
-    pins: [...pinned, ...pocket.refs], topic: draft?.title ?? '', publication: options?.publication,
+    pins: [...pinned, ...pocket.refs].filter(id => !id.startsWith('work:') || !feed.items.some(item => item.id === id)),
+    topic: draft?.title ?? '', publication: options?.publication,
   });
   const bookmark = useMutation({
     mutationFn: bookmarkMaterial,
@@ -141,12 +160,12 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const items = !draft ? [] : mergeItems([
     ...materialItems(draft),
     ...restored.flatMap(row => row.isSuccess ? row.data : []),
-    ...found.items,
+    ...found.items, ...feed.voices,
     ...[readers, bookmarks].flatMap(q => q.isSuccess ? q.data.pages.flatMap(p => p.items.flatMap(readerItems)) : []),
     ...(account && assets.isSuccess ? experienceItems(account, assets.data.experiences) : []),
     ...pocket.manual, ...history.items, ...feed.items,
   ]).map(item => {
-    const saved = pocket.refs.includes(item.id) ? { ...item, saved: true } : item;
+    const saved = pocket.refs.includes(item.id) ? { ...item, saved: true, held: item.held || feed.clips.includes(item.id) } : item;
     return usage?.has(item.id) ? { ...saved, lastUse: usage.get(item.id) } : saved;
   });
   const readerLoading = readers.isLoading || restored.some(row => row.isLoading) || !!found.current?.isLoading;
@@ -159,10 +178,14 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
     bookmarks, readers, found, search: found.search,
     topic: draft && [draft.title, readableParagraphs(draft)[0]?.text].filter(Boolean).join(' '),
     full: !!draft && draft.document.materials.length >= 64, feed, openFeed, history, openHistory, bookmark,
-    pocket,
+    pocket, openReaders,
+    replacements: history.replacements,
     save(item: LibraryItem) {
       if (item.reader) bookmark.mutate(item.reader);
       else void pocket.toggle(item.id);
+    },
+    async clip(item: LibraryItem) {
+      if (await pocket.toggle(item.id)) feed.clip(item.id, !item.saved);
     },
     remember: pocket.remember,
   };

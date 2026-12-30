@@ -1,4 +1,4 @@
-import { humanMoment } from '../../shared/formatting';
+import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { ActionButton } from "../../shared/ActionButton";
 import { FindField } from '../../shared/FindField';
 import { useState, type ReactNode } from "react";
@@ -7,6 +7,7 @@ import * as api from "./workbenchApi";
 import type { IdeaBoxSummary, WorkListSummary, WorkSummary } from "./workbenchModel";
 import { topicRows } from "./topicRows";
 import styles from "./WorkbenchPage.module.css";
+import topics from "./TopicLibrary.module.css";
 
 interface ResolvedSummary {
   angle: string;
@@ -106,6 +107,10 @@ export function TopicLibrary({
   });
   return (
     <>
+      {section === 'today' && <p className={topics.intro}>
+        <strong>运营选题</strong> 这里按选题归集运营稿。打开方案可继续编辑与交付，想从读者原话起稿可去
+        <a href={'/insights/discovery?' + new URLSearchParams({ ...(works[0] ? { domain_ref: works[0].domainRef } : {}), topics: 'true' })}>发现选题 ↗</a>。
+      </p>}
       <div className={styles.libraryToolbar}>
         <FindField value={query} onCommit={setQuery} label="搜索选题或角度" placeholder="选题名称、切入角度" trigger="debounce_250" trim={false} shortcut />
         {action}
@@ -155,39 +160,35 @@ export function TopicLibrary({
         </div>
       ) : null}
       {section === "today" ? (
-        <div className={styles.topicWall}>
+        <div className={topics.wall}>
           {rows.map(({ work, summary, loading, failed, legacy }, index) => {
             const linkedIdea = ideas.find(idea => idea.ideaRef === work.ideaRef);
             const ideaUnavailable = !!work.ideaRef && !linkedIdea;
             return (
               <button
-                className={styles.topicCard}
+                className={topics.card}
                 key={work.workId}
                 disabled={ideaUnavailable}
                 onClick={() => onOpen(work.workId)}
               >
-                <div className={styles.topicArt}>
-                  <small>{String(index + 1).padStart(2, "0")}</small>
-                  <strong>{work.title || "未命名选题"}</strong>
-                  {linkedIdea?.sourceWithdrawn ? <span className="aux">已撤回</span> : null}
-                </div>
-                <div className={styles.topicCopy}>
-                  <h2>
-                    {ideaUnavailable ? "选题信息暂不可用" : summary?.angle || (loading ? "读取方案中…" : "切入角度待确定")}
-                  </h2>
-                  <p>
-                    {ideaUnavailable ? "关联选题尚未读取" : summary?.outlinePreview.join(" / ") ||
-                      (legacy ? "历史引用无法安全读取，原稿已保留" : failed ? "方案读取失败，打开后重试" : "提纲待整理")}
-                  </p>
-                  <footer>
-                    <span>
-                      {summary
-                        ? `${summary.materialCount} 份本篇材料 · ${summary.materialPreparationState === "insufficient" ? "待补" : summary.hasMaterialPreparation ? "已准备" : "待核对"}`
-                        : "材料状态待读取"}
-                    </span>
-                    <span>查看方案 ↗</span>
-                  </footer>
-                </div>
+                <span className={topics.number}>{String(index + 1).padStart(2, '0')}</span>
+                <span className={topics.content}>
+                  <strong>{work.title || '未命名选题'}</strong>
+                  {linkedIdea?.sourceWithdrawn && <span>已撤回</span>}
+                  {summary?.angle && <span>{summary.angle}</span>}
+                  {summary && (summary.outlinePreview.length > 0 || summary.firstParagraphPreview || linkedIdea?.intent) &&
+                    <span className={topics.excerpt}>{summary.outlinePreview.join(' / ') || summary.firstParagraphPreview || linkedIdea?.intent}</span>}
+                  {!summary && <span>{ideaUnavailable ? '关联选题尚未读取' : loading ? '读取方案中…' :
+                    legacy ? '历史引用无法安全读取，原稿已保留' : failed ? '方案读取失败，打开后重试' : '材料状态待读取'}</span>}
+                </span>
+                <span className={topics.facts}>
+                  {summary && <>
+                    <span>{summary.hasBody ? formatCountBoundary(summary.wordCount).exact + ' 字' : '待创作'}</span>
+                    <span>{formatCountBoundary(summary.materialCount).exact} 份本篇材料 · {summary.materialPreparationState === 'insufficient' ? '待补' : summary.hasMaterialPreparation ? '已准备' : '待核对'}</span>
+                  </>}
+                  <span>{humanMoment(work.savedAt)}</span>
+                </span>
+                <span className={topics.open}>查看方案 ↗</span>
               </button>
             );
           })}
