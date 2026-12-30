@@ -29,6 +29,7 @@ pub(super) struct Previous {
     pub(super) attributed: BTreeSet<String>,
     pub(super) dependencies: Vec<Dependency>,
     pub(super) payload: Value,
+    ready: bool,
     unpreserved_dependencies: bool,
     pub(super) withdrawals: Option<Withdrawals>,
 }
@@ -203,6 +204,7 @@ pub(super) async fn current(
         unpreserved_dependencies: dependencies.len() != row.edges.len(),
         dependencies,
         payload: row.payload.clone(),
+        ready: row.state == "ready",
         withdrawals: None,
     };
     if previous.fully_preservable() && matches!(need.slot, "conclusion" | "construction") {
@@ -304,7 +306,48 @@ pub(in crate::insights::research) fn remember_work_withdrawals(prior: &Value, ne
 pub(super) enum Publication {
     Satisfied,
     Partial,
+    TextCompleteVisualPending,
+    SourceWithdrawn,
     Unverified,
+}
+
+impl Publication {
+    pub(super) fn for_projection(
+        slot: &str,
+        text_satisfied: bool,
+        ready: bool,
+        payload: &Value,
+        plan: &Plan,
+    ) -> Self {
+        if !matches!(slot, "conclusion" | "construction") {
+            return if text_satisfied {
+                Self::Satisfied
+            } else {
+                Self::Partial
+            };
+        }
+        if ready && text_satisfied {
+            return Self::Satisfied;
+        }
+        if has_withdrawal_gap(payload) {
+            return Self::SourceWithdrawn;
+        }
+        if slot == "construction"
+            && text_satisfied
+            && plan.has_material_or_visual_gap()
+            && payload["gap_codes"].as_array().is_none_or(|gaps| {
+                gaps.iter().all(|gap| {
+                    matches!(
+                        gap.as_str(),
+                        Some("missing_image" | "missing_material" | "insufficient_evidence")
+                    )
+                })
+            })
+        {
+            return Self::TextCompleteVisualPending;
+        }
+        Self::Partial
+    }
 }
 
 pub(super) async fn apply(
@@ -336,13 +379,19 @@ pub(super) async fn apply(
             need.slot,
         )
     };
-    let disposition = if satisfied {
-        Publication::Satisfied
-    } else {
-        Publication::Partial
-    };
     if !changed {
-        return Ok(disposition);
+        let ready = previous.ready
+            && !plan.has_material_or_visual_gap()
+            && previous.payload["gap_codes"]
+                .as_array()
+                .is_none_or(Vec::is_empty);
+        return Ok(Publication::for_projection(
+            need.slot,
+            satisfied,
+            ready,
+            &previous.payload,
+            plan,
+        ));
     }
     let withdrawals = previous
         .withdrawals
@@ -355,6 +404,7 @@ pub(super) async fn apply(
         satisfied,
         withdrawals,
     );
+    let disposition = Publication::for_projection(need.slot, satisfied, ready, &payload, plan);
     dependencies.sort();
     let revision = write_revision(
         db,
@@ -788,4 +838,54 @@ mod withdrawal_tests {
         let unknown = json!({"slot":"construction","fragments":[{"fragment_key":"core_construction"}],"gap_codes":["source_withdrawn"]});
         assert!(Withdrawals::current(&unknown, None).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn need_publication_distinguishes_text_completion_visual_work_and_withdrawal() {
+    let mut plan = Plan::default();
+    plan.missing_image = true;
+    let gap = json!({"gap_codes":["missing_image"]});
+    let visual = Publication::for_projection("construction", true, false, &gap, &plan);
+    assert_eq!(plan.status(visual), ("waiting", Some("missing_image")));
+    assert_eq!(
+        plan.publication_detail(visual)["text_satisfied_visual_pending"],
+        true
+    );
+    let not_proven = Publication::for_projection("construction", false, false, &gap, &plan);
+    assert!(
+        plan.publication_detail(not_proven)
+            .get("text_satisfied_visual_pending")
+            .is_none()
+    );
+    let withdrawn = Publication::for_projection(
+        "construction",
+        true,
+        false,
+        &json!({"gap_codes":["source_withdrawn"]}),
+        &plan,
+    );
+    assert_eq!(
+        plan.status(withdrawn),
+        ("waiting", Some("source_withdrawn"))
+    );
+    assert!(
+        plan.publication_detail(withdrawn)
+            .get("text_satisfied_visual_pending")
+            .is_none()
+    );
+    let cover = super::recipe::cover_question();
+    plan.questions.push(cover.clone());
+    plan.wait_for(&cover, "ai_prior_dispatch_unresolved");
+    assert_eq!(
+        plan.status(visual),
+        ("waiting", Some("ai_prior_dispatch_unresolved"))
+    );
+    assert!(
+        plan.publication_detail(visual)
+            .get("text_satisfied_visual_pending")
+            .is_none()
+    );
+    let expression = Publication::for_projection("expression", true, false, &gap, &plan);
+    assert_eq!(plan.status(expression), ("reused", None));
 }

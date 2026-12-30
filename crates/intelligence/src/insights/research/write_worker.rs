@@ -159,8 +159,10 @@ pub(in crate::insights::research) async fn fulfill_current(
             Some(_) => continue,
             None => expected,
         };
-        let bindings: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT n.need_ref,d.component_key,n.state
+        let bindings: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+            "SELECT n.need_ref,d.component_key,n.state,
+                (n.detail->'text_satisfied_visual_pending'='true'::jsonb
+                 AND n.reason IN ('missing_image','missing_material','dispatch_closed')) IS TRUE
              FROM insights_research_demand d JOIN insights_research_need n USING(need_ref)
              WHERE d.request_ref=$1 AND d.source_kind='member' AND d.source_ref=$1
                AND d.required AND d.state='active' AND n.profile_ref=$2 AND n.domain_ref=$3
@@ -178,10 +180,10 @@ pub(in crate::insights::research) async fn fulfill_current(
         }
         let blocks = read::member_blocks(&mut tx, profile, member).await?;
         let mut fulfilled = BTreeSet::new();
-        for (need, slot, state) in &bindings {
-            if !matches!(state.as_str(), "reused" | "available")
-                || !expected.contains(&slot.as_str())
-            {
+        for (need, slot, state, visual_pending) in &bindings {
+            let ready_for_member = matches!(state.as_str(), "reused" | "available")
+                || (*visual_pending && slot == "construction" && state == "waiting");
+            if !ready_for_member || !expected.contains(&slot.as_str()) {
                 continue;
             }
             let Some(block) = blocks.iter().find(|b| b["slot"] == *slot) else {

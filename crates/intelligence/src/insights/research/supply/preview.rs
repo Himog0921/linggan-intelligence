@@ -371,8 +371,7 @@ pub(in crate::insights::research) async fn apply_historical(
     if published == publish::Publication::Unverified || !published_here {
         return Ok(false);
     }
-    let (state, reason) = proof.plan.status(published);
-    super::status(&mut conn, need, state, reason, proof.plan.detail()).await?;
+    super::status_publication(&mut conn, need, &proof.plan, published).await?;
     Ok(true)
 }
 

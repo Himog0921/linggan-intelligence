@@ -13,13 +13,13 @@ use linggan_intelligence::insights::{
     advance,
     research::{
         direct_research::{ApplyReport, Preview, apply, preview},
-        write::{SourceChange, SourceChangeKind, recheck_source},
+        write::{SourceChange, SourceChangeKind, WriteOutcome, recheck_source},
     },
 };
 use serde_json::{Value, json};
 use setup::{
-    Head, NEW_BODY, Note, Proof, citation, construction, delivery, fragment, member, old_subject,
-    slot, subject,
+    BODY, Head, NEW_BODY, Note, Proof, citation, construction, delivery, fragment, member,
+    old_subject, slot, subject,
 };
 use uuid::Uuid;
 
@@ -71,12 +71,23 @@ async fn need_state(proof: &Proof, need: Uuid) -> (String, Option<String>, Value
         .unwrap()
 }
 
+async fn assert_waiting_for_cover(proof: &Proof, need: Uuid) {
+    let (state, reason, detail) = need_state(proof, need).await;
+    assert_eq!(
+        (state.as_str(), reason.as_deref()),
+        ("waiting", Some("missing_image"))
+    );
+    assert_eq!(detail["visual_gap"], "missing_image");
+    assert_eq!(detail["questions"], json!([]));
+}
+
 #[tokio::test]
 #[ignore = "requires disposable isolated PostgreSQL"]
 async fn direct_append_keeps_old_result_and_settles_only_satisfied_need() {
     let proof = Proof::new().await;
     let existing = proof.original("direct-existing").await;
     let fresh = proof.original("direct-fresh").await;
+    let request = proof.request_construction(&fresh).await;
     let model_call = old_subject(&proof, &existing).await;
     let old = proof.head(&existing, "conclusion").await.unwrap();
     let old_trace = proof.preserved_provenance(&old, "core_subject").await;
@@ -140,13 +151,8 @@ async fn direct_append_keeps_old_result_and_settles_only_satisfied_need() {
     assert_eq!(detail["questions"], json!([]));
     assert_eq!(built.state, "partial");
     assert_eq!(built.payload["gap_codes"], json!(["missing_image"]));
-    let (state, reason, detail) = need_state(&proof, reviewed.slots[1].need_ref).await;
-    assert_eq!(
-        (state.as_str(), reason.as_deref()),
-        ("waiting", Some("missing_image"))
-    );
-    assert_eq!(detail["visual_gap"], "missing_image");
-    assert_eq!(detail["questions"], json!([]));
+    let construction_need = reviewed.slots[1].need_ref;
+    assert_waiting_for_cover(&proof, construction_need).await;
     assert_eq!(proof.watermarks().await, watermarks);
 
     let counts = proof.research_rows().await;
@@ -164,6 +170,61 @@ async fn direct_append_keeps_old_result_and_settles_only_satisfied_need() {
     assert_eq!(replayed.slots[0].revision_ref, head.revision_ref);
     assert_eq!(replayed.slots[1].revision_ref, built.revision_ref);
     assert_eq!(proof.research_rows().await, counts);
+    assert_eq!(proof.watermarks().await, watermarks);
+
+    assert_reconciled_construction(&proof, &fresh, &built, construction_need, request).await;
+}
+
+async fn assert_reconciled_construction(
+    proof: &Proof,
+    note: &Note,
+    built: &Head,
+    need: Uuid,
+    request: Uuid,
+) {
+    let provenance = proof.preserved_provenance(built, "core_construction").await;
+    let dependencies = proof
+        .preserved_dependencies(built, "core_construction")
+        .await;
+    let mut watermarks = proof.watermarks().await;
+    assert_eq!(watermarks["fulfillment"], 0);
+    proof.reconcile(note, need).await;
+    let after = proof.head(note, "construction").await.unwrap();
+    assert_eq!(&after, built);
+    assert_eq!(
+        proof
+            .preserved_provenance(&after, "core_construction")
+            .await,
+        provenance
+    );
+    assert_eq!(
+        proof
+            .preserved_dependencies(&after, "core_construction")
+            .await,
+        dependencies
+    );
+    assert_waiting_for_cover(proof, need).await;
+
+    let fulfillment: (String, Uuid, Option<Uuid>, String, String) = sqlx::query_as(
+        "SELECT q.status,f.revision_ref,f.invocation_ref,f.basis,f.component_key
+         FROM insights_research_request q JOIN insights_research_fulfillment f USING(request_ref)
+         WHERE q.request_ref=$1",
+    )
+    .bind(request)
+    .fetch_one(proof.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        fulfillment,
+        (
+            "fulfilled".into(),
+            built.revision_ref,
+            None,
+            "existing".into(),
+            "construction".into()
+        )
+    );
+    watermarks["fulfillment"] = json!(1);
     assert_eq!(proof.watermarks().await, watermarks);
 }
 
@@ -436,6 +497,7 @@ async fn direct_append_revalidates_source_after_preview_and_recomputes_with_live
     );
     assert!(proof.head(&stale, "conclusion").await.is_none());
     assert_eq!(proof.research_rows().await, rows);
+    rejects_equivalent_old_evidence(&proof).await;
 
     let note = proof.original("direct-after-withdrawal").await;
     let input = manifest(&[slot(
@@ -481,6 +543,52 @@ async fn direct_append_revalidates_source_after_preview_and_recomputes_with_live
     recompute(&proof, &note).await;
 }
 
+async fn rejects_equivalent_old_evidence(proof: &Proof) {
+    let control = proof.original("direct-before-equivalent-source").await;
+    let note = proof.original("direct-equivalent-source").await;
+    let quote = "先看老师的通知";
+    let WriteOutcome::Accepted(old_evidence) = proof.register_body(&note, quote, "old").await
+    else {
+        panic!("the original accepted version must have a real evidence reference");
+    };
+    let material = proof.observe(&note, setup::TITLE, BODY).await;
+    assert_ne!(material, note.material);
+    let current = Note { material, ..note };
+    assert_eq!(
+        proof
+            .register_body(&current, quote, "same-text-recapture")
+            .await,
+        WriteOutcome::Unchanged(old_evidence),
+        "ordinary evidence reuse must preserve the existing equivalence rule",
+    );
+    let input = manifest(&[
+        slot(&control, "construction", None, &[construction(&control)]),
+        slot(&current, "conclusion", None, &[subject(&current)]),
+    ]);
+    let approved = review(proof, &input).await;
+    assert_eq!(approved.slots[1].work_ref, current.work);
+    let before = proof.research_rows().await;
+    let watermarks = proof.watermarks().await;
+    let first_need = approved.slots[0].need_ref;
+    let before_need = need_state(proof, first_need).await;
+    forbidden(
+        apply(
+            &proof.db,
+            proof.actor,
+            DOMAIN,
+            &input,
+            &approved.approval_sha256,
+        )
+        .await,
+        "direct_research_evidence_version_mismatch",
+    );
+    assert!(proof.head(&control, "construction").await.is_none());
+    assert!(proof.head(&current, "conclusion").await.is_none());
+    assert_eq!(need_state(proof, first_need).await, before_need);
+    assert_eq!(proof.research_rows().await, before);
+    assert_eq!(proof.watermarks().await, watermarks);
+}
+
 async fn delivery_evidence(proof: &Proof, head: &Head) -> Uuid {
     sqlx::query_scalar(
         "SELECT evidence_ref FROM insights_research_dependency
@@ -493,7 +601,7 @@ async fn delivery_evidence(proof: &Proof, head: &Head) -> Uuid {
 }
 
 async fn recompute(proof: &Proof, note: &Note) {
-    let replacement = proof.replace_body(note).await;
+    let replacement = proof.observe(note, setup::NEW_TITLE, NEW_BODY).await;
     advance(&proof.db, None).await.unwrap();
     proof.consume().await;
     let head = proof.head(note, "conclusion").await.unwrap();
@@ -504,7 +612,7 @@ async fn recompute(proof: &Proof, note: &Note) {
             "core_subject",
             "正文围绕新的教师通知及核对展开。",
             &[
-                citation("title", replacement, setup::TITLE, setup::TITLE),
+                citation("title", replacement, setup::NEW_TITLE, setup::NEW_TITLE),
                 citation("body", replacement, NEW_BODY, "先看老师的新通知"),
             ],
         ),

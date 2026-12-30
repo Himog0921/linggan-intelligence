@@ -202,9 +202,8 @@ pub(super) async fn resolve(
     tx.commit().await?;
 
     let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
-    let (state, reason) = plan.status(publication);
     let mut conn = db.pool().acquire().await?;
-    status(&mut conn, &need, state, reason, plan.detail()).await
+    status_publication(&mut conn, &need, &plan, publication).await
 }
 
 async fn resolve_candidates(
@@ -409,6 +408,23 @@ async fn consult_deep(
 
 pub(super) fn has_local_expression_input(title: &str) -> bool {
     !asset::title_quantities(title).is_empty()
+}
+
+async fn status_publication(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    plan: &Plan,
+    publication: publish::Publication,
+) -> sqlx::Result<()> {
+    let (state, reason) = plan.status(publication);
+    status(
+        conn,
+        need,
+        state,
+        reason,
+        plan.publication_detail(publication),
+    )
+    .await
 }
 
 async fn status(

@@ -96,6 +96,13 @@ pub(super) async fn append(
 ) -> sqlx::Result<Uuid> {
     let slot = reviewed.slot;
     let (payload, ready) = reviewed.projection();
+    let publication = publish::Publication::for_projection(
+        &slot.slot,
+        reviewed.satisfied,
+        ready,
+        &payload,
+        &reviewed.plan,
+    );
     let mut dependencies = reviewed.previous.dependencies.clone();
     for (fragment, citations) in slot.fragments.iter().zip(&reviewed.sources) {
         for spec in citations {
@@ -134,7 +141,7 @@ pub(super) async fn append(
         return Err(fail("direct_research_revision_rejected"));
     };
     trace(conn, reviewed, revision, event_key, approval).await?;
-    refresh_need(conn, reviewed, ready).await?;
+    refresh_need(conn, reviewed, publication).await?;
     Ok(revision)
 }
 
@@ -161,8 +168,12 @@ async fn register(
         semantic_digest: None,
         occurred_at: None,
     };
-    publish::accepted(write::accept_evidence(conn, &command, None).await?)
-        .ok_or_else(|| fail("direct_research_evidence_rejected"))
+    let evidence = publish::accepted(write::accept_evidence(conn, &command, None).await?)
+        .ok_or_else(|| fail("direct_research_evidence_rejected"))?;
+    if !write::evidence_matches(conn, evidence, spec).await? {
+        return Err(fail("direct_research_evidence_version_mismatch"));
+    }
+    Ok(evidence)
 }
 
 async fn trace(
@@ -202,20 +213,16 @@ async fn trace(
 async fn refresh_need(
     conn: &mut PgConnection,
     reviewed: &ReviewedSlot<'_>,
-    ready: bool,
+    publication: publish::Publication,
 ) -> sqlx::Result<()> {
-    let publication = if ready {
-        publish::Publication::Satisfied
-    } else {
-        publish::Publication::Partial
-    };
     let (state, reason) = reviewed.plan.status(publication);
     let mut detail = reviewed
         .need_detail
         .as_object()
         .cloned()
         .unwrap_or_default();
-    if let Value::Object(current) = reviewed.plan.detail() {
+    detail.remove("text_satisfied_visual_pending");
+    if let Value::Object(current) = reviewed.plan.publication_detail(publication) {
         detail.extend(current);
     }
     status(conn, &reviewed.need, state, reason, Value::Object(detail)).await

@@ -5,7 +5,10 @@ use linggan_intelligence::{
         advance,
         research::{
             schedule,
-            write::{PolicyCommand, WriteOutcome, observation_version, record_policy},
+            write::{
+                EvidenceCommand, PolicyCommand, SourceSpec, WriteOutcome, observation_version,
+                record_policy, register_evidence,
+            },
         },
     },
     research_text::content_hash,
@@ -15,6 +18,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub const TITLE: &str = "先核对今天的任务";
+pub const NEW_TITLE: &str = "先核对教师刚发的新通知";
 pub const BODY: &str = "🙂开头先看老师的通知。中间按科目列出待办。末尾核对交付时间。";
 pub const NEW_BODY: &str = "🙂开头先看老师的新通知。随后把第一项写进本子。最后勾掉已交的项目。";
 
@@ -73,7 +77,7 @@ impl Proof {
     }
 
     pub async fn original(&self, external: &'static str) -> Note {
-        let package = submit(&self.db, external, BODY, "2026-08-28T10:00:00Z").await;
+        let package = submit(&self.db, external, TITLE, BODY, "2026-08-28T10:00:00Z").await;
         let work = sqlx::query_scalar(
             "SELECT public_ref FROM linggan_material_content WHERE content_external_id=$1",
         )
@@ -119,8 +123,93 @@ impl Proof {
     }
 
     pub async fn replace_body(&self, note: &Note) -> Uuid {
-        let package = submit(&self.db, note.external, NEW_BODY, "2026-08-28T11:00:00Z").await;
+        self.observe(note, TITLE, NEW_BODY).await
+    }
+
+    pub async fn observe(&self, note: &Note, title: &str, body: &str) -> Uuid {
+        let package = submit(&self.db, note.external, title, body, "2026-08-28T11:00:00Z").await;
         material(&self.db, package).await
+    }
+
+    pub async fn register_body(&self, note: &Note, quote: &str, event: &str) -> WriteOutcome {
+        let exact = citation("body", note.material, BODY, quote);
+        register_evidence(
+            &self.db,
+            &EvidenceCommand {
+                event_key: format!("proof-body:{}:{event}", note.external),
+                actor_ref: self.actor,
+                source: SourceSpec {
+                    source_domain_ref: dossier::DOMAIN,
+                    content_public_ref: note.work,
+                    kind: "body".into(),
+                    stable_key: "body".into(),
+                    source_ref: note.material,
+                    source_version: exact["material_version"].as_str().unwrap().into(),
+                    raw_digest: exact["digest"].as_str().unwrap().into(),
+                    locator: json!({
+                        "source_table": "content_detail",
+                        "start": exact["start"],
+                        "end": exact["end"],
+                        "quote_digest": content_hash(quote),
+                    }),
+                },
+                semantic_digest: None,
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    pub async fn request_construction(&self, note: &Note) -> Uuid {
+        let reader = member(&self.db, "direct-append-reader@example.invalid", "admin").await;
+        let request: Uuid = sqlx::query_scalar(
+            "INSERT INTO insights_research_request(member_ref,profile_ref,evaluation_ref,requested_component)
+             SELECT $1,p.profile_ref,p.evaluation_ref,'construction' FROM insights_note_semantic_profile p
+             WHERE p.profile_ref=$2 RETURNING request_ref",
+        )
+        .bind(reader)
+        .bind(note.profile)
+        .fetch_one(self.db.pool())
+        .await
+        .unwrap();
+        self.consume().await;
+        let demand: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM insights_research_demand
+             WHERE request_ref=$1 AND component_key='construction' AND state='active' AND required)",
+        )
+        .bind(request)
+        .fetch_one(self.db.pool())
+        .await
+        .unwrap();
+        assert!(demand);
+        request
+    }
+
+    pub async fn reconcile(&self, note: &Note, need: Uuid) {
+        let change: Uuid = sqlx::query_scalar(
+            "INSERT INTO insights_research_change(source_kind,source_key,event_version,domain_ref,work_ref,profile_ref)
+             VALUES('reconcile',$2::uuid::text,'synthetic-supply-reentry',$1,$2,$3) RETURNING change_ref",
+        )
+        .bind(dossier::DOMAIN)
+        .bind(note.work)
+        .bind(note.profile)
+        .fetch_one(self.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule::tick_changes(&self.db, dossier::DOMAIN, &[change])
+                .await
+                .unwrap(),
+            1
+        );
+        let last_change: Uuid =
+            sqlx::query_scalar("SELECT last_change FROM insights_research_need WHERE need_ref=$1")
+                .bind(need)
+                .fetch_one(self.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(last_change, change);
     }
 
     pub async fn consume(&self) {
@@ -167,7 +256,8 @@ impl Proof {
              'receipt',(SELECT count(*) FROM insights_research_dispatch_receipt),
              'cost',(SELECT count(*) FROM insights_research_dispatch_cost),
              'need',(SELECT count(*) FROM insights_research_need),
-             'demand',(SELECT count(*) FROM insights_research_demand)
+             'demand',(SELECT count(*) FROM insights_research_demand),
+             'fulfillment',(SELECT count(*) FROM insights_research_fulfillment)
             )",
         )
         .fetch_one(self.db.pool())
@@ -225,13 +315,13 @@ pub async fn member(db: &Database, email: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-async fn submit(db: &Database, external: &str, body: &str, time: &str) -> Uuid {
+async fn submit(db: &Database, external: &str, title: &str, body: &str, time: &str) -> Uuid {
     dossier::fixture::submit_package_at(
         db,
         "content_detail",
         json!({"contentExternalId":external}),
         json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":external},
-            "payload":{"title":TITLE,"bodyText":body,"authorId":format!("synthetic-{external}"),
+            "payload":{"title":title,"bodyText":body,"authorId":format!("synthetic-{external}"),
             "likeCount":305,"collectCount":10,"commentCount":17}}),
         time,
     )

@@ -190,6 +190,23 @@ impl Plan {
         json!({"questions":questions,"visual_gap":gap,"text_gap":self.missing_text.then_some("missing_material"),"origins":self.origins})
     }
 
+    pub fn publication_detail(&self, publication: super::publish::Publication) -> Value {
+        let mut detail = self.detail();
+        if publication == super::publish::Publication::TextCompleteVisualPending {
+            let (state, reason) = self.status(publication);
+            let waiting_for_visual = match reason {
+                Some("missing_image") => self.missing_image,
+                Some("missing_material") => self.missing_text,
+                Some("dispatch_closed") => self.visual_pending(),
+                _ => false,
+            };
+            if state == "waiting" && waiting_for_visual && !self.needs_core() {
+                detail["text_satisfied_visual_pending"] = json!(true);
+            }
+        }
+        detail
+    }
+
     pub fn status(
         &self,
         publication: super::publish::Publication,
@@ -206,7 +223,8 @@ impl Plan {
             .values()
             .copied()
             .max_by_key(|reason| wait_priority(reason))
-            .or(self.core_gap);
+            .or(self.core_gap)
+            .or((publication == Publication::SourceWithdrawn).then_some("source_withdrawn"));
         let reason = match reason {
             Some(reason) => reason,
             None => {
@@ -226,6 +244,10 @@ impl Plan {
             "deep_attempt_finished" | "core_attempt_finished" => ("failed", Some(reason)),
             _ => ("waiting", Some(reason)),
         }
+    }
+
+    pub(super) fn has_material_or_visual_gap(&self) -> bool {
+        self.missing_image || self.missing_text || self.visual_pending()
     }
 
     pub fn visual_pending(&self) -> bool {
