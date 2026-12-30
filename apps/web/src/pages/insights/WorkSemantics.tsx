@@ -85,15 +85,15 @@ const reasons = {
 };
 const channels = { detail: '作品详情', discovery: '发现记录', ledger_report: '台账填报', ledger_import: '台账导入' };
 
-export function WorkBasis({ summary }: { summary?: WorkSummary | null }) {
+export function WorkBasis({ summary, showMarks = true }: { summary?: WorkSummary | null; showMarks?: boolean }) {
   if (!summary?.evaluation) return <p>待判定</p>;
   const { evaluation } = summary;
   const own = summary.identity === 'own';
   const metrics: MetricName[] = own ? ['views', 'ctr'] : ['likes', 'saves', 'comments'];
   const check = summary.commentCheck;
   return <div className={s.basis}>
-    <div className={s.basisMarks}><WorkMark summary={summary}/>{own && <WorkMark summary={summary} dimension="cover"/>}</div>
-    {own && evaluation.diagnosis && <p>{label(diagnoses, evaluation.diagnosis)}</p>}
+    {showMarks && <div className={s.basisMarks}><WorkMark summary={summary}/>{own && <WorkMark summary={summary} dimension="cover"/>}</div>}
+    {showMarks && own && evaluation.diagnosis && <p>{label(diagnoses, evaluation.diagnosis)}</p>}
     <p>判定于 <WorkMoment at={evaluation.evaluatedAt}/> · 规则版本 {evaluation.rule}</p>
     {evaluation.reasons.length > 0 && <ul>{[...new Set(evaluation.reasons.map(code => label(reasons, code, '判定原因待核。')))].map(text => <li key={text}>{text}</li>)}</ul>}
     <h4>采用的观测</h4>

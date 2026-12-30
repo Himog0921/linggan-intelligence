@@ -254,6 +254,8 @@ it('G3-09 keeps missing titles and unverified dates honest and skips Xiaohongshu
   const detail = await screen.findByRole('dialog', { name: '发布记录详情' });
   expect(within(detail).getByRole('heading', { name: '无标题发布记录' })).toBeVisible();
   expect(within(detail).getByText('真实正文句首')).toBeVisible();
+  expect(within(detail).getByText('发布日期待核。')).not.toBeVisible();
+  fireEvent.click(within(detail).getByText('判定与取材'));
   expect(within(detail).getByText('发布日期待核。')).toBeVisible();
   expect(detail.querySelector('time[datetime="2026-12-08"]')).toBeNull();
   fireEvent.click(within(detail).getByRole('button', { name: '关闭详情' }));
