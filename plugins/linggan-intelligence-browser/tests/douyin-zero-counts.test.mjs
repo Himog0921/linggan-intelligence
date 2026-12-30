@@ -111,3 +111,33 @@ test('scheduled Douyin readiness requires the target author and title or a visib
   video.getClientRects = () => [];
   assert.equal(douyinDetailReady(doc, '/video/' + id, id), false);
 });
+
+test('scheduled video can use the detail header before background playback starts', () => {
+  const id = '1234567890123456789';
+  const video = { videoWidth: 0, videoHeight: 0, getClientRects: () => [] };
+  const author = { href: 'https://www.douyin.com/user/Author', innerText: '作者' };
+  const title = { innerText: '视频标题' };
+  const detail = {
+    querySelector: selector => selector === '[data-e2e="detail-video-info"] h1' ? title : null,
+    querySelectorAll: selector => selector === '[data-e2e="user-info"] a[href*="/user/"]' ? [author] : [],
+  };
+  const doc = {
+    querySelector: selector => selector === '[data-e2e="video-detail"]' ? detail : null,
+    querySelectorAll: () => [video],
+  };
+  const ready = () => douyinDetailReady(doc, '/video/' + id, id);
+  assert.equal(ready(), true);
+  assert.equal(douyinDetailReady(doc, '/video/' + id + '0', id), false);
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  author.href = 'https://www.douyin.com/user/self';
+  assert.equal(ready(), false);
+  author.href = 'https://www.douyin.com/user/Author';
+  author.innerText = '';
+  assert.equal(ready(), false);
+  author.innerText = '作者';
+  title.innerText = '  ';
+  assert.equal(ready(), false);
+  // An unavailable page may still show a player and recommended works.
+  doc.querySelector = () => null;
+  assert.equal(ready(), false);
+});
