@@ -59,7 +59,7 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
   /** Which sidebar tab is showing, when the page wants to drive it (e.g. 找标题 in the editor). */
   view?: PanelView; onViewChange?: (view: PanelView) => void;
   /** Sidebar shortcuts: open the desk, open the placement dialog for a desk card, open the asset library on a tab. */
-  onGoDesk?: () => void; onPlaceCard?: (blockId: string) => void; onOpenAssets?: (kind: 'experience' | 'persona') => void;
+  onGoDesk?: () => void; onPlaceCard?: (blockId: string) => void; onOpenAssets?: (kind: 'experience') => void;
   /** Title generation as the page runs it; absent where the page has none (tests, read-only views). */
   titleTools?: TitleTools;
   sensitiveVisible?: boolean; withdrawalInvalidated?: boolean;

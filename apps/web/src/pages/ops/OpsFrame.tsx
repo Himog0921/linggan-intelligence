@@ -41,7 +41,7 @@ export function OpsFrame({
   manageTeam?: boolean;
   page?: string;
   dataPageKey?: string;
-  creationPageKey?: 'today' | 'works' | 'writing';
+  creationPageKey?: 'today' | 'works' | 'writing' | 'assets';
   onCreationPageSelect?: (page?: 'today' | 'works') => void;
   onNavigate?: (href: string) => void;
   children: ReactNode;
@@ -86,15 +86,15 @@ export function OpsFrame({
         },
         {
           id: 'creation-writing',
-          label: '我的写案',
+          label: '我的创作',
+          code: 'WORKS',
           ...entryLink(writingUrl(selectedDomain ? domain : '')),
         },
         {
-          id: 'creation-works',
-          label: '运营稿件',
-          code: 'WORKS',
-          ...entryLink('/ops/creation' + selectedDomain + (selectedDomain ? '&' : '?') + 'section=works',
-            onCreationPageSelect ? () => onCreationPageSelect('works') : undefined),
+          id: 'creation-assets',
+          label: '写作资产',
+          code: 'ASSETS',
+          ...entryLink('/ops/creation' + selectedDomain + (selectedDomain ? '&' : '?') + 'section=assets'),
         },
       ],
     },
@@ -105,9 +105,9 @@ export function OpsFrame({
       ...entryLink('/settings/team'),
     }] : []),
   ];
-  const activeId = section === 'team' ? 'team-permissions' : section === 'data' ? 'data-' + dataPageKey : 'creation-' + creationPageKey;
+  const activeId = section === 'team' ? 'team-permissions' : section === 'data' ? 'data-' + dataPageKey : 'creation-' + (creationPageKey === 'works' ? 'writing' : creationPageKey);
   const activeParentId = section === 'team' ? undefined : section === 'data' ? 'data' : 'creation';
-  const creationPageLabel = { today: '今日选题', works: '运营稿件', writing: '我的写案' }[creationPageKey];
+  const creationPageLabel = { today: '今日选题', works: '运营稿件', writing: '我的创作', assets: '写作资产' }[creationPageKey];
   const creationTrail = page
     ? ['运营', scope, '创作', creationPageLabel, page]
     : ['运营', scope, '创作', creationPageLabel];

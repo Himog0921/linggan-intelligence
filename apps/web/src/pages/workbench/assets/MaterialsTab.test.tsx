@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { newDocument, type CanvasBlock, type Excerpt, type WorkDocument } from '../workbenchModel';
 import * as api from './assetsApi';
 import * as stylesApi from './stylesApi';
-import type { AccountView, Experience, FactCardView, Identity, PersonaFact, Sentence } from './assetsModel';
+import type { AccountView, Experience, FactCardView, Identity, Sentence } from './assetsModel';
 import { MaterialsTab } from './MaterialsTab';
 
 vi.mock('./assetsApi', async importOriginal => ({ ...await importOriginal<typeof import('./assetsApi')>(), listExperiences: vi.fn(), listPersonaFacts: vi.fn(), listFactCards: vi.fn() }));
@@ -23,10 +23,6 @@ const sentence = (code: string, text: string): Sentence => ({
 const experience = (patch: Partial<Experience> = {}): Experience => ({
   id: '00000000-0000-4000-8000-0000000000e1', code: 'JL-0001', accountRef: ACCOUNT, currentPerson: true, state: 'confirmed', revision: 1,
   title: '一次小事', body: '那天我们慢慢来。', tags: null, origin: null, sendToModel: null, confirmedAt: 't', confirmedSubjectRole: '妈妈', ...patch,
-});
-const fact = (patch: Partial<PersonaFact> = {}): PersonaFact => ({
-  id: '00000000-0000-4000-8000-0000000000f1', accountRef: ACCOUNT, key: '年级', version: 1, currentRevision: 1, currentPerson: true, state: 'active',
-  text: '孩子现在三年级', source: 'manual', status: 'confirmed', confirmationMethod: null, ...patch,
 });
 const citation = { asOf: '2026-11-01T00:00:00Z', blockRef: 'b', sourceKind: 'note' as const, sourceRef: 's', workRef: null, field: 'body' as const, sourceVersion: 'v', start: 0, end: 4, textHash: 'h', location: null };
 const excerpt = (id: string, selectedText: string | null, sourceKind: 'note' | 'comment' = 'note'): Excerpt => ({ id, citation: { ...citation, sourceKind }, selectedText, textHash: 'h' });
@@ -169,20 +165,13 @@ describe('bridge sentences', () => {
 });
 
 describe('reference assets', () => {
-  it('folds persona facts with their status, product card, writing steps and the account style', async () => {
-    vi.mocked(api.listPersonaFacts).mockResolvedValue([fact(), fact({ id: 'f2', key: '确诊时间', text: null, status: 'missing' }), fact({ id: 'f3', text: '推断同校', status: 'inferred' }), fact({ id: 'f4', text: '旧真人', currentPerson: false }), fact({ id: 'f5', text: '已撤回', state: 'withdrawn' })]);
+  it('keeps product facts, writing steps and style without fetching persona facts', async () => {
     vi.mocked(api.listFactCards).mockResolvedValue([factCard()]);
     vi.mocked(stylesApi.listStyles).mockResolvedValue([{ code: 'FG-0001', accountRef: ACCOUNT, revision: 1, name: '她本人的原声', sourceNote: '', structure: [], rhythm: ['短句'], wording: ['口语'], skip: [], savedAt: 't' }]);
     const handlers = show({ document: doc({ paragraphSteps: [{ paragraphId: 'p', step: 'opening' }, { paragraphId: 'q', step: 'ending' }] }) });
-    expect(await screen.findByText('人设事实 · 3 条')).toBeVisible();
-    expect(screen.getByText('孩子现在三年级')).toBeInTheDocument();
-    expect(screen.getByText('确诊时间')).toBeInTheDocument();
-    expect(screen.getByText('缺')).toBeInTheDocument();
-    expect(screen.getByText('待确认')).toBeInTheDocument();
-    expect(screen.queryByText('旧真人')).toBeNull();
-    expect(screen.queryByText('已撤回')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '去补充' }));
-    expect(handlers.onOpenAssets).toHaveBeenCalledWith('persona');
+    expect(screen.queryByText(/人设事实/)).toBeNull();
+    expect(handlers.onOpenAssets).not.toHaveBeenCalled();
+    expect(api.listPersonaFacts).not.toHaveBeenCalled();
     expect(screen.getByText('写法步骤 · 已用 2/7')).toBeVisible();
     expect([...document.querySelectorAll('.arc span.on')].map(node => node.textContent)).toEqual(['开头', '收尾']);
     expect(await screen.findByText('正文可用：示例营、示例课')).toBeInTheDocument();

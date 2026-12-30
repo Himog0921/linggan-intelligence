@@ -14,7 +14,7 @@ vi.mock('./assetsApi', async importOriginal => {
   return {
     ...original, listAccounts: vi.fn(), putIdentity: vi.fn(), listFactCards: vi.fn(), saveFactCard: vi.fn(), confirmFactCard: vi.fn(),
     listSentences: vi.fn(), createSentence: vi.fn(), editSentence: vi.fn(), reviewSentence: vi.fn(), checkSentence: vi.fn(),
-    listPersonaFacts: vi.fn(), personaHistory: vi.fn(),
+    listExperiences: vi.fn(), listPersonaFacts: vi.fn(), personaHistory: vi.fn(),
   };
 });
 vi.mock('./stylesApi', async importOriginal => ({ ...await importOriginal<typeof import('./stylesApi')>(), listStyles: vi.fn() }));
@@ -40,17 +40,21 @@ const sentence = (patch: Partial<Sentence> = {}): Sentence => ({
   entryFindings: [], usedCount: 3, savedAt: 't', savedBy: 'local_machine', ...patch,
 });
 
-function show() {
+function show(initialKind?: 'identity') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><AssetsLibrary domainRef={DOMAIN} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><AssetsLibrary domainRef={DOMAIN} initialKind={initialKind} /></QueryClientProvider>);
 }
-const open = (name: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+const open = (name: string) => {
+  if (name === '产品事实卡' || name === '衔接句') fireEvent.click(screen.getByRole('button', { name: '产品与衔接' }));
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+};
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.listAccounts).mockResolvedValue([]);
   vi.mocked(api.listFactCards).mockResolvedValue([]);
   vi.mocked(api.listSentences).mockResolvedValue([]);
+  vi.mocked(api.listExperiences).mockResolvedValue([]);
   vi.mocked(api.listPersonaFacts).mockResolvedValue([]);
   vi.mocked(api.personaHistory).mockResolvedValue([]);
   vi.mocked(stylesApi.listStyles).mockResolvedValue([]);
@@ -58,12 +62,23 @@ beforeEach(() => {
   vi.mocked(api.checkSentence).mockResolvedValue({ rulesetVersion: 'v', blocked: false, findings: [], notRun: [] });
 });
 
+it('默认展示经历，账号身份单独维护，不再展示或请求人设事实', async () => {
+  vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号')]);
+  show();
+  expect(screen.getByRole('button', {name:'经历'})).toHaveAttribute('aria-pressed','true');
+  open('账号身份');
+  expect(await screen.findByRole('form', {name:'甲号 · 账号身份'})).toBeVisible();
+  expect(screen.queryByText(/人设事实|补充事实/)).toBeNull();
+  expect(api.listPersonaFacts).not.toHaveBeenCalled();
+  expect(api.personaHistory).not.toHaveBeenCalled();
+});
+
 describe('账号身份', () => {
   it('requires the author to distinguish a role correction from a replacement', async () => {
     const current = identity({ hasRealPerson: true, hasKnownPerson: true, backingPersonRole: '妈妈', bioDisclosesRelation: true });
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: current })]);
     vi.mocked(api.putIdentity).mockResolvedValue({ identity: identity({ revision: 3, hasRealPerson: true, hasKnownPerson: true, backingPersonRole: '爸爸' }), replayed: false });
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     const form = await screen.findByRole('form', { name: '甲号 · 账号身份' });
     fireEvent.change(within(form).getByLabelText(/真人的角色/), { target: { value: '爸爸' } });
@@ -77,7 +92,7 @@ describe('账号身份', () => {
     const current = identity({ hasRealPerson: true, hasKnownPerson: true, backingPersonRole: '妈妈', bioDisclosesRelation: true });
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: current })]);
     vi.mocked(api.putIdentity).mockResolvedValue({ identity: identity({ revision: 3, hasRealPerson: true, hasKnownPerson: true, backingPersonRole: '妈妈' }), replayed: false });
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     const form = await screen.findByRole('form', { name: '甲号 · 账号身份' });
     fireEvent.click(within(form).getByLabelText('更换了真人'));
@@ -96,7 +111,7 @@ describe('账号身份', () => {
     vi.mocked(api.listAccounts).mockResolvedValue([
       account(A1, '甲号', { identity: identity({ bioDisclosesRelation: true }), operatorName: '小王' }), account(A2, '乙号'),
     ]);
-    show();
+    show('identity');
     expect(await screen.findByText('陪跑营学员家长 · 简介已写明 · 负责：小王')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /乙号/ }));
     expect(await screen.findByText('还没填写')).toBeInTheDocument();
@@ -109,7 +124,7 @@ describe('账号身份', () => {
   it('saves a new revision from the latest one and keeps unanswered questions unknown', async () => {
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: identity() })]);
     vi.mocked(api.putIdentity).mockResolvedValue({ identity: identity({ revision: 3, bioDisclosesRelation: true }), replayed: false });
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     const form = await screen.findByRole('form', { name: '甲号 · 账号身份' });
     fireEvent.click(within(form).getByLabelText('已写明'));
@@ -126,7 +141,7 @@ describe('账号身份', () => {
   it('does not keep a bio answer or a role that no longer applies', async () => {
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: identity({ bioDisclosesRelation: true, hasRealPerson: true, backingPersonRole: '妈妈' }) })]);
     vi.mocked(api.putIdentity).mockResolvedValue({ identity: identity({ revision: 3, orgRelation: 'none' }), replayed: false });
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     const form = await screen.findByRole('form', { name: '甲号 · 账号身份' });
     fireEvent.click(within(form).getByLabelText('和机构无关'));
@@ -139,7 +154,7 @@ describe('账号身份', () => {
   it('asks about the bio again when the relationship changes', async () => {
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: identity({ bioDisclosesRelation: true }) })]);
     vi.mocked(api.putIdentity).mockResolvedValue({ identity: identity({ revision: 3, orgRelation: 'coach', bioDisclosesRelation: null }), replayed: false });
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     const form = await screen.findByRole('form', { name: '甲号 · 账号身份' });
     expect(within(form).getByLabelText('已写明')).toBeChecked();
@@ -152,7 +167,7 @@ describe('账号身份', () => {
   it('says the revision is stale instead of overwriting, and re-reads', async () => {
     vi.mocked(api.listAccounts).mockResolvedValue([account(A1, '甲号', { identity: identity() })]);
     vi.mocked(api.putIdentity).mockRejectedValue(new ApiError({ kind: 'http', status: 409, code: 'creation_assets_stale' }));
-    show();
+    show('identity');
     fireEvent.click(await screen.findByRole('button', { name: /甲号/ }));
     fireEvent.click(within(await screen.findByRole('form', { name: '甲号 · 账号身份' })).getByRole('button', { name: '保存' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('别处刚改过这里');
@@ -161,7 +176,7 @@ describe('账号身份', () => {
 
   it('shows a failed read as a failure and an empty domain as empty', async () => {
     vi.mocked(api.listAccounts).mockRejectedValueOnce(new ApiError({ kind: 'network' }));
-    show();
+    show('identity');
     expect(await screen.findByRole('alert')).toHaveTextContent('账号读取失败');
     vi.mocked(api.listAccounts).mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: '重试' }));

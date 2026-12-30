@@ -744,6 +744,8 @@ apply_migrations() {
   apply_migration_once "0310_insights_continuous_research" "$project_root/database/migrations/0310_insights_continuous_research.sql"
   apply_migration_once "0311_insights_single_dispatch" "$project_root/database/migrations/0311_insights_single_dispatch.sql"
   apply_migration_once "0312_ai_equal_input_and_cache_write_quote" "$project_root/database/migrations/0312_ai_equal_input_and_cache_write_quote.sql"
+  apply_migration_once "0313_insights_writing_handoffs" "$project_root/database/migrations/0313_insights_writing_handoffs.sql"
+  apply_migration_once "0314_insights_writing_assets" "$project_root/database/migrations/0314_insights_writing_assets.sql"
 }
 
 case "$command_name" in

@@ -83,8 +83,37 @@ fn input<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
 
 pub(super) fn routes() -> Router<super::LocalWebState> {
     Router::new()
+        .route(
+            "/api/insights/writing-assets",
+            get(assets).post(change_assets),
+        )
+        .route("/api/insights/writing-handoffs", get(handoffs))
         .route("/api/insights/writing-plans", get(list).post(create))
         .route("/api/insights/writing-plans/{id}", get(read).put(save))
+}
+
+async fn assets(
+    Extension(viewer): Extension<Viewer>,
+    Query(search): Query<writing_plans::assets::Search>,
+) -> Reply {
+    let items = writing_plans::assets::list(&viewer, search).await?;
+    response(json!({ "items": items }))
+}
+
+async fn change_assets(
+    Extension(viewer): Extension<Viewer>,
+    Json(command): Json<writing_plans::assets::Command>,
+) -> Reply {
+    let items = writing_plans::assets::change(&viewer, command).await?;
+    response(json!({ "items": items }))
+}
+
+async fn handoffs(
+    Extension(viewer): Extension<Viewer>,
+    Query(input): Query<writing_plans::HandoffSearch>,
+) -> Reply {
+    let items = writing_plans::handoffs(&viewer, input).await?;
+    response(json!({ "items": items }))
 }
 
 async fn list(

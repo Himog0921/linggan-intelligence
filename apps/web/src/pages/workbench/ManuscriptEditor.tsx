@@ -1,3 +1,5 @@
+import { splitParagraph } from './manuscriptFlow';
+import { formatCountBoundary } from '../../shared/formatting';
 import { ActionButton } from '../../shared/ActionButton';
 import { IdeaBoxLink } from './IdeaBoxLink';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
@@ -8,7 +10,52 @@ import { CoverCanvas } from './assets/CoverCanvas';
 import { withCoverTitle } from './assets/assetsText';
 import { SelectField } from '../../shared/SelectField';
 import { AccountPicker, type PickerAccount } from './AccountPicker';
+import { ReviewPanel } from './review/ReviewPanel';
+import { draftLines } from './review/draftLines';
 const STEP_OPTIONS = [{ value: '', label: '标步骤' }, ...Object.entries(stepNames).map(([key, name]) => ({ value: key, label: name }))];
+
+function ReviewEntry({ draft, isComposing, pendingInput }: {
+  draft: WorkDocument;
+  isComposing: () => boolean;
+  pendingInput: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pageHint, setPageHint] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  function close() {
+    setOpen(false);
+    setPageHint('');
+    const button = trigger.current;
+    if (button?.parentElement?.contains(button.ownerDocument.activeElement)) button.focus();
+  }
+  function locate(anchor: string) {
+    if (pendingInput || isComposing()) return;
+    const editor = trigger.current?.closest('.editor');
+    setPageHint('');
+    if (anchor === 'title' || anchor === 'cover-title') {
+      editor?.querySelector<HTMLInputElement>(anchor === 'title' ? '#f-title' : '#f-cover')?.focus();
+    } else if (anchor.startsWith('body:')) {
+      const paragraphs = editor?.querySelectorAll<HTMLTextAreaElement>('textarea[data-paragraph]');
+      Array.from(paragraphs ?? []).find(field => field.dataset.paragraph === anchor.slice(5))?.focus();
+    } else {
+      setPageHint(anchor);
+    }
+  }
+  const pageNumber = draft.pages.filter(page => page.kind !== 'cover').findIndex(page => 'page:' + page.id === pageHint) + 1;
+  return <>
+    <ActionButton data-review-toggle="" ref={trigger} variant="quiet" size="compact" aria-expanded={open}
+      disabled={pendingInput} onClick={() => {
+        if (isComposing()) return;
+        if (open) close();
+        else setOpen(true);
+      }}>发布前审稿</ActionButton>
+    {open && <>
+      <ReviewPanel lines={draftLines(draft)} onLocate={locate} onClose={close} />
+      {pageHint === 'cover-details' && <span className="aux" role="status">请打开「封面」，核对副标题和图中文字。</span>}
+      {pageNumber > 0 && <span className="aux" role="status">请打开「内页」，在第 {formatCountBoundary(pageNumber).display} 张内页核对这句原文。</span>}
+    </>}
+  </>;
+}
 
 export function ManuscriptEditor({
   document,
@@ -115,6 +162,7 @@ export function ManuscriptEditor({
       {edMeta}
       <span className="grow" />
       {tools}
+      <ReviewEntry key={workId} draft={document} isComposing={isComposing} pendingInput={bodyInput !== null} />
     </div>
     <div className="ed-scroll">
       <div className="ed-inner">
@@ -200,17 +248,9 @@ export function ManuscriptEditor({
                       if (document.experienceSlots.some(slot => slot.paragraphId === p.id)) return;
                       e.preventDefault();
                       const t = e.currentTarget;
-                      const before = p.text.slice(0, t.selectionStart), after = p.text.slice(t.selectionEnd);
-                      const next = { id: crypto.randomUUID(), text: after };
-                      edit({
-                        ...document,
-                        derivedSources: [...document.derivedSources, ...document.derivedSources
-                          .filter(source => source.target.kind === 'paragraph' && source.target.paragraphId === p.id)
-                          .map(source => ({ ...source, target: { kind: 'paragraph' as const, paragraphId: next.id } }))],
-                        paragraphs: document.paragraphs.flatMap((x) => x.id === p.id ? [{ ...x, text: before }, next] : [x]),
-                        paragraphSteps: step ? [...document.paragraphSteps, { paragraphId: next.id, step }] : document.paragraphSteps,
-                      });
-                      window.setTimeout(() => window.document.querySelector<HTMLTextAreaElement>(`[data-paragraph="${next.id}"]`)?.focus(), 0);
+                      const id = crypto.randomUUID();
+                      edit(splitParagraph(document, p.id, t.selectionStart, t.selectionEnd, id));
+                      window.setTimeout(() => window.document.querySelector<HTMLTextAreaElement>(`[data-paragraph="${id}"]`)?.focus(), 0);
                     }
                   }}
                   data-paragraph={p.id}

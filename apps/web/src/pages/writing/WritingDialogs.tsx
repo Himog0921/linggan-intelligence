@@ -1,3 +1,4 @@
+import { rememberHandoff } from './handoffHistory';
 import { SourceJudgment } from './SourceJudgment';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -9,7 +10,7 @@ import { newDocument } from '../workbench/workbenchModel';
 import type { Plan, Resolved, WritingEvidence } from './api';
 import { EvidenceCard } from '../insights/TopicEvidence';
 import { useDiscoveryReturn } from '../insights/discoveryReturn';
-import { hasStatus, writingError } from './presentation';
+import { displayLimits, hasStatus, writingError } from './presentation';
 import styles from './Writing.module.css';
 
 export function WritingDialog({ title, onClose, busy = false, children }: {
@@ -75,7 +76,7 @@ export function SourceDetails({ material, source, checking, pending, domain, pla
       </>}
       {source.limits && <>
         <h4>使用限制</h4>
-        <p>{source.limits}</p>
+        <p>{displayLimits(source.limits)}</p>
       </>}
       {ref && <Link {...destination}>{source.current_evaluation_ref ? '查看原作品的现行版本' : '在发现页查看原作品'}</Link>}
       {source.newer_expression_pin && replace && <ActionButton size="compact" onClick={replace}>查看新修订和替换选项</ActionButton>}
@@ -86,7 +87,7 @@ export function SourceDetails({ material, source, checking, pending, domain, pla
   </WritingDialog>;
 }
 
-export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; role: string; onClose: () => void; onWrite: () => void }) {
+export function HandoffDialog({ plan, role, memberRef, onClose, onWrite }: { memberRef: string; plan: Plan; role: string; onClose: () => void; onWrite: () => void }) {
   const { state } = useLocation();
   const [title, setTitle] = useState(plan.title);
   const [include, setInclude] = useState(false);
@@ -103,7 +104,9 @@ export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; ro
     setBusy(true);
     setMessage('');
     try {
-      const receipt = await (role === 'admin' ? createAdminWork : createMemberWork)(command.current);
+      const receipt = await (role === 'admin' ? createAdminWork : createMemberWork)(command.current, { plan: plan.plan_ref, revision: plan.revision });
+      const stored = rememberHandoff(memberRef, plan.domain_ref, { work: receipt.workId, plan: plan.plan_ref, revision: plan.revision });
+      setMessage(stored ? '' : '本机未能保留回链，可通过我的创作重新打开原稿。');
       setWork(receipt.workId);
       command.current = null;
     } catch (cause) {
@@ -115,9 +118,10 @@ export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; ro
   return <WritingDialog title="另存成稿" busy={busy || !!command.current} onClose={onClose}>
     {work ? <>
       <p role="status">已建立运营稿件。</p>
+      {message && <p>{message}</p>}
       <div className={styles.actions}>
         <Link to={`/ops/creation?${new URLSearchParams({ domain: plan.domain_ref, work, view: 'body' })}`}
-          state={{ originalWriting: { domain: plan.domain_ref, plan: plan.plan_ref, work }, discovery: state?.discovery }}>打开运营稿件</Link>
+          state={{ originalWriting: { owner: memberRef, domain: plan.domain_ref, plan: plan.plan_ref, work }, discovery: state?.discovery }}>打开运营稿件</Link>
         <ActionButton variant="quiet" onClick={onClose}>回原写案</ActionButton>
       </div>
     </> : <>

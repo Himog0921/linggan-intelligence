@@ -215,8 +215,8 @@ it('shows team management for admins and preserves selected business in the side
   expect(within(side).getByRole('link', { name: '团队与权限' })).toHaveAttribute('href', '/settings/team');
   fireEvent.click(within(side).getByRole('button', { name: '展开创作子页面' }));
   expect(within(side).getByRole('link', { name: '今日选题' })).toHaveAttribute('href', '/ops/creation?domain=d1&section=today');
-  expect(within(side).getByRole('link', { name: '运营稿件' })).toHaveAttribute('href', '/ops/creation?domain=d1&section=works');
-  expect(within(side).getByRole('link', { name: '我的写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=d1');
+  expect(within(side).getByRole('link', { name: '写作资产' })).toHaveAttribute('href', '/ops/creation?domain=d1&section=assets');
+  expect(within(side).getByRole('link', { name: '我的创作' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=d1');
   const nav = screen.getByRole('navigation', { name: '页面导航' });
   expect(nav.closest('.v7-side')).not.toBeNull();
   expect(within(nav).getByRole('link', { name: '发布记录' })).toHaveAttribute('aria-current', 'page');

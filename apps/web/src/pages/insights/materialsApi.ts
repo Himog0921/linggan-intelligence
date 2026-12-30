@@ -113,12 +113,14 @@ export async function readMaterialPage(scope: MaterialScope, filters: MaterialFi
 }
 export type MaterialCoverage = NonNullable<Awaited<ReturnType<typeof readMaterialPage>>['coverage']>;
 
-function materialUrl(item: ReaderMaterial, bookmark = false) {
+type MaterialIdentity = MaterialScope & Pick<ReaderMaterial, 'ref' | 'revision'>;
+
+function materialUrl(item: MaterialIdentity, bookmark = false) {
   const query = new URLSearchParams({ revision_ref: item.revision });
   return root + '/' + encodeURIComponent(item.ref) + (bookmark ? '/bookmark' : '') + '?' + query;
 }
 
-export async function readMaterial(item: ReaderMaterial, signal: AbortSignal) {
+export async function readMaterial(item: MaterialIdentity, signal: AbortSignal) {
   return decode(await requestJson(materialUrl(item), { signal }), row => {
     const detail = material(row);
     if (detail.ref !== item.ref || detail.revision !== item.revision || !matchesScope(detail, item)) {

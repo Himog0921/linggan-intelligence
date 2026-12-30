@@ -1,0 +1,169 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../../../shared/api';
+import { chooseOption } from '../../../test/selectField';
+import { detail, page, type Detail, type Note } from '../../insights/api';
+import { bookmarkMaterial, readMaterialPage, type ReaderMaterial } from '../../insights/materialsApi';
+import { readAccountAssets, readWorkspace } from '../../workbench/memberWorkbenchApi';
+import { getPlan, listPlans, type Plan } from '../api';
+import { fakeAccount } from './testAssets';
+import { LIBRARY_MIME, useLibrary, WritingLibrary } from './index';
+
+vi.mock('../assetsApi', async load => ({
+  ...await load<typeof import('../assetsApi')>(), getWritingAssets: vi.fn(), changeWritingAssets: vi.fn(),
+}));
+vi.mock('./publications', async load => ({
+  ...await load<typeof import('./publications')>(), readPublications: vi.fn(async () => ({ items: [], page: 1, totalPages: 1 })),
+}));
+vi.mock('../../insights/api', async load => ({ ...await load<typeof import('../../insights/api')>(), page: vi.fn(), detail: vi.fn() }));
+vi.mock('../../insights/materialsApi', () => ({ readMaterialPage: vi.fn(), bookmarkMaterial: vi.fn() }));
+vi.mock('../../workbench/memberWorkbenchApi', () => ({ readWorkspace: vi.fn(), readAccountAssets: vi.fn() }));
+vi.mock('../api', async load => ({ ...await load<typeof import('../api')>(), listPlans: vi.fn(), getPlan: vi.fn() }));
+
+const draft: Plan = {
+  domain_ref: 'domain', plan_ref: 'plan', title: '放学后的书包', revision: 1, updated_at: '', sources: [],
+  document: { materials: [], paragraphs: [], layout: {} },
+};
+const reader = {
+  ref: 'material', revision: 'version', profile: 'profile', uses: [], workTitle: '学期记录',
+  quotes: [{ ref: 'quotation', text: '周一没有带课本。', context: '开学第一天' }],
+} as unknown as ReaderMaterial;
+const readPage = (items: ReaderMaterial[]) => ({ items, next: null, coverage: null });
+const button = (name: string) => screen.getByRole('button', { name });
+const click = (name: string) => fireEvent.click(button(name));
+
+function open(mode: 'feed' | 'search' = 'search', owner?: string) {
+  const actions = { onInsert: vi.fn(), onAttach: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
+  function Harness() {
+    const library = useLibrary(draft, true, owner);
+    return <WritingLibrary library={library} initialMode={mode} {...actions} />;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  return actions;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  fakeAccount();
+  vi.mocked(listPlans).mockResolvedValue({ items: [], next_cursor: null });
+  vi.mocked(readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: [] });
+  vi.mocked(readMaterialPage).mockImplementation(async (_, filters) => readPage(filters.bookmarked ? [] : [reader]));
+});
+
+it('速搜聚焦、追溯、挂证、拖入、明确加入画布均保留原话的修订标识', async () => {
+  const actions = open();
+  const field = screen.getByRole('searchbox');
+  expect(field).toHaveFocus();
+  await screen.findByText('周一没有带课本。');
+  expect(page).not.toHaveBeenCalled();
+  expect(listPlans).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('出处 · 学期记录'));
+  expect(screen.getByText('开学第一天')).toBeVisible();
+  fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+  expect(actions.onAttach).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.keyDown(field, { key: 'Enter', shiftKey: true });
+  expect(actions.onInsert).toHaveBeenCalledWith(actions.onAttach.mock.calls[0]![0]);
+  const dataTransfer = { setData: vi.fn() };
+  fireEvent.dragStart(button('拖入正文或点击插入'), { dataTransfer });
+  expect(dataTransfer.setData).toHaveBeenCalledWith(LIBRARY_MIME, 'reader_quote:material:version:quotation');
+  click('加入画布');
+  expect(actions.onPick.mock.calls[0]![0].material.source).toEqual({
+    kind: 'reader_quote', material_ref: 'material', revision_ref: 'version', evidence_ref: 'quotation',
+  });
+});
+
+it('点选标题场景词检索原话，区分不可见与未匹配，保留可读的同级结果', async () => {
+  vi.mocked(readMaterialPage).mockImplementation(async (_, { q, bookmarked }) => {
+    if (q === '书包') return readPage([{ ...reader, ref: 'other', quotes: [{ ...reader.quotes[0]!, text: '书包里有一本课本。' }] }]);
+    if (q) throw new ApiError({ kind: 'http', status: 403, code: null });
+    return readPage(bookmarked ? [] : [reader]);
+  });
+  open();
+  click('书包');
+  expect(await screen.findByText('书包里有一本课本。')).toBeVisible();
+  expect(readMaterialPage).toHaveBeenCalledWith({ domain: 'domain' }, expect.objectContaining({ q: '书包' }), null, expect.any(AbortSignal));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '其他内容' } });
+  click('查全库原话');
+  expect(await screen.findByText(/当前权限下不可见/)).toBeVisible();
+  expect(screen.queryByText(/没有匹配项/)).toBeNull();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+  expect(screen.getByText('书包里有一本课本。')).toBeVisible();
+  expect(screen.getByText('周一没有带课本。')).toBeVisible();
+});
+
+it('本人经历随授权账号切换，移除手记和取消原话收藏均不改正文', async () => {
+  let saved = true;
+  vi.mocked(readMaterialPage).mockImplementation(async (_, { bookmarked }) =>
+    readPage(bookmarked && !saved ? [] : [{ ...reader, bookmarked: saved }]));
+  vi.mocked(bookmarkMaterial).mockImplementation(async () => { saved = false; return false; });
+  vi.mocked(readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: ['甲', '乙'].map(name =>
+    ({ ref: name, name, platform: 'xhs', canPublish: true })) });
+  vi.mocked(readAccountAssets).mockImplementation(async accountRef => ({
+    experiences: ['confirmed', 'withdrawn'].map(state => ({ accountRef, id: 'one', revision: 1, currentPerson: true, state,
+      body: state === 'confirmed' ? accountRef + '的经历' : '已撤回' })),
+  } as unknown as Awaited<ReturnType<typeof readAccountAssets>>));
+  const actions = open('search', 'member');
+  click('积累');
+  await screen.findByRole('combobox', { name: '查看账号经历' });
+  chooseOption('查看账号经历', '甲');
+  expect(await screen.findByText('甲的经历')).toBeVisible();
+  chooseOption('查看账号经历', '乙');
+  expect(screen.queryByText('甲的经历')).toBeNull();
+  expect(await screen.findByText('乙的经历')).toBeVisible();
+  expect(screen.queryByText('已撤回')).toBeNull();
+  click('记一条');
+  fireEvent.change(screen.getByLabelText('新手记'), { target: { value: '我的手记' } });
+  click('保存手记');
+  expect(await screen.findByText('我的手记', { selector: 'article span' })).toBeVisible();
+  click('移除');
+  await waitFor(() => expect(screen.queryByText('我的手记')).toBeNull());
+  click('移除收藏');
+  await waitFor(() => expect(screen.queryByText('周一没有带课本。')).toBeNull());
+  expect(bookmarkMaterial).toHaveBeenCalledTimes(1);
+  expect(actions.onInsert).not.toHaveBeenCalled();
+  click('评论库');
+  expect(screen.getByText('周一没有带课本。')).toBeVisible();
+});
+
+it('只读取选中的旧稿，不显示来源已隐藏的段落', async () => {
+  const old = { ...draft, plan_ref: 'past', title: '期末总结' };
+  vi.mocked(listPlans).mockResolvedValue({ items: [draft, old], next_cursor: null });
+  vi.mocked(getPlan).mockResolvedValue({ ...old, document: { ...draft.document,
+    paragraphs: [{ id: 'open', text: '可以重读' }, { id: 'hidden', text: '不可读的段落', material_id: 'hidden' }] } });
+  open();
+  click('旧稿');
+  await screen.findByRole('combobox', { name: '选择旧稿' });
+  expect(getPlan).not.toHaveBeenCalled();
+  chooseOption('选择旧稿', '期末总结');
+  expect(await screen.findByText('可以重读')).toBeVisible();
+  expect(screen.queryByText('不可读的段落')).toBeNull();
+});
+
+it('对标翻图、跨页换篇、回看及摘录不混淆作品，受限作品不请求详情', async () => {
+  const note = (ref: string, allowedUse = 'content') => ({
+    ref, title: '作品' + ref, evaluation: 'rev', domain: 'domain', workSummary: { allowedUse },
+    body: '正文' + ref, images: ['一', '二'], author: '作者' + ref, likes: null, saves: null, comments: null,
+  } as unknown as Detail);
+  vi.mocked(page).mockImplementation(async (_, cursor) => ({
+    notes: (cursor ? [note('乙')] : [note('甲'), note('禁', 'restricted')]) as Note[],
+    next: cursor ? null : 'next', asOf: null, building: false, progress: null,
+  }));
+  vi.mocked(detail).mockImplementation(async ref => note(ref));
+  const actions = open('feed');
+  expect(await screen.findByText('正文甲')).toBeVisible();
+  click('下一张');
+  expect(screen.getByAltText('作品甲 · 第 2 张')).toBeInTheDocument();
+  click('加入画布');
+  expect(actions.onPick.mock.calls[0]![0].material.source.profile_ref).toBe('甲');
+  click('下一篇');
+  expect(await screen.findByText('正文乙')).toBeVisible();
+  expect(screen.getByAltText('作品乙 · 第 1 张')).toBeInTheDocument();
+  click('上一篇');
+  expect(await screen.findByText('正文甲')).toBeVisible();
+  expect(detail).toHaveBeenCalledTimes(2);
+  click('下一篇');
+  click('下一篇');
+  expect(screen.getByText('正文甲')).toBeVisible();
+});

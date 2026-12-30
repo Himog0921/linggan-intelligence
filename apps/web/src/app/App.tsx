@@ -12,6 +12,7 @@ import { useTeamSession } from './useTeamSession';
 import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, DISCOVERY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
+const WritingAssetsPage = lazy(() => import('../pages/workbench/assets/WritingAssetsPage').then(m => ({ default: m.WritingAssetsPage })));
 const WritingPage = lazy(() => import('../pages/writing/WritingPage').then(m => ({default:m.WritingPage})));
 const DiscoveryPage = lazy(() => import('../pages/insights/DiscoveryPage').then(m => ({default:m.DiscoveryPage})));
 const MemberWorkbench = lazy(() => import('../pages/workbench/MemberWorkbench').then(module => ({ default: module.MemberWorkbench })));
@@ -39,8 +40,10 @@ const queryClient = new QueryClient({
 
 function CreationEntry({ discovery = false }: { discovery?: boolean }) {
   const location = useLocation();
-  const writing = new URLSearchParams(location.search).get('view') === 'writing';
-  const session = useTeamSession(discovery || writing ? ['writing'] : undefined);
+  const params = new URLSearchParams(location.search);
+  const assets = params.get('section') === 'assets' && !params.has('work');
+  const writing = params.get('view') === 'writing';
+  const session = useTeamSession(discovery || writing || assets ? ['writing'] : undefined);
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
   if (session.isError) {
     const needsLogin = session.error instanceof ApiError
@@ -60,8 +63,9 @@ function CreationEntry({ discovery = false }: { discovery?: boolean }) {
     return { ref: str(identity, 'ref'), role: str(identity, 'role') };
   });
   if (discovery) return <DiscoveryPage key={member.ref} memberRef={member.ref} />;
+  if (assets) return <WritingAssetsPage key={member.ref} memberRef={member.ref} role={member.role} />;
   if (writing) return <WritingPage key={member.ref} memberRef={member.ref} role={member.role} />;
-  return member.role === 'admin' ? <WorkbenchPage /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
+  return member.role === 'admin' ? <WorkbenchPage memberRef={member.ref} /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
 }
 
 function OpsRootEntry() {

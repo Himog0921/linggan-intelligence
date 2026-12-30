@@ -1,0 +1,26 @@
+import { createContext, useContext } from 'react';
+import type { Paragraph, Plan } from '../api';
+import type { EvidenceItem, EvidenceLibrary, Note } from './model';
+
+export interface EvidenceState {
+  draft: Plan;
+  paragraphs: Paragraph[];
+  library: EvidenceLibrary;
+  onRequestLibrary?: () => void;
+  notes: Note[];
+  attach: (paragraphId: string, item: EvidenceItem) => void;
+  unlink: (paragraphId: string) => void;
+  inspect: (paragraphId: string, sourceId: string) => void;
+  openNotes: (paragraphId?: string) => void;
+  outline: () => void;
+  focus: (paragraphId: string) => void;
+  fields: React.RefObject<Map<string, HTMLTextAreaElement>>;
+}
+
+export const EvidenceContext = createContext<EvidenceState | null>(null);
+
+export function useEvidence() {
+  const state = useContext(EvidenceContext);
+  if (!state) throw new Error('段旁证据需要放在写案编辑区内。');
+  return state;
+}

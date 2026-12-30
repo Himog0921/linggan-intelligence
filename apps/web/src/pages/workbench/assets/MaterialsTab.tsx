@@ -13,7 +13,7 @@ const short = (text: string) => { const chars = Array.from(text); return chars.l
 
 /**
  * The 素材 tab of the writing sidebar: what this draft can draw on — its desk cards, the account's experiences and
- * bridge sentences, and the reference assets (persona facts, product card, style). It only reads; every insert goes
+ * bridge sentences, and the reference assets (product card, style). It only reads; every insert goes
  * through the same edit (or placement dialog) the rest of the page uses, so sources and checks keep following.
  */
 export function MaterialsTab({ document, domainRef, account, bridgeState, bridgeItems, bridgeFailed = false, enabled, locked, onUseBridge, onInsertExperience, onPlaceCard, onGoDesk, onOpenAssets, onOpenSource }: {
@@ -21,11 +21,10 @@ export function MaterialsTab({ document, domainRef, account, bridgeState, bridge
   /** The tab is showing and the page may display personal assets (not mid-withdrawal or re-check). */
   enabled: boolean; locked: boolean;
   onUseBridge: (sentence: Sentence) => void; onInsertExperience: (experience: Experience) => void; onPlaceCard: (blockId: string) => void;
-  onGoDesk: () => void; onOpenAssets: (kind: 'experience' | 'persona') => void; onOpenSource?: (source: Citation) => void;
+  onGoDesk: () => void; onOpenAssets: (kind: 'experience') => void; onOpenSource?: (source: Citation) => void;
 }) {
   const accountRef = document.accountRef;
   const experiences = useQuery({ queryKey: ['creation-assets', 'experiences', accountRef], queryFn: ({ signal }) => api.listExperiences(accountRef!, signal), enabled: enabled && !!accountRef, gcTime: 0 });
-  const facts = useQuery({ queryKey: ['creation-assets', 'persona-facts', accountRef], queryFn: ({ signal }) => api.listPersonaFacts(accountRef!, signal), enabled: enabled && !!accountRef, gcTime: 0 });
   const cards = useQuery({ queryKey: ['creation-assets', 'fact-cards'], queryFn: ({ signal }) => api.listFactCards(signal), enabled, gcTime: 0 });
   const styles = useQuery({ queryKey: ['creation-assets', 'styles', domainRef], queryFn: ({ signal }) => listStyles(domainRef, signal), enabled: enabled && !!accountRef, gcTime: 0 });
 
@@ -90,8 +89,6 @@ export function MaterialsTab({ document, domainRef, account, bridgeState, bridge
             : <ActionButton variant="quiet" disabled={locked} aria-label={`用这句：${short(item.text).slice(0, 20)}`} onClick={() => onUseBridge(item)}>用这句</ActionButton>}
         </li>)}</ul> : <p className="aux">这个身份还没有审核通过的衔接句，先去资产库的“衔接句”里添加并审核。</p>;
 
-  const currentFacts = (facts.data ?? []).filter(item => item.currentPerson && item.state === 'active');
-  const factChip = (status: string | null) => status === 'confirmed' ? null : status === 'missing' ? <span className="chip unk">缺</span> : <span className="chip warn">待确认</span>;
 
   const stepsUsed = new Set(document.paragraphSteps.map(item => item.step));
   const productCard = cards.data?.find(item => item.confirmed)?.confirmed ?? null;
@@ -112,13 +109,6 @@ export function MaterialsTab({ document, domainRef, account, bridgeState, bridge
       <h3>衔接句{group ? ` · ${group}` : ''}</h3>
       {bridgeBody}
     </div>
-    <details className="r-sec r-fold"><summary>人设事实{accountRef ? ` · ${currentFacts.length} 条` : ''}</summary>
-      {!accountRef ? <p className="aux">先为这篇选择账号。</p>
-        : facts.isPending ? <p className="aux" role="status">正在读取事实…</p>
-          : facts.isError ? <p className="aux" role="alert">事实读取失败。</p>
-            : currentFacts.length ? <ul className="mini-list">{currentFacts.map(item => <li key={item.id}><span className="grow">{item.status === 'missing' ? item.key ?? '未命名事实' : item.text}</span>{factChip(item.status)}</li>)}</ul> : <p className="aux">还没有人设事实。</p>}
-      {accountRef ? <ActionButton variant="quiet" onClick={() => onOpenAssets('persona')}>去补充</ActionButton> : null}
-    </details>
     <details className="r-sec r-fold"><summary>写法步骤 · 已用 {stepsUsed.size}/{Object.keys(stepNames).length}</summary>
       <div className="arc">{Object.entries(stepNames).map(([key, label]) => <span key={key} className={stepsUsed.has(key as keyof typeof stepNames) ? 'on' : ''}>{label}</span>)}</div>
       <p className="aux">按正文各段标注的步骤统计。用样板开稿还没有接入。</p>

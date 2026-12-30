@@ -1,6 +1,7 @@
+import { originQuery, type PlanOrigin } from './planOrigin';
 import { ApiError, requestJson } from '../../shared/api';
 import { ShapeError, bool, decode, field, list, obj, optBool, optObj, optStr, str, strList, type Json } from '../../shared/decode';
-import { decodeExperiences, decodePersonaFacts, decodePublicationLinks, parseIdentity } from './assets/assetsModel';
+import { decodeExperiences, decodePublicationLinks, parseIdentity } from './assets/assetsModel';
 import { parseIdeaBoxList, parseSaveReceipt, uuid, type WorkDocument } from './workbenchModel';
 
 function accountPlatform(item: Json): "xhs" {
@@ -21,7 +22,7 @@ function parseWorkspace(value: unknown) {
   return decode(value, root => ({
     works: list(root, 'works', item => ({
       workId: uuid(str(item, 'workId')), title: str(item, 'title'), ownership: ownership(item),
-      publishedRevisionId: optStr(item, 'publishedRevisionId'),
+      savedAt: optStr(item, 'savedAt'), publishedRevisionId: optStr(item, 'publishedRevisionId'),
       sourceWithdrawn: optBool(item, 'sourceWithdrawn') ?? false,
     })),
     ideas: parseIdeaBoxList({ items: field(root, 'ideas') }).items,
@@ -69,8 +70,8 @@ export async function readDraft(work: string, signal?: AbortSignal) {
 
 type DraftCommand = { requestId: string; document: WorkDocument };
 
-export async function create(command: DraftCommand & { domainRef: string }) {
-  const receipt = parseSaveReceipt(await requestJson(`${api}/works`, { method: 'POST', body: command }));
+export async function create(command: DraftCommand & { domainRef: string }, origin?: PlanOrigin) {
+  const receipt = parseSaveReceipt(await requestJson(`${api}/works` + originQuery(origin), { method: 'POST', body: command }));
   if (receipt.requestId !== command.requestId || receipt.outcome !== 'accepted') throw new ShapeError('requestId');
   return receipt;
 }
@@ -87,7 +88,6 @@ export async function readAccountAssets(account: string, signal?: AbortSignal) {
     const identity = optObj(root, 'identity');
     return {
       identity: identity ? parseIdentity(identity) : null,
-      facts: decodePersonaFacts({ items: field(root, 'personaFacts') }),
       experiences: decodeExperiences({ items: field(root, 'experiences') }),
     };
   });
