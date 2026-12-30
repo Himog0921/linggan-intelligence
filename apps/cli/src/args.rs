@@ -49,10 +49,10 @@ pub enum Cmd {
     /// 查看本领域最近一次单篇任务
     Result,
 
-    /// 只读检查身份、服务版本、工位和媒体
+    /// 只读检查身份、服务、工位、媒体和本机研究环境
     Doctor {
-        /// 指定需要检查的操作，默认检查全部
-        #[arg(long="for", default_value="collect", value_parser=["targets","collect"])]
+        /// 默认检查采集，research 检查助手研究环境
+        #[arg(long="for", default_value="collect", value_parser=["targets","collect","research"])]
         intent: String,
     },
     /// 查看本机命令与影响范围
@@ -78,10 +78,18 @@ pub enum Cmd {
     /// 按领域采集关键词并核对本人批次，长期建档仅管理员可用
     #[command(subcommand)]
     Keywords(Keywords),
+    /// 使用当前智能助手和项目提示词研究一篇或多篇已入库笔记
+    #[command(subcommand)]
+    Research(Research),
+    /// 查询洞察的每日发现、研究进展与原文证据
+    #[command(subcommand)]
+    Discovery(Discovery),
+    /// 检查正式站版本和升级方式，不安装
+    Update,
     /// 读取历史内容理解回执和研究报告
     #[command(subcommand)]
     Batch(Batch),
-    /// 从已有 L1 提取跨篇证据，核对需求聚类、内容机会和选题
+    /// 从助手研究或历史 L1 提取跨篇证据，核对需求聚类、内容机会和选题
     #[command(subcommand)]
     Insights(Insights),
     /// 采集或读取指定笔记
@@ -430,5 +438,77 @@ pub enum Insights {
         top: Option<u32>,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Research {
+    /// 离线查看项目提示词及助手交付格式
+    Prompt {
+        #[arg(long, default_value="l1", value_parser=["l1","tasks","comments","signals"])]
+        method: String,
+    },
+    /// 读取获授权的材料，单篇或批量生成本地研究包，默认复用有效历史 L1
+    Prepare {
+        #[command(flatten)]
+        selection: BatchPlan,
+        #[arg(long, default_value="l1", value_parser=["l1","tasks","comments","signals"])]
+        method: String,
+        /// 跳过历史卡，按本次材料重新交给当前助手
+        #[arg(long)]
+        fresh: bool,
+        /// 每篇最多读取的评论条数，仅评论类任务使用
+        #[arg(long, default_value_t=20, value_parser=clap::value_parser!(u32).range(1..=100))]
+        comment_limit: u32,
+        /// 按同账号、领域、方法及材料版本复用本机报告
+        #[arg(long, conflicts_with = "fresh")]
+        reuse: Option<std::path::PathBuf>,
+    },
+    /// 核对材料包和已有答卷，列出尚未完成的作品
+    Status {
+        packet: std::path::PathBuf,
+        #[arg(long)]
+        answers: Option<std::path::PathBuf>,
+    },
+    /// 验证当前助手提交的原文引用，保存本机研究报告和可选的 Excel
+    Finish {
+        packet: std::path::PathBuf,
+        #[arg(long)]
+        answers: Option<std::path::PathBuf>,
+        #[arg(long)]
+        out: std::path::PathBuf,
+        #[arg(long)]
+        excel: Option<std::path::PathBuf>,
+    },
+}
+#[derive(Subcommand)]
+pub enum Discovery {
+    /// 在指定领域筛选外部作品，可按互动或发布时间排序
+    List {
+        #[command(flatten)]
+        page: Page,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long,value_parser=["available","observation_only","missing","stale","restricted"])]
+        state: Option<String>,
+        #[arg(long,default_value="event",value_parser=["event","published","collect_count","like_count","comment_count"])]
+        sort: String,
+    },
+    /// 读取洞察研究卡、材料缺口和进度，使用发现列表的 profile_ref
+    Brief {
+        profile: Uuid,
+        #[arg(long)]
+        evaluation: Option<Uuid>,
+    },
+    /// 按卡片版本查看某条证据
+    Evidence {
+        profile: Uuid,
+        evidence: Uuid,
+        #[arg(long)]
+        revision: String,
     },
 }

@@ -1,4 +1,4 @@
 interface:
-  display_name: "灵感 · 批量基础研究"
-  short_description: "从采集批次或指定作品读取历史研究卡和证据"
-  default_prompt: "请用 $lgi-batch 从上次调研中按收藏筛出十篇，核对已有成果和材料缺口。"
+  display_name: "灵感 · 批量研究"
+  short_description: "用当前助手筛选多篇笔记，复用历史成果并导出证据表"
+  default_prompt: "请用 $lgi-batch 用当前助手筛选多篇笔记，复用历史成果并导出证据表。"

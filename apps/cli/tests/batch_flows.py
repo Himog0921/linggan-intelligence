@@ -65,7 +65,43 @@ class BatchServer(Fixture):
                     }
                 )
             return self.reply(
-                {"dossier": {"workRef": w, "note": {"displayTitle": "=1+1"}}}
+                {
+                    "dossier": {
+                        "workRef": w,
+                        "materialRevision": str(s.changed),
+                        "note": {"displayTitle": "=1+1"},
+                        "readingView": {
+                            "mainBlockRefs": ["a"],
+                            "supplementBlockRefs": [],
+                        },
+                        "materials": [
+                            {
+                                "kind": "body",
+                                "blocks": [
+                                    {
+                                        "ref": "a",
+                                        "kind": "paragraph",
+                                        "text": "我在图书馆复习。",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                }
+            )
+        if p.endswith("/comment-study/comments"):
+            return self.reply(
+                {
+                    "items": [
+                        {
+                            "sourceRef": "abc",
+                            "commentKey": {"workRef": work},
+                            "commentText": "怎么预约？",
+                            "researchText": "怎么预约？",
+                            "studyEligibility": {"eligible": True},
+                        }
+                    ]
+                }
             )
         if p.endswith("/preview"):
             return self.reply(
@@ -181,9 +217,9 @@ class BatchFlows(unittest.TestCase):
             LGI_SERVER=f"http://127.0.0.1:{s.server_port}",
         )
 
-    def cli(self, *args, rc=0):
+    def cli(self, *args, rc=0, group="batch"):
         cp = subprocess.run(
-            [BIN, "--json", "batch", *args],
+            [BIN, "--json", group, *args],
             env=self.env,
             check=False,
             capture_output=True,
@@ -193,7 +229,7 @@ class BatchFlows(unittest.TestCase):
         self.assertEqual(cp.returncode, rc, cp.stdout + cp.stderr)
         return json.loads(cp.stdout)["data"]
 
-    def test_rank_cap_reconnect_replay_and_pinned_report(self):
+    def test_rank_and_pinned_history_without_writes(self):
         source = self.plan.with_name("关键词.json")
         source.write_text(
             json.dumps(
@@ -225,38 +261,22 @@ class BatchFlows(unittest.TestCase):
         self.assertEqual([i["metric"] for i in plan["items"]], [8, 4, 0])
         self.assertEqual(len(plan["items"][0]["sources"]), 2)
         self.assertEqual(
-            [plan["counts"][k] for k in ("unique", "missingMetric", "reused", "ready")],
+            [
+                plan["counts"][k]
+                for k in ("unique", "missingMetric", "reused", "blocked")
+            ],
             [4, 1, 1, 2],
         )
-        self.cli("submit", self.plan)
-        self.cli("submit", self.plan, "--apply", rc=2)
-        self.cli("submit", self.plan, "--max-new", "1", "--apply", rc=2)
-        self.assertFalse(self.s.writes)
-        self.s.lost = True
-        submit = ["submit", self.plan, "--max-new", "2", "--apply"]
-        self.assertEqual(self.cli(*submit, rc=6)["counts"]["checking"], 1)
-        self.cli("status", self.plan, rc=7)
-        self.assertEqual(len(self.s.writes), 1)
-        self.cli(*submit, rc=7)
-        self.cli(*submit, rc=7)
-        self.assertEqual([w["workRef"] for w in self.s.writes], [B, E])
-        self.assertTrue(all(w["l1"] and w["researchOnly"] for w in self.s.writes))
-        self.s.complete = True
-        self.assertEqual(
-            self.cli("status", self.plan, "--wait")["counts"]["succeeded"], 2
-        )
-        result = self.cli("report", self.plan, "--out", self.table)
-        self.assertEqual(result["counts"]["readableCards"], 3)
-        self.assertEqual(
-            set(self.s.pinned),
-            {SAVED} | {r["data"]["l1"]["requestRef"] for r in self.s.jobs.values()},
-        )
+        self.cli("submit", self.plan, rc=2)
+        result = self.cli("report", self.plan, "--out", self.table, rc=6)
+        self.assertEqual(result["counts"]["readableCards"], 1)
+        self.assertEqual(self.s.pinned, [SAVED])
         wb = load_workbook(self.table)
         self.assertEqual(wb["研究卡"]["B2"].data_type, "s")
         self.assertEqual(wb["研究卡"]["E4"].value, 0)
-        self.assertEqual(wb["标签分布"]["C2"].value, 3)
+        self.assertEqual(wb["标签分布"]["C2"].value, 1)
         evidence = wb["证据"]
-        self.assertEqual(evidence.max_row, 10)
+        self.assertEqual(evidence.max_row, 4)
         self.assertEqual(evidence["C2"].value, "原句")
         self.assertIsNone(evidence["C3"].value)
         self.assertEqual(
@@ -265,11 +285,11 @@ class BatchFlows(unittest.TestCase):
         )
         self.assertIsNone(evidence["H4"].value)
         self.assertEqual(evidence["I4"].value, "只有画面")
-        self.assertEqual(wb["缺口"].max_row, 2)
+        self.assertEqual(wb["缺口"].max_row, 4)
         wb.close()
         self.s.changed = True
-        self.assertEqual(len(self.cli("report", self.plan, rc=6)["issues"]), 3)
-        self.assertEqual(len(self.s.writes), 2)
+        self.assertEqual(len(self.cli("report", self.plan, rc=6)["issues"]), 1)
+        self.assertFalse(self.s.writes)
 
     def test_domain_and_identity_and_ready_only(self):
         self.s.ended = False
@@ -293,25 +313,21 @@ class BatchFlows(unittest.TestCase):
             (plan["counts"]["selected"], plan["counts"]["blocked"]), (2, 1)
         )
         self.cli(*args, rc=2)
-        self.cli("submit", self.plan, "--apply", "--max-new", "0", rc=6)
+        self.cli("submit", self.plan, "--apply", "--max-new", "0", rc=2)
         self.s.member = B
         self.cli("status", self.plan, rc=3)
         self.s.member, self.s.granted = A, False
         self.cli("report", self.plan, "--out", self.table, rc=3)
         self.assertFalse(self.s.writes or self.table.exists())
 
-    def test_missing_receipt_only_retries_on_explicit_submit(self):
+    def test_missing_receipt_never_resubmits(self):
         self.cli("plan", "--domain", D, "--work", B, "--out", self.plan)
-        self.s.lost = True
-        submit = ["submit", self.plan, "--max-new", "1", "--apply"]
-        self.cli(*submit, rc=6)
-        self.s.keys.clear()
-        self.s.jobs.clear()
+        data = json.loads(self.plan.read_text())
+        data["items"][0]["state"] = "checking"
+        self.plan.write_text(json.dumps(data))
         status = self.cli("status", self.plan, rc=6)
-        self.assertEqual(status["counts"]["ready"], 1)
-        self.assertEqual(len(self.s.writes), 1)
-        self.cli(*submit, rc=7)
-        self.assertEqual(self.s.writes[0], self.s.writes[1])
+        self.assertEqual(status["counts"]["blocked"], 1)
+        self.assertFalse(self.s.writes)
 
     def test_top_selection_and_changed_source(self):
         self.s.changed = True
@@ -331,7 +347,147 @@ class BatchFlows(unittest.TestCase):
         self.assertEqual([i["workRef"] for i in plan["items"]], [B])
         self.plan = self.plan.with_name("new.json")
         plan = self.cli("plan", "--domain", D, "--work", A, "--out", self.plan)
-        self.assertEqual(plan["counts"]["ready"], 1)
+        self.assertEqual(plan["counts"]["blocked"], 1)
+        self.assertFalse(self.s.writes)
+
+    def agent(self, *args, rc=0):
+        return self.cli(*args, group="research", rc=rc)
+
+    def test_agent_reuse_partial_and_resume(self):
+        ans = self.plan.with_name("answers.json")
+        report = self.plan.with_name("report.json")
+        data = self.agent("prepare", "--domain", D, "--run", R1, "--out", self.plan)
+        self.assertEqual((data["counts"]["ready"], data["counts"]["reused"]), (1, 1))
+        packet = json.loads(self.plan.read_text())
+        row = packet["instructions"]["resultSchema"]
+        result = {
+            "packetId": packet["packetId"],
+            "answers": [{"workRef": B, "result": row}],
+        }
+        ans.write_text(json.dumps(result))
+        check = self.agent("status", self.plan, "--answers", ans, rc=6)
+        self.assertEqual(check["remaining"], [B])
+        self.assertEqual(check["counts"]["readableCards"], 1)
+        row["evidenceCandidates"][0]["quote"] = "图书馆"
+        ans.write_text(json.dumps(result))
+        self.agent(
+            "finish",
+            self.plan,
+            "--answers",
+            ans,
+            "--out",
+            report,
+            "--excel",
+            self.table,
+        )
+        self.assertEqual(load_workbook(self.table)["研究卡"]["B3"].data_type, "s")
+        new = self.plan.with_name("new.json")
+        self.assertEqual(
+            self.agent(
+                "prepare", "--domain", D, "--work", B, "--reuse", report, "--out", new
+            )["counts"]["reused"],
+            1,
+        )
+        self.s.changed = True
+        self.assertEqual(
+            self.agent(
+                "prepare",
+                "--domain",
+                D,
+                "--work",
+                B,
+                "--reuse",
+                report,
+                "--out",
+                self.plan.with_name("changed.json"),
+            )["counts"]["ready"],
+            1,
+        )
+        self.s.member = E
+        self.agent(
+            "prepare",
+            "--domain",
+            D,
+            "--work",
+            B,
+            "--reuse",
+            report,
+            "--out",
+            self.plan.with_name("bad.json"),
+            rc=2,
+        )
+        self.s.granted = False
+        self.agent(
+            "prepare",
+            "--domain",
+            D,
+            "--work",
+            A,
+            "--out",
+            self.plan.with_name("revoked.json"),
+            rc=3,
+        )
+        self.assertFalse(self.s.writes)
+
+    def test_agent_offline_limits_and_invalid_packet(self):
+        self.agent("prepare", "--domain", D, "--run", R1, "--fresh", "--out", self.plan)
+        packet = json.loads(self.plan.read_text())
+        row = packet["instructions"]["resultSchema"]
+        row["evidenceCandidates"][0]["quote"] = "复习"
+        ans = self.plan.with_name("answers.json")
+        reply = {
+            "packetId": packet["packetId"],
+            "answers": [{"workRef": A, "result": row}],
+        }
+        ans.write_text(json.dumps(reply))
+        self.assertEqual(
+            self.agent("status", self.plan, "--answers", ans, rc=6)["remaining"], [B]
+        )
+        reply["answers"].append(reply["answers"][0])
+        ans.write_text(json.dumps(reply))
+        self.agent("status", self.plan, "--answers", ans, rc=2)
+        self.agent("status", self.plan, "--domain", E, rc=2)
+        self.plan.write_text(self.plan.read_text().replace("复习", "改写"))
+        self.agent("status", self.plan, rc=2)
+        self.assertFalse(self.s.writes)
+
+    def test_tasks_comments_and_independent_observations(self):
+        for method in ("tasks", "comments", "signals"):
+            packet = self.plan.with_name(method + ".json")
+            self.agent(
+                "prepare",
+                "--domain",
+                D,
+                "--work",
+                B,
+                "--method",
+                method,
+                "--out",
+                packet,
+            )
+            p = json.loads(packet.read_text())
+            row = p["instructions"]["resultSchema"]
+            if method == "tasks":
+                row["outcome"] = "tasks"
+                row["tasks"][0]["disposition"] = "propose"
+                row["tasks"][0]["citations"][0]["quote"] = "图书馆"
+            if method == "comments":
+                row["targets"][0]["outcome"] = "signals"
+                row["targets"][0]["signals"][0]["evidence"] = "怎么预约"
+            if method == "signals":
+                row["observations"][0]["quote"] = "怎么预约"
+            ans = self.plan.with_name("answer.json")
+            ans.write_text(
+                json.dumps(
+                    {
+                        "packetId": p["packetId"],
+                        "answers": [{"workRef": B, "result": row}],
+                    }
+                )
+            )
+            self.assertEqual(
+                self.agent("status", packet, "--answers", ans)["counts"]["succeeded"], 1
+            )
         self.assertFalse(self.s.writes)
 
 

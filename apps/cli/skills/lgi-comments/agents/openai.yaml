@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 评论研究"
+  short_description: "用当前助手核对读者发言和独立需求"
+  default_prompt: "请用 $lgi-comments 用当前助手核对读者发言和独立需求。"

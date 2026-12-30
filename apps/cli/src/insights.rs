@@ -36,8 +36,14 @@ pub fn run(args: &Args, cmd: &Insights) -> Result<Value> {
         } => {
             let envelope = if *from_report {
                 let v = load(source)?;
-                if v["command"] != "batch report" || v["schemaVersion"] != "lgi.v1" {
-                    return Err(bad("请使用 batch report --json 保存的原始回执"));
+                if !matches!(
+                    v["command"].as_str(),
+                    Some("batch report" | "research finish")
+                ) || v["schemaVersion"] != "lgi.v1"
+                {
+                    return Err(bad(
+                        "请使用 research finish 或 batch report 的完整 JSON 报告",
+                    ));
                 }
                 v
             } else {

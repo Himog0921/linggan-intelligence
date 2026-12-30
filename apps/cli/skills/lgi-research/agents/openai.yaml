@@ -1,4 +1,4 @@
 interface:
   display_name: "灵感 · 单篇研究"
-  short_description: "采集单篇笔记并读取作品、评论与历史内容理解"
-  default_prompt: "请用 $lgi-research 预览这篇笔记的采集范围，并核对已有研究结果。"
+  short_description: "用当前助手按项目提示词研究已入库作品并核对原文"
+  default_prompt: "请用 $lgi-research 用当前助手按项目提示词研究已入库作品并核对原文。"

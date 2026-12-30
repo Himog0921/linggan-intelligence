@@ -49,6 +49,9 @@ pub fn dispatch(args: Args) -> Result<Value> {
             who(&Api::new(&args)?)
         }
         Cmd::Whoami => who(&Api::new(&args)?),
+        Cmd::Research(cmd) => agent::run(&args, cmd),
+        Cmd::Discovery(cmd) => agent::discovery(&args, cmd),
+        Cmd::Update => agent::update(&args),
         Cmd::Insights(cmd) => insights::run(&args, cmd),
         Cmd::Use { domain_name } => {
             let api = Api::new(&args)?;
