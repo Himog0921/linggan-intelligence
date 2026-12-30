@@ -169,10 +169,11 @@ async fn save_locator(
     let locator_sha256 = Sha256::digest(locator.as_bytes()).to_vec();
     if let Some(existing) = sqlx::query_scalar::<_, Uuid>(
         "SELECT locator_ref FROM linggan_ops_publication_execution_locator \
-          WHERE publication_ref=$1 AND locator_sha256=$2 FOR SHARE",
+          WHERE publication_ref=$1 AND locator_sha256=$2 AND publication_version=$3 FOR SHARE",
     )
     .bind(publication_ref)
     .bind(&locator_sha256)
+    .bind(version)
     .fetch_optional(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?

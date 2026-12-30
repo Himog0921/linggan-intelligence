@@ -488,7 +488,12 @@ fn resumable_media_temp_bytes_are_never_published_until_the_final_promotion() {
         write_media_chunk(&temporary, 0, b"cd").is_err(),
         "offset replay cannot overwrite the partial file"
     );
+    write_media_chunk(&temporary, 0, b"ab").expect("replay after file sync but before offset commit");
+    assert!(write_media_chunk(&temporary, 0, b"a").is_err());
     write_media_chunk(&temporary, 2, b"cd").expect("second synthetic chunk resumes exactly");
+    write_media_chunk(&temporary, 2, b"cd").expect("matching final chunk can resume at a nonzero offset");
+    assert!(write_media_chunk(&temporary, 2, b"ce").is_err());
+    assert_eq!(std::fs::read(&temporary).unwrap(), b"abcd");
     assert!(
         atomically_promote_media_upload(&temporary, &final_path).expect("final promotion succeeds")
     );

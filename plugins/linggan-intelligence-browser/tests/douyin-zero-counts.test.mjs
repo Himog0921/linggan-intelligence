@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildXhsSurfaceNoteRecords, buildDouyinSurfaceNoteRecords } from '../src/linggan/localExecutionSupport.js';
-import { readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
+import { douyinDetailReady, readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
 import { mapAwemeDetailToApiData } from '../src/platforms/douyin/videoApiData.js';
 import { packageContentDetail } from '../src/linggan/producerRuntime.js';
 import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
@@ -90,4 +90,54 @@ test('XHS batch summary distinguishes skipped comments from an actual empty obse
   ctrl.commentResults = [{ total: 0, error: 'read_error' }];
   assert.doesNotMatch(ctrl._batchResultMessage(false), /评论 0 条/);
   assert.match(ctrl._batchResultMessage(false), /评论未完成/);
+});
+
+test('scheduled Douyin readiness requires the target author and title or a visible video frame', () => {
+  const id = '1234567890123456789';
+  const author = { href: 'https://www.douyin.com/user/Author', innerText: '作者', closest: () => null };
+  const title = { innerText: '' };
+  const photo = { innerText: '', querySelectorAll: () => [author], querySelector: s => s === 'h3' ? title : null };
+  const video = { videoWidth: 0, videoHeight: 0, getClientRects: () => [{}] };
+  const doc = { querySelector: () => photo, querySelectorAll: () => [video] };
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), false);
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  title.innerText = '标题';
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), true);
+  assert.equal(douyinDetailReady(doc, '/note/' + id + '0', id), false);
+  author.innerText = '';
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  Object.assign(video, { videoWidth: 640, videoHeight: 480 });
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), true);
+  video.getClientRects = () => [];
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), false);
+});
+
+test('scheduled video can use the detail header before background playback starts', () => {
+  const id = '1234567890123456789';
+  const video = { videoWidth: 0, videoHeight: 0, getClientRects: () => [] };
+  const author = { href: 'https://www.douyin.com/user/Author', innerText: '作者' };
+  const title = { innerText: '视频标题' };
+  const detail = {
+    querySelector: selector => selector === '[data-e2e="detail-video-info"] h1' ? title : null,
+    querySelectorAll: selector => selector === '[data-e2e="user-info"] a[href*="/user/"]' ? [author] : [],
+  };
+  const doc = {
+    querySelector: selector => selector === '[data-e2e="video-detail"]' ? detail : null,
+    querySelectorAll: () => [video],
+  };
+  const ready = () => douyinDetailReady(doc, '/video/' + id, id);
+  assert.equal(ready(), true);
+  assert.equal(douyinDetailReady(doc, '/video/' + id + '0', id), false);
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  author.href = 'https://www.douyin.com/user/self';
+  assert.equal(ready(), false);
+  author.href = 'https://www.douyin.com/user/Author';
+  author.innerText = '';
+  assert.equal(ready(), false);
+  author.innerText = '作者';
+  title.innerText = '  ';
+  assert.equal(ready(), false);
+  // An unavailable page may still show a player and recommended works.
+  doc.querySelector = () => null;
+  assert.equal(ready(), false);
 });

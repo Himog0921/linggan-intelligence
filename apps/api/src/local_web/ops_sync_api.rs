@@ -512,7 +512,7 @@ async fn save_execution_locator(
          (locator_ref,publication_ref,account_ref,platform,expected_content_id,expected_author_id,
           publication_version,locator_url,locator_sha256,provided_by_member_ref,validation_state)
          VALUES($1,$2,$3,$10,$4,$5,$6,$7,$8,$9,$11)
-         ON CONFLICT (publication_ref,locator_sha256) DO NOTHING RETURNING locator_ref",
+         ON CONFLICT (publication_ref,publication_version,locator_sha256) DO NOTHING RETURNING locator_ref",
     )
     .bind(Uuid::new_v4())
     .bind(frozen.publication_ref)
@@ -532,7 +532,7 @@ async fn save_execution_locator(
         frozen.locator_ref = Some(locator_ref);
         frozen.locator_sha256 = Some(digest.to_vec());
     } else {
-        // A duplicate for an earlier publication version cannot be reused for the current scope.
+        // A retry must match the entire current binding, including the expected author.
         frozen.locator_ref = sqlx::query_scalar(
             "SELECT locator_ref FROM linggan_ops_publication_execution_locator
              WHERE publication_ref=$1 AND publication_version=$2 AND locator_sha256=$3

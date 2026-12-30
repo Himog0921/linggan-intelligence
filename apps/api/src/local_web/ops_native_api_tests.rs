@@ -2727,7 +2727,7 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
     assert_eq!(status, StatusCode::CREATED, "{publication}");
     let publication_ref = uuid(&publication["receipt"]["recordRef"]);
     let (status, receipt) = post(
-        app, "/api/local/ops/publication-syncs", Some(&cookie),
+        app.clone(), "/api/local/ops/publication-syncs", Some(&cookie),
         json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{receipt}");
@@ -2751,6 +2751,49 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
     assert_eq!(sqlx::query_scalar::<_, String>(
         "SELECT purpose_kind FROM collection_observation_target WHERE target_ref=$1"
     ).bind(target_ref).fetch_one(database.pool()).await.unwrap(), "long_term");
+    // An account correction retains the original signed post URL. Each version must
+    // have its own immutable author binding, even when the URL bytes are identical.
+    let (status, corrected) = post(
+        app.clone(), "/api/local/ops/native/accounts", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs",
+            "accountName": "更正后的账号",
+            "profileUrl": "https://www.xiaohongshu.com/user/profile/abcdef0123456789abcdef01",
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{corrected}");
+    let corrected_ref = uuid(&corrected["receipt"]["recordRef"]);
+    let (status, moved) = post(
+        app.clone(), &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
+        Some(&cookie), json!({
+            "requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "changes": {"accountRef": corrected_ref},
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let (status, second) = post(
+        app.clone(), "/api/local/ops/publication-syncs", Some(&cookie),
+        json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_eq!(second["items"][0]["code"], "authorization_missing", "{second}");
+    let sources: Vec<(i64, Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT publication_version, account_ref, expected_author_id, locator_ref
+           FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1 ORDER BY publication_version",
+    ).bind(publication_ref).fetch_all(database.pool()).await.unwrap();
+    assert_eq!(sources.len(), 2);
+    assert_eq!((sources[0].0, sources[0].1, sources[0].2.as_str()), (1, account_ref, source.1.as_str()));
+    assert_eq!((sources[1].0, sources[1].1, sources[1].2.as_str()), (2, corrected_ref, "abcdef0123456789abcdef01"));
+    assert_ne!(sources[0].3, sources[1].3);
+    let (status, repeated) = post(
+        app, &format!("/api/local/ops/native/publications/{publication_ref}/execution-locators"),
+        Some(&cookie), json!({
+            "requestId": Uuid::new_v4(),
+            "signedLocator": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=SYNTHETIC_SAVED_LINK",
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{repeated}");
+    assert_eq!(uuid(&repeated["receipt"]["recordRef"]), sources[1].3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

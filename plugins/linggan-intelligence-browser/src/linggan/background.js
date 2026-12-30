@@ -1575,7 +1575,9 @@ async function runDispatchedTask() {
           ? LINGGAN_RUNTIME_ACTION.COLLECT_NOTE_FULL
           : LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT)));
   try {
-    const ready = await waitForTabReady(tabId);
+    const douyinDetailId = spec.platform === 'douyin' && capability === 'content_detail'
+      ? spec.target.contentExternalId : undefined;
+    const ready = await waitForTabReady(tabId, douyinDetailId);
     if (!ready) {
       if (navigationGrant?.sessionRef) {
         await reportLingganDetailPageSessionNavigation({
@@ -1587,7 +1589,8 @@ async function runDispatchedTask() {
       return requeueClaimedTaskFailure({
         claim: { ...claim, health: readiness.health },
         installKey,
-        state: navigationGrant ? 'detail_page_session_recovery_required' : 'page_timeout',
+        state: douyinDetailId ? 'page_unavailable'
+          : navigationGrant ? 'detail_page_session_recovery_required' : 'page_timeout',
         message: navigationGrant
           ? '已消费详情页导航许可但页面未就绪；为避免重复开页，冻结 lane 已结束为不可用。'
           : '执行页面未在等待时间内就绪；本次未读取页面，任务按有界退避重试。',
@@ -1787,12 +1790,13 @@ function platformForSenderUrl(url) {
 }
 
 /// 等最终页面完成重定向且 content script 已属于当前 URL。
-function waitForTabReady(tabId, timeoutMs = 20000) {
+function waitForTabReady(tabId, douyinDetailId) {
   return waitForStableTab({
     tabs: chrome.tabs,
     tabId,
     readinessAction: LINGGAN_RUNTIME_ACTION.GET_PAGE_CONTEXT,
-    timeoutMs,
+    douyinDetailId,
+    timeoutMs: douyinDetailId ? 45000 : 20000,
   });
 }
 

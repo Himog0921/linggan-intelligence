@@ -78,3 +78,20 @@ export function readDouyinNote(root, id, observedAt = Date.now()) {
     collectedAt: observedAt, updatedAt: observedAt, createdAt: observedAt,
   };
 }
+
+// A profile modal can open /video/ first and redirect to /note/ after the
+// initial document has answered a probe. A photo soundtrack has no video frame.
+export function douyinDetailReady(root, pathname, id) {
+  if (pathname === '/note/' + id) {
+    return !!readDouyinNote(root.querySelector('[data-e2e="note-detail"]'), id);
+  }
+  if (pathname !== '/video/' + id) return false;
+  // Chrome can defer video decoding in the unfocused collection window.
+  // Use the video-only heading and author, never a recommendation or the photo soundtrack.
+  const detail = root.querySelector('[data-e2e="video-detail"]');
+  if (detail?.querySelector('[data-e2e="detail-video-info"] h1')?.innerText?.trim()
+      && [...detail.querySelectorAll('[data-e2e="user-info"] a[href*="/user/"]')]
+        .some(link => link.innerText?.trim() && !link.href.includes('/user/self'))) return true;
+  return [...root.querySelectorAll('[data-e2e="player-container"] video')].some(video =>
+    video.videoWidth > 0 && video.videoHeight > 0 && video.getClientRects().length > 0);
+}
