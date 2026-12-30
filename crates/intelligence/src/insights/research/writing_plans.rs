@@ -137,6 +137,40 @@ fn cursor_key(viewer: &Viewer, domain: Uuid, time: &str, plan: Uuid) -> String {
     content_hash(&serde_json::json!([viewer.member, domain, time, plan]).to_string())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffSearch {
+    domain_ref: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct Handoff {
+    work: Uuid,
+    plan: Uuid,
+    revision: i32,
+}
+
+/// Deliberately independent of writing-plan pagination and the visibility of shared work lists.
+pub async fn handoffs(viewer: &Viewer, input: HandoffSearch) -> Result<Vec<Handoff>> {
+    permit(viewer, input.domain_ref)?;
+    let rows: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        "SELECT work_ref, plan_ref, plan_revision FROM insights_writing_handoff
+         WHERE owner_member_ref=$1 AND domain_ref=$2 ORDER BY created_at DESC, work_ref DESC",
+    )
+    .bind(viewer.member)
+    .bind(input.domain_ref)
+    .fetch_all(viewer.db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(work, plan, revision)| Handoff {
+            work,
+            plan,
+            revision,
+        })
+        .collect())
+}
+
 const PAGE_SIZE: usize = 20;
 
 pub async fn list(viewer: &Viewer, input: Search) -> Result<Page> {

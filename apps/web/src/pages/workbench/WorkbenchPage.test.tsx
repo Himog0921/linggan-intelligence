@@ -1738,7 +1738,7 @@ it('keeps creation under operations with one breadcrumb and the desk entry in th
   expect(within(primary).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/topics', '/corpus', '/insights', '/collection', '/ops']);
   expect(within(primary).getByRole('link', { name: /运营/ })).toHaveAttribute('aria-current', 'page');
   const sidebar = screen.getByRole('complementary', { name: '运营导航' });
-  expect(within(sidebar).getByRole('link', { name: '运营稿件' })).toHaveAttribute('aria-current', 'page');
+  expect(within(sidebar).getByRole('link', { name: '我的创作' })).toHaveAttribute('aria-current', 'page');
   expect(within(sidebar).getByRole('button', { name: '收起创作子页面' })).toHaveAttribute('aria-expanded', 'true');
   expect(screen.queryByRole('group', { name: '写稿内容' })).not.toBeInTheDocument();
   expect(within(sidebar).getByRole('link', { name: '数据' })).toHaveAttribute('href', `/ops/overview?domain=${domain}`);
@@ -1957,4 +1957,52 @@ it('opens a stretched frame zoomed out far enough to show its whole width, and a
   await screen.findByLabelText('选题框：真实选题');
   await waitFor(() => expect(parseInt((document.querySelector('.desk .frame') as HTMLElement).style.width, 10)).toBe(2000));
   expect(zoomText()).toBe('100%');
+});
+
+vi.mock('../writing/library', () => ({
+  HistoryPicker: ({ context, onInsert }: { context: string; onInsert: (text: string) => void }) =>
+    <button type="button" title={context} onClick={() => onInsert('我的手记')}>插入手记</button>,
+}));
+
+it('专注写作在原稿光标插入手记，分段保留来源和结构，交付回同一份完整稿', async () => {
+  const current = deskEnvelope();
+  current.revision.document.paragraphSteps = [{ paragraphId: paragraph, step: 'scene' }];
+  current.revision.document.derivedSources = [{
+    target: { kind: 'paragraph', paragraphId: paragraph },
+    citation: current.revision.document.excerpts[0]!.citation,
+  }];
+  vi.mocked(api.readWork).mockResolvedValue(current);
+  vi.mocked(api.save).mockImplementationOnce(async (_id, request) => ({
+    requestId: request.requestId, workId: work, outcome: 'accepted', replayed: false,
+    revision: { ...current.revision, id: crypto.randomUUID(), number: 2, document: request.document },
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body&focus=1`]}>
+      <WorkbenchPage memberRef="writer" />
+    </TestRouter>
+  </QueryClientProvider>);
+  const field = await screen.findByRole('textbox', { name: '正文第 1 段' }) as HTMLTextAreaElement;
+  expect(screen.queryByText('检查面板')).not.toBeInTheDocument();
+  fireEvent.select(field, { target: { selectionStart: 3, selectionEnd: 3 } });
+  fireEvent.keyDown(field, { key: 'k', ctrlKey: true });
+  const insert = screen.getByRole('button', { name: '插入手记' });
+  expect(insert.title).toBe('甲😀\n原始正文');
+  fireEvent.click(insert);
+  expect(field).toHaveValue('甲😀我的手记\n原始正文');
+  expect(field).toHaveFocus();
+  expect(field.selectionStart).toBe(7);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(screen.getByLabelText('正文第 2 段')).toHaveValue('\n原始正文');
+  fireEvent.keyDown(window, { key: 's', metaKey: true });
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+  const saved = vi.mocked(api.save).mock.calls[0]![1].document;
+  expect(saved.canvas).toEqual(current.revision.document.canvas);
+  expect(saved.paragraphSteps).toEqual(saved.paragraphs.map(p => ({ paragraphId: p.id, step: 'scene' })));
+  expect(saved.derivedSources.map(row => row.target)).toEqual(saved.paragraphs.map(p => ({ kind: 'paragraph', paragraphId: p.id })));
+  fireEvent.click(screen.getByRole('button', { name: '交付 →' }));
+  expect(await screen.findByText('检查面板')).toBeInTheDocument();
+  expect(screen.getByLabelText('正文第 1 段')).toHaveValue('甲😀我的手记');
+  fireEvent.click(screen.getByRole('button', { name: '专注写作' }));
+  expect(await screen.findByRole('region', { name: '稿件专注写作' })).toBeVisible();
+  expect(api.execute).not.toHaveBeenCalled();
 });

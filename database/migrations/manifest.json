@@ -1228,6 +1228,10 @@
     {
       "id": "0312_ai_equal_input_and_cache_write_quote",
       "sha256": "a1c25206b99bc3bb7a901db42710a8ce351f59bcbcb2821282253a9906c82706"
+    },
+    {
+      "id": "0313_insights_writing_handoffs",
+      "sha256": "20a9f01b28479690e9861228378b21fb42df7bfb763a8a9d59a112504b172ef8"
     }
   ],
   "fixtures": {
@@ -1520,7 +1524,8 @@
         "0309_insights_writing_expression_pins",
         "0310_insights_continuous_research",
         "0311_insights_single_dispatch",
-        "0312_ai_equal_input_and_cache_write_quote"
+        "0312_ai_equal_input_and_cache_write_quote",
+        "0313_insights_writing_handoffs"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1779,7 +1784,8 @@
         "0309_insights_writing_expression_pins",
         "0310_insights_continuous_research",
         "0311_insights_single_dispatch",
-        "0312_ai_equal_input_and_cache_write_quote"
+        "0312_ai_equal_input_and_cache_write_quote",
+        "0313_insights_writing_handoffs"
       ]
     },
     "crates/evidence/tests/support/material_fixture.rs": {

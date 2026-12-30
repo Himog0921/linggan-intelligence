@@ -76,7 +76,7 @@ it('成员打开创作时优先选择有权访问的 ADHD 领域', async () => {
 it('成员的选题、稿件列表及详情都显示撤回，同时保留打开和登记发布', async () => {
   vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
   vi.mocked(creation.readWorkspace).mockResolvedValue({
-    works: [{ workId: draft.workId, title: draft.document.title, ownership: 'mine', publishedRevisionId: null, sourceWithdrawn: true }],
+    works: [{ workId: draft.workId, title: draft.document.title, ownership: 'mine', savedAt: null, publishedRevisionId: null, sourceWithdrawn: true }],
     ideas: [{ ideaRef: 'idea', anchorWorkId: draft.workId, anchorRevisionId: draft.revisionId,
       savedAt: '2026-12-07', name: '已关联选题', intent: '合成选题意图', sourceWithdrawn: true }],
     accounts: [account],
@@ -163,6 +163,110 @@ it('运营稿件交接保留入口，可返回当前交接的私有写案', asyn
   });
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
   expect(await screen.findByRole('link', { name: '回原写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=private-plan');
-  expect(screen.getByRole('link', { name: '我的写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain');
-  expect(screen.getByRole('link', { name: '运营稿件' })).toHaveAttribute('aria-current', 'page');
+  expect(screen.getByRole('link', { name: '我的创作' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain');
+  expect(screen.getByRole('link', { name: '我的创作' })).toHaveAttribute('aria-current', 'page');
+});
+
+function showMemberDraft(value: creation.Draft) {
+  const router = createMemoryRouter([{
+    path: '/',
+    element: <MemberDraft draft={value} accounts={[account]} refresh={vi.fn()} />,
+  }]);
+  return render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+}
+
+it('普通运营只检查当前可编辑的标题和正文，支持多行、表情和重新定位', () => {
+  vi.mocked(creation.save).mockClear();
+  vi.mocked(operations.createNativePublication).mockClear();
+  showMemberDraft({ ...draft, editable: true });
+  const title = screen.getByRole('textbox', { name: '标题' });
+  const body = screen.getByRole('textbox', { name: '正文' }) as HTMLTextAreaElement;
+  const trigger = screen.getByRole('button', { name: '发布前审稿' });
+  fireEvent.compositionStart(body);
+  expect(trigger).toBeDisabled();
+  fireEvent.compositionEnd(body);
+  fireEvent.change(title, { target: { value: '周一的三个动作' } });
+  const paragraph = '每天家长陪孩子写半小时作业。';
+  fireEvent.change(body, { target: { value: '🎒早上\n准备出门。\n\n' + paragraph } });
+  fireEvent.click(trigger);
+  expect(screen.getByText(/仅在本机检查当前标题和正文，不含封面、内页和图片/)).toBeVisible();
+  fireEvent.click(within(screen.getByRole('article', { name: '承诺兑现' })).getByRole('button', { name: '定位修改' }));
+  expect(title).toHaveFocus();
+  const action = within(screen.getByRole('article', { name: '执行条件' })).getByRole('button', { name: '定位修改' });
+  fireEvent.click(action);
+  expect(body).toHaveFocus();
+  expect(body.value.slice(body.selectionStart, body.selectionEnd)).toBe(paragraph);
+  fireEvent.change(body, { target: { value: body.value + '下班晚时可以自己先做。' } });
+  expect(action).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
+  expect(screen.queryByRole('article', { name: '执行条件' })).not.toBeInTheDocument();
+  fireEvent.keyDown(body, { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(body).toHaveFocus();
+  expect(creation.save).not.toHaveBeenCalled();
+  expect(operations.createNativePublication).not.toHaveBeenCalled();
+});
+
+it.each([{ editable: false }, { restricted: true }, { sourceWithdrawn: true }])('只读、受限和已撤回稿件不重新呈现审稿摘句 %j', flags => {
+  showMemberDraft({ ...draft, editable: true, ...flags });
+  expect(screen.queryByRole('button', { name: '发布前审稿' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: '发布前审稿' })).not.toBeInTheDocument();
+});
+
+function openMemberFocus(value: creation.Draft) {
+  vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
+  vi.mocked(creation.readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: [account] });
+  vi.mocked(creation.readDraft).mockResolvedValue(value);
+  const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="writer" /> }],
+    { initialEntries: ['/ops/creation?domain=domain&work=draft&view=body&focus=1'] });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+}
+
+it('运营稿在专注写作与交付间保留未保存的编辑、发布账号和原始段落 ID', async () => {
+  vi.mocked(creation.save).mockClear().mockImplementationOnce(async (workId, command) => ({
+    workId, requestId: command.requestId, outcome: 'accepted', replayed: false,
+    revision: { id: 'updated', document: command.document, number: 2, savedAt: '2026-12-01', referenceFormat: 'current' },
+  }));
+  openMemberFocus({ ...draft, editable: true, document: { ...draft.document, tags: ['写作'], paragraphs: [{ id: 'first', text: '旧稿' }] } });
+  const first = await screen.findByLabelText('正文第 1 段');
+  fireEvent.change(first, { target: { value: '改写段落' } });
+  fireEvent.click(screen.getByRole('button', { name: '发布前审稿' }));
+  expect(screen.getByText(/仅在本机检查当前标题和正文/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '交付 →' }));
+  expect(await screen.findByLabelText('正文')).toHaveValue('改写段落');
+  expect(screen.getByLabelText('话题')).toHaveValue('写作');
+  expect(screen.getByLabelText('发布账号')).toHaveValue('account');
+  expect(screen.getByRole('button', { name: '登记发布' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '专注写作' }));
+  fireEvent.keyDown(await screen.findByLabelText('正文第 1 段'), { key: 's', ctrlKey: true });
+  await screen.findByText('已保存');
+  expect(creation.save).toHaveBeenCalledWith('draft', expect.objectContaining({
+    expectedRevision: 'saved-revision',
+    document: expect.objectContaining({ accountRef: 'account', tags: ['写作'], paragraphs: [{ id: 'first', text: '改写段落' }] }),
+  }));
+});
+
+it.each([{ editable: false }, { editable: true, restricted: true }, { editable: true, sourceWithdrawn: true }])(
+  '不可编辑、受限和已撤回稿件不通过 focus 参数开启专注写作 %#', async change => {
+    openMemberFocus({ ...draft, ...change });
+    await screen.findByRole('heading', { name: change.editable ? '编辑稿件' : '已有结构化稿' });
+    expect(screen.queryByRole('region', { name: '稿件专注写作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '专注写作' })).not.toBeInTheDocument();
+  },
+);
+
+it('专注写作收藏本人选段，跨段回退只合并自由文本', async () => {
+  openMemberFocus({ ...draft, editable: true, document: { ...draft.document, paragraphs: [{ id: 'first', text: '今天慢一步' }] } });
+  const first = await screen.findByLabelText('正文第 1 段');
+  fireEvent.select(first, { target: { selectionStart: 2, selectionEnd: 5 } });
+  fireEvent.click(screen.getByRole('button', { name: '存到积累' }));
+  expect(screen.getByText('已存到本机手记')).toBeVisible();
+  fireEvent.select(first, { target: { selectionStart: 2, selectionEnd: 2 } });
+  fireEvent.keyDown(first, { key: 'Enter' });
+  const second = screen.getByLabelText('正文第 2 段');
+  expect(second).toHaveValue('慢一步');
+  fireEvent.keyDown(second, { key: 'Backspace' });
+  expect(first).toHaveValue('今天慢一步');
+  expect(first).toHaveFocus();
+  expect(screen.queryByLabelText('正文第 2 段')).not.toBeInTheDocument();
 });

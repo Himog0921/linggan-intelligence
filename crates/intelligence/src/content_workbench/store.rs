@@ -485,9 +485,28 @@ pub async fn create_work_as_in(
     r: &CreateRequest,
     member: Option<Uuid>,
 ) -> Result<SaveReceipt, WorkbenchError> {
-    let command = hash(serde_json::to_vec(&match member {
-        Some(member) => json!(["create", r, member]),
-        None => json!(["create", r]),
+    create_work_with_origin_in(tx, r, member, None).await
+}
+
+/// The origin is command metadata, never part of the shared work document or its receipt.
+#[derive(Clone, Copy)]
+pub struct WritingOrigin {
+    pub plan_ref: Uuid,
+    pub revision: i32,
+}
+
+pub async fn create_work_with_origin_in(
+    tx: &mut Transaction<'_, Postgres>,
+    r: &CreateRequest,
+    member: Option<Uuid>,
+    origin: Option<WritingOrigin>,
+) -> Result<SaveReceipt, WorkbenchError> {
+    // Preserve old command identities. A request cannot be replayed to link a different plan.
+    let command = hash(serde_json::to_vec(&match (member, origin) {
+        (Some(member), Some(plan)) => json!(["create", r, member, plan.plan_ref, plan.revision]),
+        (Some(member), None) => json!(["create", r, member]),
+        (None, None) => json!(["create", r]),
+        (None, Some(_)) => return Err(WorkbenchError::Invalid("writing_origin")),
     })?);
     ensure_request_owner_in(tx, r.request_id, RequestOwner::Work).await?;
     let mut result = if let Some(r) = replay(tx, r.request_id, &command).await? {
@@ -502,6 +521,21 @@ pub async fn create_work_as_in(
         if !domain_exists {
             return Err(WorkbenchError::Invalid("domainRef"));
         }
+        if let (Some(owner), Some(plan)) = (member, origin) {
+            let current: i32 = sqlx::query_scalar(
+                "SELECT revision FROM insights_personal_writing_plan
+                 WHERE plan_ref=$1 AND owner_member_ref=$2 AND domain_ref=$3 FOR SHARE",
+            )
+            .bind(plan.plan_ref)
+            .bind(owner)
+            .bind(r.domain_ref)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or(WorkbenchError::NotFound)?;
+            if current != plan.revision {
+                return Err(WorkbenchError::Invalid("writing_plan_changed"));
+            }
+        }
         let work = Uuid::new_v4();
         if let Some(member) = member {
             sqlx::query("INSERT INTO linggan_creation_work(work_ref,domain_ref,saved_by,created_by_member_ref) VALUES($1,$2,'local_machine',$3)")
@@ -513,6 +547,20 @@ pub async fn create_work_as_in(
         let mut doc = r.document.clone();
         prepare(tx, work, r.domain_ref, None, &mut doc).await?;
         let revision = append(tx, work, None, doc).await?;
+        if let (Some(owner), Some(plan)) = (member, origin) {
+            sqlx::query(
+                "INSERT INTO insights_writing_handoff
+                    (work_ref,plan_ref,plan_revision,owner_member_ref,domain_ref)
+                 VALUES ($1,$2,$3,$4,$5)",
+            )
+            .bind(work)
+            .bind(plan.plan_ref)
+            .bind(plan.revision)
+            .bind(owner)
+            .bind(r.domain_ref)
+            .execute(&mut **tx)
+            .await?;
+        }
         receipt(
             tx,
             work,

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "68c2853a5de6583aa7226d2839785d304c260d6f3030f4825a311c2ebaa1572f",
+  "fingerprint": "867adc456445b2e44a0f9d0216f48bbd9a9cecce6a8a320726522e0086fca18c",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -395,7 +395,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "3b9fb2deb2351c3732589644db75fb1877010726a0c2f07453a437e5cc10b54a"
+      "sha256": "9a6de483b0b2d35677d6ce38957acd52bd41519e129323327b0cc1667002585f"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "59982ba5395201a3e441573e7a8711840f1ffc8eac29dd089f555cf3dcbeeef7"
+      "sha256": "5c90a631d523455824547a4718dff085b98f593859ac308914b5e83000a7141d"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

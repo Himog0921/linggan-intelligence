@@ -162,7 +162,7 @@ describe('经历库', () => {
     fireEvent.change(screen.getByLabelText('经历正文'), { target: { value: '合成经历正文' } });
     fireEvent.click(screen.getByRole('button', { name: '保存经历' }));
     const retry = await screen.findByRole('button', { name: '核对并重试原请求' });
-    expect(screen.getByRole('button', { name: '产品事实卡' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '产品与衔接' })).toBeDisabled();
     client.setQueryData(['creation-assets', 'experiences', account], [{ ...item, revision: 2 }]);
     expect(retry).toBeInTheDocument();
     fireEvent.click(retry);
@@ -233,7 +233,7 @@ describe('经历库', () => {
     fireEvent.click(screen.getByRole('button', { name: '经历' }));
     await ready();
     fireEvent.change(screen.getByLabelText('经历正文'), { target: { value: '未保存的合成内容' } });
-    fireEvent.click(screen.getByRole('button', { name: /^人设事实/ }));
+    fireEvent.click(screen.getByRole('button', { name: '账号身份' }));
     expect(window.confirm).toHaveBeenCalled();
     expect(screen.getByLabelText('经历正文')).toHaveValue('未保存的合成内容');
     vi.restoreAllMocks();

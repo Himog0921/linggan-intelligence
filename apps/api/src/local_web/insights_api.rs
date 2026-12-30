@@ -134,6 +134,7 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             &Method::GET,
             ["domains"]
             | ["topics"]
+            | ["writing-handoffs"]
             | ["materials"]
             | ["semantic", "summary"]
             | ["discovery", "notes"],

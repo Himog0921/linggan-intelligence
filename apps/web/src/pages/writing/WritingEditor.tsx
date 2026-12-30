@@ -1,3 +1,5 @@
+import { originalReference, recordUse, rememberOriginal } from './library/lastUse';
+import { useHandoffs, workHref } from './handoffHistory';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
@@ -6,11 +8,23 @@ import { InlineNotice } from '../../shared/InlineNotice';
 import { SelectField } from '../../shared/SelectField';
 import { useDiscoveryReturn } from '../insights/discoveryReturn';
 import type { Spot } from '../workbench/deskLayout';
+import { ReviewPanel } from '../workbench/review/ReviewPanel';
+import type { DraftLine, ReviewFinding } from '../workbench/review/inspectDraft';
 import { pickKey, writingUrl, type Material, type Paragraph, type Plan, type Resolved, type Slot } from './api';
 import { combination, orderedMaterials, organize, type Suggestion } from './organize';
-import { materialLabel, readableParagraphs, recheckedSources, slotLabel } from './presentation';
+import { displayLimits, materialLabel, readableParagraphs, recheckedSources, slotLabel } from './presentation';
 import { WritingCanvas } from './WritingCanvas';
-import { ForkWritingAction } from './ForkWritingAction';
+import { FocusDesk } from '../../shared/FocusDesk';
+import { EditionMenu, GraphicDelivery, MemoAction } from './editions';
+import { WritingMethods } from './methods/WritingMethods';
+import { describe, guideKey, guides, saveGuides, type Guide } from './methods/guides';
+import methodCss from './methods/Methods.module.css';
+import { addWritingNote, useLibrary, WritingLibrary, type LibraryItem } from './library';
+import { EvidenceCount, EvidenceProvider, EvidenceToolbar, rankEvidence, useEvidence } from './evidence';
+import { sceneTerms } from './library/model';
+import { FlowPaper } from './FlowPaper';
+import { insertExtract, type Cursor } from './draftFlow';
+import css from './Studio.module.css';
 import { WritingSourceIndex } from './WritingSourceIndex';
 import { RelatedMaterials, type Candidate } from './RelatedMaterials';
 import { ReplaceMaterial } from './ReplaceMaterial';
@@ -33,10 +47,76 @@ function afterParagraph(paragraphs: Paragraph[], id: string, direction: -1 | 1) 
   return next;
 }
 
-export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role: string; onSaved: (plan: Plan) => void }) {
+function ReviewReference({ item, topic }: { item: ReviewFinding; topic: string }) {
+  const { library, onRequestLibrary, inspect, paragraphs } = useEvidence();
+  const [open, setOpen] = useState(false);
+  const command = item.kind === '执行条件' ? '边界' : item.kind === '承诺兑现' ? '反例' : '追问';
+  const matches = open ? rankEvidence(library.items, command, topic + ' ' + item.quote).slice(0, 3) : [];
+  return <details onToggle={event => {
+    setOpen(event.currentTarget.open);
+    if (event.currentTarget.open) onRequestLibrary?.();
+  }}>
+    <summary>查读者原话 · {command}</summary>
+    <p>仅供核对，不参与审稿判断。</p>
+    {matches.length ? matches.map(row => <button className={css.citation} key={row.id}
+      onClick={() => inspect(item.anchor === 'title' ? paragraphs[0]!.id : item.anchor, row.id)}>{row.text}<small>查看出处 · {row.title}</small></button>) :
+      <p>{library.readerLoading ? '正在核对读者原话…' : library.readerError || '已加载的原话中没有合适片段，可到评论库按场景查找。'}</p>}
+  </details>;
+}
+
+function PlanReview({ draft, onLocate, onClose }: {
+  draft: Plan;
+  onLocate: (anchor: string) => void;
+  onClose: () => void;
+}) {
+  const readable = new Set(readableParagraphs(draft));
+  const hidden: string[] = [];
+  const lines: DraftLine[] = [{ id: 'title', kind: 'title', text: draft.title }];
+  for (const paragraph of draft.document.paragraphs) {
+    const visible = readable.has(paragraph) && (!paragraph.material_id ||
+      draft.document.materials.some(material => material.id === paragraph.material_id));
+    if (!visible) hidden.push(paragraph.id);
+    // Blank placeholders preserve the editor's paragraph numbering.
+    lines.push({ id: paragraph.id, kind: 'body', text: visible ? paragraph.text : '' });
+  }
+  return <>
+    <p className={styles.status}>仅含可见段落，素材批注和画布不参与审稿。{hidden.length > 0 && '已跳过来源不可用的段落。'}</p>
+    {/* Drop the old quotations as soon as a source becomes unavailable. */}
+    <ReviewPanel textOnly key={JSON.stringify([draft.plan_ref, hidden])} lines={lines} reference={item => <ReviewReference item={item} topic={draft.title} />} onLocate={onLocate} onClose={onClose} />
+  </>;
+}
+
+export function WritingEditor({ initial, role, onSaved, memberRef }: { initial: Plan; role: string; memberRef: string; onSaved: (plan: Plan) => void }) {
   const editor = useWritingEditor(initial, onSaved);
+  const [query] = useSearchParams();
+  const requested = query.get('publication');
+  const [previous] = useState(() => originalReference(memberRef,initial));
+  const publication = requested || previous;
+  useEffect(() => {
+    if (requested) rememberOriginal(memberRef,initial,requested);
+  }, [memberRef,initial,requested]);
+  const [active, setActive] = useState(!!requested);
+  const library = useLibrary(editor.checking || editor.sourceFailed ? null : editor.draft, active, memberRef, role, { publication });
+  function activate() {
+    if (active) return;
+    setActive(true);
+    const term = sceneTerms([library.topic, ...readableParagraphs(editor.draft).slice(1, 3).map(row => row.text)].join(' '))[0];
+    if (term) library.search(term);
+  }
+  return <EvidenceProvider draft={editor.draft} library={library} owner={memberRef} onRequestLibrary={activate}>
+    <WritingSurface memberRef={memberRef} role={role} editor={editor} library={library} activate={activate} />
+  </EvidenceProvider>;
+}
+
+function WritingSurface({ editor, role, memberRef, library, activate }: {
+  memberRef: string;
+  editor: ReturnType<typeof useWritingEditor>;
+  role: string;
+  library: ReturnType<typeof useLibrary>;
+  activate: () => void;
+}) {
   const { draft, edit } = editor;
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requestedMaterial = params.get('material');
   const [pane, setPane] = useState<Pane>(requestedMaterial ? 'materials' : 'write');
   const [sourceId, setSourceId] = useState<string | null>(null);
@@ -50,15 +130,35 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
   const [copying, setCopying] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const addFocus = useRef<string | null>(null);
+  const reviewTrigger = useRef<HTMLButtonElement>(null);
+  const titleInput = useRef<HTMLTextAreaElement>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [forkDestination, setForkDestination] = useState<string | null>(null);
   const navigate = useNavigate();
   const { state: routeState } = useLocation();
   const pendingEdits = editor.dirty || editor.needsCheck || editor.status === 'saving';
   const blocked = useBlocker(pendingEdits);
   useEffect(() => {
+    if (!requestedMaterial || pane !== 'write' || pendingEdits) return;
+    const next = new URLSearchParams(params);
+    next.delete('material');
+    setParams(next, { replace: true, state: routeState, preventScrollReset: true });
+  }, [requestedMaterial, pane, pendingEdits, params, setParams, routeState]);
+  useEffect(() => {
     if (forkDestination && !pendingEdits) void navigate(forkDestination, { state: routeState });
   }, [forkDestination, navigate, pendingEdits, routeState]);
   const { plan_ref: planId, domain_ref: domain, document: doc } = draft;
+  const methodKey = guideKey(memberRef, domain, planId);
+  const [method, setMethod] = useState<Guide | undefined>(() => guides(methodKey)[0]);
+  const [methodsOpen, setMethodsOpen] = useState(false);
+  function applyMethod(next?: Guide) {
+    setMethod(next);
+    setMethodsOpen(false);
+    if (!saveGuides(methodKey,next ? [next] : [])) setNotice('写法提示仅本次有效，本机保存失败。');
+  }
+  function collect(text: string) {
+    setNotice(addWritingNote(memberRef,domain,text) ? '已存到本机「我的积累」，输入 @ 可找回。' : '未能保存手记，请检查本机存储。');
+  }
   const sources = new Map(draft.sources.map(source => [source.material_id, source]));
   const ranked = organize(draft);
   const suggestions = new Map(ranked.map(suggestion => [suggestion.materialId, suggestion]));
@@ -83,9 +183,20 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
 
   function show(next: Pane) {
     setPane(next);
+    if (next !== 'write') { setReviewOpen(false); setShelf(null); }
+    panel.current?.parentElement?.scrollTo?.(0, 0);
     setNotice('');
     setCopied(null);
     if (next === 'preview') void editor.recheck();
+  }
+
+  function locateReview(anchor: string) {
+    if (editor.composing) return;
+    const field = anchor === 'title' ? titleInput.current :
+      Array.from(panel.current?.querySelectorAll('textarea') ?? []).find(item => item.id === 'writing-paragraph-' + anchor);
+    field?.focus();
+    field?.select();
+    field?.scrollIntoView?.({ block: 'center' });
   }
 
   function source(id: string) {
@@ -260,16 +371,137 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
 
   const usedProfiles = new Set(draft.sources.filter(item => item.profile_ref && adopted.has(item.material_id)).map(item => item.profile_ref));
   const title = draft.title.trim() || '未命名写案';
-  return <>
-    <div className={styles.header}>
-      <h1>{title}</h1>
-      <div className={styles.actions}>
-        <Link to={writingUrl(domain)} state={routeState}>我的写案</Link>
-        <Link {...discovery}>回发现找素材</Link>
-        <ForkWritingAction plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
-        <ActionButton variant="quiet" onClick={() => setHandoff(true)}>另存成稿</ActionButton>
-      </div>
+  const count = readableParagraphs(draft).reduce((total, p) => total + Array.from(p.text.trim()).length, 0);
+  const [activeParagraph, setActiveParagraph] = useState<string>();
+  const cursor = useRef<Cursor | undefined>(undefined);
+  const [help, setHelp] = useState(false);
+  const [shelf, setShelf] = useState<'search' | 'feed' | 'history' | null>(params.get('publication') ? 'history' : null);
+  const { attach, fields, unlink } = useEvidence();
+  const [heading, setHeading] = useState(false);
+  const [titleIdeas, setTitleIdeas] = useState<string[]>([]);
+  const [shortView, setShortView] = useState(false);
+  const [proposed, setProposed] = useState('');
+  const [wide, setWide] = useState(false);
+  const [lastShelf, setLastShelf] = useState<'search' | 'feed' | 'history'>(library.history.publication ? 'history' : 'search');
+  const pageOpen = pane === 'write';
+
+  function openShelf(mode: typeof shelf) {
+    if (mode) {
+      activate();
+      setLastShelf(mode);
+      setReviewOpen(false);
+      if (!pageOpen) show('write');
+    }
+    if (!mode) {
+      const id = cursor.current?.id;
+      if (id) fields.current.get(id)?.focus({ preventScroll: true });
+    }
+    setShelf(mode);
+  }
+
+  function attachHere(item: LibraryItem) {
+    const id = cursor.current?.id;
+    const target = visibleRows.find(p => p.id === id) ?? visibleRows.at(-1);
+    if (!target?.text.trim()) { setNotice('先写下一段想法，再挂段旁证据。'); return; }
+    attach(target.id, item);
+  }
+
+  function insert(item: LibraryItem, at = cursor.current) {
+    if (editor.composing) return;
+    const result = insertExtract(draft, at, item);
+    if (!result) { setNotice('未插入。请核对来源权限、段落长度和素材上限。'); return; }
+    if (at && at.start && result.plan.document.paragraphs.length > doc.paragraphs.length &&
+        at.end < (doc.paragraphs.find(p => p.id === at.id)?.text.length ?? 0)) unlink(at.id);
+    edit(() => result.plan);
+    recordUse(memberRef, draft, [item.id]);
+    setNotice(item.candidate ? '已按落点摘入，保留出处。交接只带自写段落。' : '已插入，可撤销。');
+    requestAnimationFrame(() => {
+      const field = fields.current.get(result.id);
+      field?.focus();
+      field?.setSelectionRange(result.offset, result.offset);
+    });
+  }
+
+  function audit() {
+    setShelf(null);
+    if (!pageOpen) show('write');
+    setReviewOpen(!reviewOpen);
+  }
+
+  useEffect(() => {
+    let alt = false;
+    function keys(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor.composing ||
+          document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="listbox"]')) return;
+      const meta = event.metaKey || event.ctrlKey;
+      if (event.key === 'Alt' && !event.repeat && pageOpen) { alt = true; return; }
+      if (event.key !== 'Alt') alt = false;
+      if (meta && event.key.toLowerCase() === 'k') openShelf('search');
+      else if (meta && event.key.toLowerCase() === 's') void editor.save();
+      else if (meta && event.shiftKey && event.key === 'Enter') openShelf(shelf ? null : lastShelf);
+      else if (event.key === 'Escape' && shelf) openShelf(null);
+      else return;
+      event.preventDefault();
+    }
+    function up(event: KeyboardEvent) {
+      if (alt && event.key === 'Alt') { alt = false; openShelf(shelf === 'feed' ? null : 'feed'); }
+    }
+    window.addEventListener('keydown', keys);
+    window.addEventListener('keyup', up);
+    return () => { window.removeEventListener('keydown', keys); window.removeEventListener('keyup', up); };
+  });
+  const visibleRows = readableParagraphs(draft);
+  const editRows = (paragraphs: Paragraph[]) => edit(current => ({ ...current, document: { ...current.document, paragraphs } }));
+  const { receipts, unavailable } = useHandoffs(memberRef, domain, pane === 'preview');
+  const transfers = receipts.filter(row => row.plan === planId);
+  const header = <>
+    <Link className={css.brand} to={writingUrl(domain)} state={routeState}><b aria-hidden>LI</b><span>我的创作</span></Link>
+    <span aria-hidden className={css.secondary}>/</span>
+    <button className={css.topic} aria-label="素材" title={title + ' · 本题材料'} onClick={() => show(pane === 'materials' ? 'write' : 'materials')}>
+      <span>{draft.sources.find(s => s.state === 'available' && s.title)?.title || '选题'}</span>⌄
+    </button>
+    <EditionMenu plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
+  </>;
+  const tabs = <>
+    <button aria-pressed={pageOpen} onClick={() => show('write')}>写作</button>
+    <button aria-label="看画布" aria-pressed={pane === 'canvas'} onClick={() => show('canvas')}>画布 <small>{doc.materials.length}</small></button>
+    <button aria-label="预览写案" aria-pressed={pane === 'preview'} onClick={() => show('preview')}>预览</button>
+  </>;
+  const actions = <>
+    <button className={css.small} onClick={() => openShelf('search')}>速搜 <kbd>⌘K</kbd></button>
+    <button ref={reviewTrigger} className={css.audit} data-review-toggle="" aria-expanded={reviewOpen} disabled={editor.composing} onClick={audit}>发布前审稿</button>
+    <button className={css.small} aria-label={editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : '保存'}
+      disabled={editor.composing || (!editor.dirty && !editor.needsCheck) || !!editor.conflict || editor.status === 'saving'}
+      onClick={() => void editor.save()}><span role="status">{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : saveLabel[editor.status]}</span></button>
+    <button className={css.help} aria-label="快捷键与使用指南" onClick={() => setHelp(true)}>?</button>
+    <button className={css.deliver} onClick={() => show('preview')}>交付 →</button>
+  </>;
+  const rail = reviewOpen ? <div className={css.review}>
+    <h2>发布前审稿</h2>
+    <PlanReview draft={draft} onLocate={locateReview} onClose={() => {
+      if (document.activeElement?.closest('[aria-label="发布前审稿"]')) reviewTrigger.current?.focus();
+      setReviewOpen(false);
+    }} />
+    <MemoAction plan={draft} />
+  </div> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onClose={() => openShelf(null)}
+    contextText={visibleRows.find(p => p.id === activeParagraph)?.text} onPick={addMaterial} onInsert={item => insert(item)} onAttach={attachHere} /> : undefined;
+  const footer = <>
+    <div className={css.group}>
+      <span>{count} 字</span>
+      <button className={css.small} disabled={!editor.canUndo || editor.composing} onClick={editor.undo}>撤销</button>
+      <Link className={css.secondary} {...discovery}>回发现找素材</Link>
     </div>
+    <div className={css.group}>
+      {shelf && <button className={css.small} onClick={() => setWide(!wide)}>{wide ? '还原宽度' : '放大参考'}</button>}
+      <EvidenceCount />
+      <button className={css.small} aria-pressed={shortView} onClick={() => { show('write'); setShortView(!shortView); }}>前三行</button>
+      <button className={css.small} onClick={() => openShelf(shelf === 'feed' ? null : 'feed')}><kbd>⌥</kbd> 刷对标</button>
+      <button className={css.small} onClick={() => openShelf(shelf ? null : lastShelf)}><kbd>⌘⇧↵</kbd> {shelf ? '专注' : lastShelf === 'history' && library.history.publication ? '查看原作' : '展开参考'}</button>
+    </div>
+  </>;
+  return <>
+    <FocusDesk label="写案编辑区" heading={header} tabs={tabs} actions={actions} aside={rail} expanded={!!shelf && wide}
+      asideLabel={reviewOpen ? '审稿建议' : '写作参考'} footer={footer} notices={<>
     {editor.message && <InlineNotice tone="error">{editor.message}</InlineNotice>}
     {editor.conflict && <InlineNotice tone="warning" action={<ActionButton onClick={() => setCompare(true)}>比较版本</ActionButton>}>
       服务器已有新版本，当前编辑仍保留在这里。
@@ -277,67 +509,49 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
     {editor.sourceFailed && <InlineNotice tone="warning" action={<ActionButton onClick={() => void editor.recheck()}>重新核对</ActionButton>}>
       未能核对来源，关联内容暂时隐藏。
     </InlineNotice>}
-    <div className={`${styles.layout} ${pane === 'canvas' ? styles.canvasOnly : ''}`}>
-      <section aria-label="写案无限画布" className={`${styles.canvas} ${pane === 'canvas' ? styles.showCanvas : ''}`}>
-        <WritingCanvas plan={draft} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
-          onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} />
-      </section>
-      <section className={styles.workspace} aria-label="写案编辑区">
-        <div className={styles.top}>
-          <div className={styles.tabs} role="group" aria-label="写案视图">
-            <ActionButton size="compact" variant="quiet" aria-pressed={pane === 'write'} onClick={() => show('write')}>写案</ActionButton>
-            <ActionButton size="compact" variant="quiet" aria-pressed={pane === 'materials'} onClick={() => show('materials')}>素材</ActionButton>
-            <ActionButton size="compact" variant="quiet" aria-pressed={pane === 'preview'} onClick={() => show('preview')}>预览写案</ActionButton>
-            <ActionButton size="compact" variant="quiet" aria-pressed={pane === 'canvas'} onClick={() => show('canvas')}>看画布</ActionButton>
-          </div>
-          <div className={styles.actions}>
-            <ActionButton size="compact" variant="quiet" disabled={!editor.canUndo || editor.composing} onClick={editor.undo}>撤销</ActionButton>
-            <ActionButton size="compact" variant="outline" busy={editor.status === 'saving'} disabled={editor.composing || (!editor.dirty && !editor.needsCheck) || !!editor.conflict}
-              onClick={() => void editor.save()}>{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : '保存'}</ActionButton>
-            <span className={styles.status} role="status">{saveLabel[editor.status]}</span>
-          </div>
-        </div>
-        <div ref={panel} className={styles.panel}>
-          {notice && <p className={styles.status} role="status">{notice}</p>}
-          {pane === 'write' && <>
-            <label className={styles.formField}>写案标题
-              <input value={draft.title} placeholder="自己起个标题" maxLength={200}
-                onCompositionStart={() => editor.compose(true)} onCompositionEnd={() => editor.compose(false)}
-                onChange={event => edit(current => ({ ...current, title: event.target.value }))} />
-            </label>
-            <div className={styles.actions}>
-              <ActionButton variant="primary" disabled={doc.paragraphs.length >= 256} onClick={() => addParagraph()}>我来补写</ActionButton>
-              <ActionButton variant="quiet" onClick={() => show('materials')}>{doc.materials.length ? `看素材 · ${doc.materials.length} 份` : '整理素材'}</ActionButton>
+      {notice && <div className={css.notice} role="status">{notice}<button className={css.small} aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
+    </>}>
+      <div ref={panel} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
+        {pane === 'canvas' && <section aria-label="写案无限画布">
+          <WritingCanvas plan={draft} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
+            onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} />
+        </section>}
+        {pageOpen && <>
+          <div className={css.meta}>
+            <span>小红书图文 · {library.account?.name || '个人写案'}</span>
+            <div className={css.group}>
+              <EvidenceToolbar />
+              <button className={css.small} aria-pressed={!!method} onClick={() => setMethodsOpen(true)}>写法</button>
+              <button className={css.small} onClick={() => { setProposed(draft.title); setHeading(true); }}>标题</button>
+              <button className={css.small} onClick={() => show('preview')}>图文</button>
+              <button className={css.small} onClick={audit}>检查</button>
             </div>
-            {doc.paragraphs.length === 0 && <EmptyState title="从一段话开始">可以直接补写，也可以从素材中采用一条。</EmptyState>}
-            {doc.paragraphs.map((paragraph, index) => {
-              const material = doc.materials.find(item => item.id === paragraph.material_id);
-              const from = material && sources.get(material.id);
-              const hidden = !!paragraph.material_id && (from?.state !== 'available' || from.expression_only);
-              const id = `writing-paragraph-${paragraph.id}`;
-              return <article key={paragraph.id} className={styles.card}>
-                <div className={styles.rowHeader}>
-                  <label htmlFor={hidden ? undefined : id}>{material?.slot ? slotLabel[material.slot] : `第 ${index + 1} 段`}</label>
-                  <div className={styles.actions}>
-                    {material && <ActionButton size="compact" variant="quiet" onClick={() => source(material.id)}>看出处</ActionButton>}
-                    <ActionButton size="compact" variant="quiet" disabled={index === 0} aria-label={`上移第 ${index + 1} 段`} onClick={() => edit(current => ({
-                      ...current, document: { ...current.document, paragraphs: afterParagraph(current.document.paragraphs, paragraph.id, -1) },
-                    }))}>上移</ActionButton>
-                    <ActionButton size="compact" variant="quiet" disabled={index === doc.paragraphs.length - 1} aria-label={`下移第 ${index + 1} 段`} onClick={() => edit(current => ({
-                      ...current, document: { ...current.document, paragraphs: afterParagraph(current.document.paragraphs, paragraph.id, 1) },
-                    }))}>下移</ActionButton>
-                  </div>
-                </div>
-                {hidden ? <p className={styles.status}>{editor.checking ? '正在核对关联来源…' : '关联内容已隐藏。'}</p> : <div className={styles.formField}>
-                  <textarea id={id} rows={3} value={paragraph.text} placeholder="写下自己的想法" maxLength={20000}
-                    onCompositionStart={() => editor.compose(true)} onCompositionEnd={() => editor.compose(false)}
-                    onChange={event => edit(current => ({ ...current, document: { ...current.document, paragraphs: current.document.paragraphs.map(item => item.id === paragraph.id ? { ...item, text: event.target.value } : item) } }))} />
-                </div>}
-                <ActionButton size="compact" variant="quiet" onClick={() => removeParagraph(paragraph)}>{material ? '放回备选' : '移除此段'}</ActionButton>
-              </article>;
-            })}
-          </>}
-          {pane === 'materials' && <>
+          </div>
+          <div className={css.titleRow}>
+            <h1 aria-label={title}><textarea rows={1} ref={titleInput} aria-label="写案标题" value={draft.title} placeholder="写个标题" maxLength={200}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  event.preventDefault();
+                  if (!doc.paragraphs.length) addParagraph();
+                  else fields.current.get(visibleRows[0]?.id ?? '')?.focus();
+                }
+              }}
+              onCompositionStart={() => editor.compose(true)} onCompositionEnd={() => editor.compose(false)}
+              onChange={event => edit(current => ({ ...current, title: event.target.value.replace(/[\r\n]+/g, ' ') }))} /></h1>
+            <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
+          </div>
+          {shortView && <div className={css.lead}><b>前三行预览</b><p>{visibleRows.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
+          {method && <div className={methodCss.guide}>
+            <strong>{method.name}</strong><span>{describe(method)}</span>
+            <button className={css.small} aria-label="收起写法提示" onClick={() => applyMethod()}>×</button>
+          </div>}
+          <FlowPaper onCollect={collect} draft={draft} cursor={cursor} onActive={setActiveParagraph} onEdit={editRows} checking={editor.checking}
+            onCompose={editor.compose} onInsert={insert} onNotice={setNotice} onSource={material => source(material.id)}
+            onRemove={removeParagraph} onMove={(id, direction) => editRows(afterParagraph(doc.paragraphs, id, direction))} />
+          <button className={doc.paragraphs.length ? css.add : css.begin} disabled={doc.paragraphs.length >= 256}
+            onClick={() => addParagraph()}>{doc.paragraphs.length ? '＋ 我来补写' : '写下第一句话，输入 / 找原声，@ 找积累…'}</button>
+        </>}
+        {pane === 'materials' && <div className={styles.panel}>
             <div className={styles.rowHeader}><h2>这篇的素材</h2><Link {...discovery}>继续选材</Link></div>
             {arrangement && <details className={styles.card} key={arrangement.materialIds.join(',')}>
               <summary>对照不同作品的素材</summary>
@@ -365,23 +579,60 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
               onCompose={editor.compose} />)}
             {retired.length > 0 && <ActionButton variant="quiet" onClick={() => setRetired([])}>显示收起的素材</ActionButton>}
             <RelatedMaterials plan={draft} onPick={addMaterial} />
-          </>}
+          </div>}
           {pane === 'preview' && <>
             <div className={styles.rowHeader}>
-              <h2>写案预览</h2>
-              <ActionButton variant="primary" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
+              <h2>预览与交付</h2>
+              <div className={styles.actions}>
+                <ActionButton variant="quiet" onClick={() => show('write')}>返回修改</ActionButton>
+                <ActionButton variant="outline" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
+                <ActionButton variant={transfers.length ? 'outline' : 'primary'} disabled={editor.checking || editor.composing || !!editor.conflict}
+                  onClick={async () => { if (await editor.save()) setHandoff(true); }}>{transfers.length ? '再交付一份副本' : '另存成稿'}</ActionButton>
+              </div>
             </div>
-            {!editor.checking && <div className={styles.paper} aria-label="写案内容">
-              <strong>{title}</strong>
-              {readableParagraphs(draft).map(paragraph => <p key={paragraph.id}>{paragraph.text}</p>)}
+            <p className={styles.status}>复制写案包含可见的关联段落。交接运营稿件时，只带入你确认的自写正文。</p>
+            {transfers.length > 0 && <div className={css.receipts}>
+              <span>{unavailable ? '仅显示本机交接记录' : '已交接'} · 后续修改独立保存</span>
+              {transfers.map(({ work, revision }, i) => <Link key={work} to={workHref(domain, work)}>
+                {transfers.length === 1 ? '打开交付稿' : '交付稿 ' + (i + 1)} · 原稿第 {revision} 版 ↗
+              </Link>)}
             </div>}
-            {editor.checking ? <p role="status">正在核对出处…</p> : <WritingSourceIndex plan={draft} open={source} />}
+            <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} />
+            {editor.checking ? <p role="status">正在核对出处…</p> : <>
+              <div className={styles.paper} aria-label="写案内容">
+                <strong>{title}</strong>
+                {visibleRows.map(p => <p key={p.id}>{p.text}</p>)}
+              </div>
+              <WritingSourceIndex plan={draft} open={source} />
+            </>}
             {copied && !editor.checking && !editor.sourceFailed && copied.ids.every(id => sources.get(id)?.state === 'available') && <textarea className={styles.copied} value={copied.text} onFocus={event => event.target.select()} readOnly rows={5} aria-label="手工复制写案" />}
-            <ActionButton variant="quiet" onClick={() => show('write')}>返回修改</ActionButton>
           </>}
-        </div>
-      </section>
-    </div>
+      </div>
+    </FocusDesk>
+    {methodsOpen && <WritingDialog title="写法库" onClose={() => setMethodsOpen(false)}>
+      <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
+    </WritingDialog>}
+    {heading && <WritingDialog title="备选标题" onClose={() => setHeading(false)}>
+      <label className={styles.formField}>本次写作的标题草案
+        <input value={proposed} maxLength={200} onChange={event => setProposed(event.target.value)} />
+      </label>
+      {titleIdeas.map(value => <button className={css.small} key={value} onClick={() => setProposed(value)}>{value}</button>)}
+      <div className={styles.actions}>
+        <ActionButton disabled={!proposed.trim()} onClick={() => {
+          setTitleIdeas([...new Set([...titleIdeas, draft.title, proposed].filter(Boolean))]);
+          edit(current => ({ ...current, title: proposed.trim() })); setHeading(false);
+        }}>用作标题</ActionButton>
+        <ActionButton variant="quiet" disabled={!proposed.trim()} onClick={() => {
+          setTitleIdeas([...new Set([...titleIdeas, proposed.trim()])]); setProposed('');
+        }}>留作备选</ActionButton>
+      </div>
+    </WritingDialog>}
+    {help && <WritingDialog title="快捷键与使用指南" onClose={() => setHelp(false)}>
+      <p>输入 / 挑下一段的走法，输入 @ 查个人积累。用 ↑ ↓ 选择，Tab 挂段旁，回车看出处，Esc 收起。</p>
+      <p>回车分段，Shift + 回车在段内换行。拖动参考中的句子到正文，会按落点保留出处。</p>
+      <p>轻按 ⌥ 刷对标，⌘ K 速搜，⌘ ⇧ 回车展开或收起参考。也可用 Ctrl 代替 ⌘。</p>
+      <p>写案自动保存，⌘ S 手动保存。交付时可下载图文包或另存运营稿件，不会自动发布。</p>
+    </WritingDialog>}
     {sourceId && <SourceDetails material={doc.materials.find(item => item.id === sourceId)} source={sources.get(sourceId)} checking={editor.checking}
       pinned={draft.expression_pins?.some(pin => pin.material_id === sourceId)}
       replace={() => {
@@ -391,7 +642,7 @@ export function WritingEditor({ initial, role, onSaved }: { initial: Plan; role:
       pending={!editor.sourceFailed && !sources.has(sourceId) && doc.materials.some(material => material.id === sourceId)}
       domain={domain} plan={planId} onClose={() => setSourceId(null)} />}
     {replacement && <ReplaceMaterial plan={draft} material={replacement} close={() => setReplacement(null)} replace={replaceMaterial}/>}
-    {handoff && <HandoffDialog plan={draft} role={role} onClose={() => setHandoff(false)} onWrite={() => { setHandoff(false); addParagraph(); }} />}
+    {handoff && <HandoffDialog memberRef={memberRef} plan={draft} role={role} onClose={() => setHandoff(false)} onWrite={() => { setHandoff(false); addParagraph(); }} />}
     {compare && editor.conflict && <WritingDialog title="比较写案版本" onClose={() => setCompare(false)}>
       <p>当前编辑 · {title}</p>
       <div className={styles.paper}>{readableParagraphs(draft).map(paragraph => <p key={paragraph.id}>{paragraph.text}</p>)}</div>
@@ -431,7 +682,7 @@ function MaterialCard({ material, source, suggestion, pending, linked, supplemen
     {!available && !pending && <p className={styles.status}>关联内容已隐藏。</p>}
     {available && !reference && source.text && <blockquote className={styles.quote}>{source.text}</blockquote>}
     {available && source.editorial_use && <p>{source.editorial_use}</p>}
-    {available && source.limits && <p className={styles.status}>{source.limits}</p>}
+    {available && source.limits && <p className={styles.status}>{displayLimits(source.limits)}</p>}
     {suggestion?.mode === 'duplicate' && <p className={styles.status}>{suggestion.title}，可作为替换项比较。</p>}
     {available && source.newer_expression_pin && <p className={styles.status}>有可核对的新修订。</p>}
     <div className={styles.slot}>

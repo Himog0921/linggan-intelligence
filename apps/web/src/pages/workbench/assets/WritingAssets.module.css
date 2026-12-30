@@ -1,0 +1,62 @@
+.page {
+  min-width: 0;
+  background: var(--lgi-canvas);
+  color: var(--lgi-ink);
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--lgi-space-3);
+  padding: var(--lgi-space-6) var(--lgi-space-8) var(--lgi-space-1);
+}
+.page .header h1 {
+  font-size: var(--lgi-text-page-title);
+  line-height: var(--lgi-lh-title);
+  font-weight: var(--lgi-weight-semibold);
+  margin: 0;
+}
+.header a {
+  color: var(--lgi-muted);
+  text-decoration: none;
+  font-size: var(--lgi-text-label);
+}
+.header a:hover {color: var(--lgi-signal-ink);}
+.workspace {min-height: 0; min-width: 0; overflow-y: auto; background: var(--lgi-canvas);}
+.workspace .inner {width: 100%;max-width: calc(14 * var(--lgi-space-24));margin-inline: auto;padding: var(--lgi-space-5) var(--lgi-space-8) var(--lgi-space-12);}
+:global(.gm-studio) :global(.asset-tabs).nav {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  padding: 0 var(--lgi-space-8);
+  gap: var(--lgi-space-6);
+  border-block-end: var(--lgi-action-border-width) solid var(--lgi-hairline);
+}
+:global(.gm-studio) .nav button {white-space: nowrap;font-size: var(--lgi-text-body);}
+:global(.gm-studio) .nav .settings {margin-inline-start: auto;font-size: var(--lgi-text-label);}
+.subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-2);
+  align-items: center;
+  padding-block-end: var(--lgi-space-5);
+}
+.inner .subnav button {
+  background: transparent;
+  border: none;
+  padding: var(--lgi-space-2) var(--lgi-space-3);
+  color: var(--lgi-muted);
+  font-size: var(--lgi-text-label);
+  font-weight: var(--lgi-weight-medium);
+  border-radius: var(--lgi-radius-sm);
+}
+.subnav button:hover {background: var(--lgi-canvas-low);}
+.subnav button[aria-pressed="true"] {background: var(--lgi-ink);color: var(--lgi-on-dark);}
+.subnav button:disabled {cursor: default;}
+.subnav button:active:enabled {color: var(--lgi-signal-ink);}
+@media (max-width: 820px) {
+  .page.page {height: auto;min-height: 80dvh;overflow: visible;grid-template-rows: auto auto auto;}
+  .header {padding: var(--lgi-space-4) var(--lgi-space-4) var(--lgi-space-1);}
+  :global(.gm-studio) :global(.asset-tabs).nav {padding-inline: var(--lgi-space-4);gap:var(--lgi-space-4);}
+  .workspace .inner {padding: var(--lgi-space-4);}
+}

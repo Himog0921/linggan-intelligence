@@ -40,15 +40,16 @@ const plan: Plan = { plan_ref: planId, domain_ref: domain, title: '写案例子'
   sources: [fromA, fromB],
 };
 
-function open(id: string | undefined = planId, role = 'operator') {
+function open(id: string | undefined = planId, role = 'operator', material?: string) {
   const router = createMemoryRouter([{ path: '/ops/creation', element: <WritingPage memberRef={uuid(100)} role={role} /> }], {
-    initialEntries: [writingUrl(domain, id)],
+    initialEntries: [writingUrl(domain, id) + (material ? `&material=${material}` : '')],
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>);
   return router;
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(domains).mockResolvedValue({ selected: domain, admin: false, domains: [{ ref: domain, name: '创作领域甲', tier: null, role: 'operator' }] });
   vi.mocked(getPlan).mockResolvedValue(plan);
@@ -56,8 +57,18 @@ beforeEach(() => {
   vi.mocked(savePlan).mockImplementation(async next => ({ ...next, revision: next.revision + 1 }));
 });
 
+it('从选题材料进入正文后刷新仍停留在写作，保留原写案标识', async () => {
+  const router = open(planId, 'operator', sourceA.id);
+  expect(await screen.findByText('这篇的素材')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name:'写作'}));
+  await waitFor(() => expect(router.state.location.search).not.toContain('material='));
+  expect(new URLSearchParams(router.state.location.search).get('plan')).toBe(planId);
+  expect(screen.getByRole('textbox', { name:'第 2 段' })).toHaveValue('我自己写下的正文。');
+});
+
 it('复用真实无限画布，键盘移动卡片并通过私有写案保存布局', async () => {
   open();
+  fireEvent.click(await screen.findByRole('button', { name: '看画布' }));
   const canvas = within(await screen.findByRole('region', { name: '写案无限画布' }));
   const first = canvas.getByRole('group', { name: /^读者原话：周日/ });
   expect(first).toHaveStyle({ left: '224px', top: '108px' });
@@ -213,18 +224,24 @@ it('另存成稿经显式确认，且只带选中的自写正文', async () => {
   vi.mocked(createMemberWork).mockResolvedValue({ workId: uuid(14), requestId: uuid(15), outcome: 'accepted', replayed: false,
     revision: { id: uuid(16), number: 1, savedAt: plan.updated_at, document: newDocument(plan.title) } });
   open();
+  fireEvent.click(await screen.findByRole('button', { name: '交付 →' }));
+  await screen.findByLabelText('写案内容');
   fireEvent.click(await screen.findByRole('button', { name: '另存成稿' }));
-  const dialog = within(screen.getByRole('dialog', { name: '另存成稿' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '另存成稿' }));
   expect(dialog.getByRole('checkbox', { name: '带入自写正文' })).not.toBeChecked();
   expect(dialog.queryByText('我自己写下的正文。')).not.toBeInTheDocument();
   expect(createMemberWork).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole('checkbox', { name: '带入自写正文' }));
   fireEvent.click(dialog.getByRole('button', { name: '确认另存成稿' }));
   expect(await dialog.findByRole('link', { name: '打开运营稿件' })).toHaveAttribute('href', `/ops/creation?domain=${domain}&work=${uuid(14)}&view=body`);
+  expect(vi.mocked(createMemberWork).mock.calls[0]?.[1]).toEqual({ plan: planId, revision: plan.revision });
   const submitted = vi.mocked(createMemberWork).mock.calls[0]?.[0];
   expect(submitted?.document.paragraphs).toEqual([{ id: expect.any(String), text: '我自己写下的正文。' }]);
   expect(submitted?.document.canvas).toEqual([]);
   expect(submitted?.document.excerpts).toEqual([]);
+  fireEvent.click(dialog.getByRole('button',{ name:'回原写案' }));
+  expect(screen.getByRole('button',{ name:'再交付一份副本' })).toBeInTheDocument();
+  expect(screen.getByRole('link',{ name:/打开交付稿/ })).toHaveAttribute('href', '/ops/creation?domain=' + domain + '&work=' + uuid(14) + '&view=body');
 });
 
 it('自行起题会创建空的私有写案，而不是运营稿件', async () => {
@@ -273,6 +290,7 @@ it('另开写案使用最新保存的正文、仍可用的来源和卡片位置�
   const router = open();
   const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
   fireEvent.change(editor.getByRole('textbox', { name: '第 2 段' }), { target: { value: '正在写的第二段' } });
+  fireEvent.click(await screen.findByRole('button', { name: '原稿 · 同题版本' }));
   fireEvent.click(screen.getByRole('button', { name: '另开写案' }));
   const dialog = within(screen.getByRole('dialog', { name: '另开写案' }));
   expect(createPlan).not.toHaveBeenCalled();
@@ -298,6 +316,7 @@ it('另开写案回执丢失时先核对同一写案，已建成则直接打开'
     throw new ApiError({ kind: 'network' });
   });
   open();
+  fireEvent.click(await screen.findByRole('button', { name: '原稿 · 同题版本' }));
   fireEvent.click(await screen.findByRole('button', { name: '另开写案' }));
   const dialog = within(screen.getByRole('dialog', { name: '另开写案' }));
   fireEvent.click(dialog.getByRole('button', { name: '确认另开写案' }));
@@ -325,21 +344,26 @@ it('看出处时素材卡显示核对中，不能误报来源失效', async () =
 it('预览核对出处期间画布显示正在核对', async () => {
   open();
   const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
-  const canvas = within(screen.getByRole('region', { name: '写案无限画布' }));
+  fireEvent.click(editor.getByRole('button', { name: '看画布' }));
+  expect(editor.getByRole('region', { name: '写案无限画布' })).toBeVisible();
   let finish!: (value: Plan) => void;
   vi.mocked(getPlan).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   fireEvent.click(editor.getByRole('button', { name: '预览写案' }));
   expect(editor.queryByLabelText('写案内容')).toBeNull();
+  expect(editor.getByText('正在核对出处…')).toBeVisible();
+  fireEvent.click(editor.getByRole('button', { name: '看画布' }));
+  const canvas = within(editor.getByRole('region', { name: '写案无限画布' }));
   expect(canvas.getAllByText('正在核对出处…')).toHaveLength(2);
   expect(canvas.queryByText('来源暂不可用')).not.toBeInTheDocument();
   await act(async () => finish(plan));
-  expect(editor.getByLabelText('写案内容')).toHaveTextContent(fromA.text!);
   expect(canvas.getByText(fromA.text!)).toBeVisible();
+  fireEvent.click(editor.getByRole('button', { name: '预览写案' }));
+  expect(await editor.findByLabelText('写案内容')).toHaveTextContent(fromA.text!);
 });
 
 it('预览合并可用来源的限制，边界留在正文以外',async()=>{
   const boundary='两条经历来自不同家庭。';
-  vi.mocked(getPlan).mockResolvedValue({...plan,sources:[{...fromA,limits:boundary+'\n'+boundary},fromB]});
+  vi.mocked(getPlan).mockResolvedValue({...plan,sources:[{...fromA,limits:boundary+'。\n'+boundary},fromB]});
   open();
   const editor=within(await screen.findByRole('region',{name:'写案编辑区'}));
   fireEvent.click(editor.getByRole('button',{name:'预览写案'}));
@@ -350,8 +374,10 @@ it('预览合并可用来源的限制，边界留在正文以外',async()=>{
 it('仅有来源段时从交稿预览即可补写，不创建空正文稿件',async()=>{
   vi.mocked(getPlan).mockResolvedValue({...plan,document:{...plan.document,paragraphs:plan.document.paragraphs.slice(0,1)}});
   open();
+  fireEvent.click(await screen.findByRole('button', { name: '交付 →' }));
+  await screen.findByLabelText('写案内容');
   fireEvent.click(await screen.findByRole('button',{name:'另存成稿'}));
-  const modal=within(screen.getByRole('dialog',{name:'另存成稿'}));
+  const modal=within(await screen.findByRole('dialog',{name:'另存成稿'}));
   expect(modal.queryByRole('checkbox')).toBeNull();
   fireEvent.click(modal.getByRole('button',{name:'先补写正文'}));
   expect(await screen.findByRole('textbox',{name:'第 2 段'})).toHaveValue('');
@@ -365,6 +391,7 @@ it('将新卡放到空位并在切换画布、写作、预览时保留手排卡�
   } };
   vi.mocked(getPlan).mockResolvedValue(placed);
   open();
+  fireEvent.click(await screen.findByRole('button', { name: '看画布' }));
   const canvas = within(await screen.findByRole('region', { name: '写案无限画布' }));
   const oldCard = canvas.getByRole('group', { name: /^读者原话：周日/ });
   const newCard = canvas.getByRole('group', { name: /^读者原话：书包/ });
@@ -375,8 +402,9 @@ it('将新卡放到空位并在切换画布、写作、预览时保留手排卡�
   const paper = await editor.findByLabelText('写案内容');
   expect(paper).not.toHaveTextContent('私人思路记号');
   fireEvent.click(editor.getByRole('button', { name: '看画布' }));
-  expect(oldCard).toHaveStyle({ left: '256px', top: '96px' });
-  expect(newCard).not.toHaveStyle({ left: '256px', top: '96px' });
+  const restored = within(editor.getByRole('region', { name: '写案无限画布' }));
+  expect(restored.getByRole('group', { name: /^读者原话：周日/ })).toHaveStyle({ left: '256px', top: '96px' });
+  expect(restored.getByRole('group', { name: /^读者原话：书包/ })).not.toHaveStyle({ left: '256px', top: '96px' });
   expect(savePlan).not.toHaveBeenCalled();
 });
 
@@ -477,4 +505,89 @@ it('失效精确绑定隐藏关联内容，保存另一段时提交原关联与�
       { material_id: work.id, text: '' }, { id: bodyId, text: '更新我自己的正文。' },
     ], materials: [{ id: work.id, note: null }, sourceB] },
   });
+});
+
+it('本机审稿按写案的当前标题和可见正文定位，不改素材关联或触发保存', async () => {
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  const trigger = editor.getByRole('button', { name: '发布前审稿' });
+  const title = editor.getByLabelText('写案标题');
+  const body = editor.getByDisplayValue('我自己写下的正文。');
+  expect(editor.queryByRole('region', { name: '发布前审稿' })).not.toBeInTheDocument();
+  fireEvent.compositionStart(body);
+  expect(trigger).toBeDisabled();
+  fireEvent.compositionEnd(body);
+  fireEvent.change(title, { target: { value: '出门前核对三件事' } });
+  fireEvent.change(body, { target: { value: '每天家长陪孩子一起核对作业。' } });
+  const loads = vi.mocked(getPlan).mock.calls.length;
+  fireEvent.click(trigger);
+  const review = within(editor.getByRole('region', { name: '发布前审稿' }));
+  expect(editor.getByText(/素材批注和画布不参与审稿/)).toBeVisible();
+  expect(review.getByText(/不含封面、内页和图片/)).toBeVisible();
+  const promise = within(review.getByRole('article', { name: '承诺兑现' }));
+  const condition = within(review.getByRole('article', { name: '执行条件' }));
+  expect(condition.getByText('第 2 段')).toBeVisible();
+  fireEvent.click(promise.getByRole('button', { name: '定位修改' }));
+  expect(title).toHaveFocus();
+  fireEvent.click(condition.getByRole('button', { name: '定位修改' }));
+  expect(body).toHaveFocus();
+  fireEvent.change(body, { target: { value: '家长下班晚时，孩子自己先核对。' } });
+  expect(review.getByText('稿件已变，请重新检查')).toBeVisible();
+  fireEvent.click(review.getByRole('button', { name: '重新检查' }));
+  expect(review.queryByRole('article', { name: '执行条件' })).not.toBeInTheDocument();
+  fireEvent.click(review.getByRole('button', { name: '收起审稿' }));
+  expect(getPlan).toHaveBeenCalledTimes(loads);
+  expect(savePlan).not.toHaveBeenCalled();
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({
+    title: '出门前核对三件事', document: {
+      ...plan.document, paragraphs: [plan.document.paragraphs[0], { id: bodyId, text: '家长下班晚时，孩子自己先核对。', material_id: null }],
+    },
+  }));
+});
+
+it('审稿跳过材料批注和隐藏段落，来源撤回时立即移除旧原句', async () => {
+  const text = '这套课让我很满意。';
+  const linked: Plan = { ...plan, document: {
+    ...plan.document, materials: [{ ...sourceA, note: '孩子应该每天训练。' }, sourceB],
+    paragraphs: [{ id: uuid(13), text, material_id: sourceA.id }, plan.document.paragraphs[1]!],
+  } };
+  vi.mocked(getPlan).mockResolvedValue(linked);
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '发布前审稿' }));
+  const review = () => within(editor.getByRole('region', { name: '发布前审稿' }));
+  expect(review().getByText(text)).toBeVisible();
+  expect(review().queryByRole('article', { name: '执行条件' })).not.toBeInTheDocument();
+  vi.mocked(getPlan).mockResolvedValue({ ...linked, sources: [{ ...fromA, state: 'unavailable', text: null, context: null }, fromB] });
+  fireEvent.focus(window);
+  await editor.findByText('关联内容已隐藏。');
+  expect(editor.getByText(/已跳过来源不可用的段落/)).toBeVisible();
+  expect(review().queryByText(text)).not.toBeInTheDocument();
+  expect(review().queryByRole('article', { name: '关键信息' })).not.toBeInTheDocument();
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('选区只允许收下自写内容，挂有原话的段落保留来源', async () => {
+  open();
+  const self = await screen.findByDisplayValue('我自己写下的正文。') as HTMLTextAreaElement;
+  const borrowed = screen.getByDisplayValue(fromA.text!) as HTMLTextAreaElement;
+  fireEvent.select(borrowed, {target:{selectionStart:0,selectionEnd:4}});
+  expect(screen.queryByRole('button',{name:'存到积累'})).not.toBeInTheDocument();
+  fireEvent.select(self, {target:{selectionStart:1,selectionEnd:5}});
+  fireEvent.click(screen.getByRole('button',{name:'存到积累'}));
+  expect(await screen.findByText(/已存到本机/)).toBeInTheDocument();
+  expect(self.value).toEqual('我自己写下的正文。');
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('应用写法后离开纸面，交付不含写法提示', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button',{name:'写法'}));
+  fireEvent.click(await screen.findByRole('button',{name:'用于本篇'}));
+  expect(screen.getByText('从场景到做法')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'交付 →'}));
+  expect(await screen.findByLabelText('写案内容')).not.toHaveTextContent('从场景到做法');
+  expect(savePlan).not.toHaveBeenCalled();
 });

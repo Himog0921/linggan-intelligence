@@ -1,3 +1,7 @@
+import { useFocusMode } from './useFocusMode';
+import { ManuscriptFocus } from './ManuscriptFocus';
+import focusStyles from './ManuscriptFocus.module.css';
+import studio from '../writing/Studio.module.css';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import './studio/studio.css';
 import './studio/studio-app.css';
@@ -27,7 +31,7 @@ import { PublicationCard } from './assets/PublicationCard';
 import { SaveStructuralTemplate } from './assets/SaveStructuralTemplate';
 import { listTemplates, type CreateCommand as TemplateCreateCommand } from './assets/structuralTemplatesApi';
 import { listStyles } from './assets/stylesApi';
-import { KINDS, type AssetKind } from './assets/assetKinds';
+import { type AssetKind } from './assets/assetKinds';
 import { newImagePage } from './imagePageFactory';
 import styles from './WorkbenchPage.module.css';
 import { SelectField } from '../../shared/SelectField';
@@ -128,14 +132,14 @@ function Modal({
 <ActionButton variant="outline" aria-label="关闭" onClick={onClose}><IntelligenceIcon name="close" size={16}/></ActionButton>
 </div>{children}</dialog>;
 }
-export function WorkbenchPage() {
+export function WorkbenchPage({ memberRef }: { memberRef?: string } = {}) {
   const [params, setParams] = useSearchParams();
   const { state: routeState } = useLocation();
   const work = params.get('work');
   const sectionParam = params.get('section');
   const section: 'today' | 'works' = work || sectionParam === 'works' ? 'works' : 'today';
   const [assetsOpen, setAssetsOpen] = useState(sectionParam === 'assets');
-  const [assetsKind, setAssetsKind] = useState<AssetKind>('persona');
+  const [assetsKind, setAssetsKind] = useState<AssetKind>('experience');
   const [assetClosePrompt, setAssetClosePrompt] = useState(false);
   const view = viewValue(params.get('view'));
   const [title, setTitle] = useState('');
@@ -202,6 +206,7 @@ export function WorkbenchPage() {
     enabled: !!work && validDomain,
     gcTime: 0
   });
+  const { focusRequested, setFocus } = useFocusMode(memberRef, domain, current.data?.domainRef === domain ? work : null);
   if (current.data && current.data.domainRef === domain && !openWorks.some(w => w.workId === current.data.workId)) setOpenWorks([...openWorks, current.data]);
   function open(id: string) {
     setParams({
@@ -259,7 +264,7 @@ export function WorkbenchPage() {
       setCreating(false);
     }
   }
-  function openAssets(kind: AssetKind = 'persona') {
+  function openAssets(kind: AssetKind = 'experience') {
     setAssetsKind(kind); setAssetsAnchor(assetsRoute); setAssetsOpen(true);
   }
   function closeAssets() {
@@ -268,7 +273,8 @@ export function WorkbenchPage() {
     setAssetsAnchor(null);
     if (sectionParam === 'assets') setParams(previous => { const next = new URLSearchParams(previous); next.delete('section'); return next; }, { replace: true });
   }
-  return <OpsFrame section="creation" domain={domain}
+  const focused = focusRequested && view === 'body' && openWorks.some(w => w.workId === work && w.domainRef === domain);
+  return <OpsFrame immersive={focused} section="creation" domain={domain}
     scope={<OpsScopePicker creation options={domainQuery.data ?? []} value={domain} loading={domainQuery.isPending} failed={domainQuery.isError}
       disabled={creating || createUnknown || assetPending} onChange={next => { if (createPending.current || assetPending) return; setError(''); setParams({ domain: next, section }); }} />}
     creationPageKey={section}
@@ -278,11 +284,12 @@ export function WorkbenchPage() {
       : undefined}
     page={view === 'desk' && work ? '选题与材料' : undefined}
     // The desk is left through a frame's own 去稿件; a second "back to writing" up here only repeated it.
-    meta={<><OriginalWritingLink domain={domain} work={work}/>{view === 'desk' && work ? <span>选题组织 · 材料编排 · 多账号开稿</span> : <>
+    meta={<><OriginalWritingLink memberRef={memberRef} domain={domain} work={work}/>
+      {view === 'body' && work && <ActionButton variant="outline" disabled={hasNavigationBlocker} onClick={() => setFocus(true)}>专注写作</ActionButton>}{view === 'desk' && work ? <span>选题组织 · 材料编排 · 多账号开稿</span> : <>
       {works.data ? <span>待完成 <b>{works.data.filter(item => !item.publishedRevisionId).length}</b> · 已发布 <b>{works.data.filter(item => item.publishedRevisionId).length}</b></span> : null}
       <ActionButton variant="outline" disabled={!domain || !validDomain} onClick={() => openAssets()}>资产库</ActionButton>
     </>}</>}>
-<main className={`${styles.workspace}${work && view !== 'cover' && view !== 'inner' && view !== 'export' ? ` ${styles.studioBleed}` : ''}`} aria-label="运营创作">
+<main className={focused ? focusStyles.main : `${styles.workspace}${work && view !== 'cover' && view !== 'inner' && view !== 'export' ? ` ${styles.studioBleed}` : ''}`} aria-label="运营创作">
     {blocker.state === 'blocked' ? assetDirty && !assetPending && !anyTemplatePending && !anyPublicationPending && !anyTitlePending && !anyWritingPending ? <p role="alert" className={styles.error}>当前内容有未保存编辑。 <button type="button" onClick={() => blocker.reset()}>继续编辑</button> <button type="button" onClick={() => { setAssetDirty(false); setAssetReset(value => value + 1); blocker.proceed(); }}>丢弃编辑并离开</button></p> : <p role="alert" className={styles.error}>操作结果尚未确认，请先留在当前页面并沿用原请求重试。 <button type="button" onClick={() => blocker.reset()}>返回当前页面</button></p> : null}
     {domainQuery.error ? <p className={styles.error} role="alert">{api.errorText(domainQuery.error)}</p> : null}
     {domainQuery.isPending ? <div className={styles.empty} role="status">正在读取创作领域…</div> : !domain || !validDomain ? <div className={styles.entryEmpty}><span className={styles.entryIndex} aria-hidden="true">01 / CREATE</span><h1>{domain ? '当前领域不可用于创作' : '从一个领域开始创作'}</h1><p>{domain ? '请在上方面包屑中切换可用领域，再查看选题和稿件。' : '在上方面包屑选择创作领域，随后可以建立选题，或继续已保存的稿件。'}</p>{domainQuery.isError ? <ActionButton onClick={() => void domainQuery.refetch()}>重新读取领域</ActionButton> : <p>今日选题 · 方案与材料 / 运营稿件 · 正文与图页</p>}</div> : work ? <>{current.isPending ? <p>恢复服务器草稿中…</p> : current.error ? <p role="alert" className={styles.error}>{api.errorText(current.error)} <ActionButton variant="outline" onClick={() => void current.refetch()}>重新读取</ActionButton>
@@ -298,7 +305,7 @@ export function WorkbenchPage() {
 <input aria-label="新选题标题" placeholder="新选题标题" value={title} disabled={creating || createUnknown} onChange={e => setTitle(e.target.value)} />
 <ActionButton type="submit" variant="primary" busy={creating} disabled={!title.trim() || creating}>{creating ? '建立中…' : createUnknown ? '核实原请求并重试' : '建立选题'}</ActionButton>
 </form>} /></section>}{openWorks.map(w => <div hidden={w.workId !== work || w.domainRef !== domain} key={w.workId}>
-<WorkEditor onWritingPending={markWritingPending} onTitlePending={markTitlePending} onPublicationPending={markPublicationPending} templateBlocked={blocker.state === 'blocked'} onResetTemplateBlock={() => { if (blocker.state === 'blocked') blocker.reset(); }} onTemplatePending={markTemplatePending} initial={w} ideas={ideas.data ?? []} ideaState={ideas.status} onOpenAnchor={id => setParams({ domain: w.domainRef, work: id, view: 'body' })} drafts={works.data ?? []} draftsStatus={works.isError ? 'error' : works.isPending ? 'loading' : 'ready'} onOpenDraft={open} onNewDraft={() => void createWork('新选题')} onOpenDraftWriting={id => setParams({ domain: w.domainRef, work: id, view: 'body' })} onSwitchWork={id => setParams({ domain: w.domainRef, work: id, view: 'desk' })} onOpenAssets={openAssets} active={w.workId === work && w.domainRef === domain} view={viewValue(params.get('view'))} onView={view => setParams({
+<WorkEditor memberRef={memberRef} focused={focused && work === w.workId} onFocusMode={setFocus} onWritingPending={markWritingPending} onTitlePending={markTitlePending} onPublicationPending={markPublicationPending} templateBlocked={blocker.state === 'blocked'} onResetTemplateBlock={() => { if (blocker.state === 'blocked') blocker.reset(); }} onTemplatePending={markTemplatePending} initial={w} ideas={ideas.data ?? []} ideaState={ideas.status} onOpenAnchor={id => setParams({ domain: w.domainRef, work: id, view: 'body' })} drafts={works.data ?? []} draftsStatus={works.isError ? 'error' : works.isPending ? 'loading' : 'ready'} onOpenDraft={open} onNewDraft={() => void createWork('新选题')} onOpenDraftWriting={id => setParams({ domain: w.domainRef, work: id, view: 'body' })} onSwitchWork={id => setParams({ domain: w.domainRef, work: id, view: 'desk' })} onOpenAssets={openAssets} active={w.workId === work && w.domainRef === domain} view={viewValue(params.get('view'))} onView={view => setParams({
           domain: w.domainRef,
           work: w.workId,
           view
@@ -313,12 +320,12 @@ export function WorkbenchPage() {
             <div className="asset-modal-heading">
               <span className="asset-kicker">创作资源</span>
               <h2 id="asset-modal-title">资产库</h2>
-              <p>维护账号、经历、产品知识与可复用写法；这些资产会在创作时被调用。</p>
+              <p>管理账号经历、可复用的写法和产品资料。</p>
             </div>
-            <div className="asset-modal-head-actions"><span className="asset-count">{KINDS.length} 类长期资产</span><button type="button" className="modal-x" aria-label="关闭资产库" onClick={closeAssets}><IntelligenceIcon name="close" size={16}/></button></div>
+            <div className="asset-modal-head-actions"><span className="asset-count">3 类写作资产</span><button type="button" className="modal-x" aria-label="关闭资产库" onClick={closeAssets}><IntelligenceIcon name="close" size={16}/></button></div>
           </header>
           <PanelLoadBoundary panelName="创作资产库" preserveEditor resetKey={`${domain}:${assetReset}:${assetsKind}`}>
-            <AssetsLibrary key={`${domain}:${assetReset}:${assetsKind}`} domainRef={domain} initialKind={assetsKind} onPendingChange={setAssetPending} onDirtyChange={setAssetDirty} />
+            <AssetsLibrary memberRef={memberRef} role="admin" key={`${domain}:${assetReset}:${assetsKind}`} domainRef={domain} initialKind={assetsKind} onPendingChange={setAssetPending} onDirtyChange={setAssetDirty} />
           </PanelLoadBoundary>
         </div>
         {assetClosePrompt ? <div className={styles.assetClosePrompt} role="alert">
@@ -339,7 +346,7 @@ interface Pending {
   afterReceipt?: (receipt:SaveReceipt)=>void;
 }
 function WorkEditor({
-  initial,
+  initial, memberRef, focused, onFocusMode,
   templateBlocked, onResetTemplateBlock, onTemplatePending, onPublicationPending, onTitlePending, onWritingPending,
   ideas, ideaState, onOpenAnchor,
   drafts,
@@ -354,6 +361,9 @@ function WorkEditor({
   onView
 }: {
   initial: WorkEnvelope;
+  memberRef?: string;
+  focused: boolean;
+  onFocusMode: (next: boolean) => void;
   onTitlePending: (workId: string, pending: boolean) => void;
   onWritingPending: (workId: string, pending: boolean) => void;
   templateBlocked: boolean; onResetTemplateBlock: () => void; onTemplatePending: (workId: string, pending: boolean) => void; onPublicationPending: (workId: string, pending: boolean) => void;
@@ -1407,7 +1417,7 @@ function WorkEditor({
 <div className={styles.row}><span className={styles.saveState} role="status">{saveStateText}</span>{saveAction}</div>
   </>;
   const studioColumns = view === 'body' && !(aiComparison && ai?.suggestion) && !(compareVisible && compareBase && document.experienceGaps.length === 0);
-  const footerVisible = (view === 'body' && !sourceInvalidated && !resetRequired && recheckStatus === 'ready') || templatePending || publicationPending;
+  const footerVisible = (!focused && view === 'body' && !sourceInvalidated && !resetRequired && recheckStatus === 'ready') || templatePending || publicationPending;
   const publicationDisabled = editingLocked || !!sourceInvalidated || resetRequired || recheckStatus !== 'ready';
   async function saveForPublication() {
     const saved = await saveBeforeCopy();
@@ -1434,7 +1444,8 @@ function WorkEditor({
     choiceLocked: titleChoiceLocked,
     choose: (kind: 'cover' | 'note', index: number) => void chooseTitle(kind, index),
   };
-  return <div className={styles.editorWorkspace} data-view={view}>
+  return <div className={focused ? focusStyles.stack : styles.editorWorkspace} data-view={view}>
+    {focused && !studioSurfaceReady && <div><ActionButton variant="quiet" onClick={() => onFocusMode(false)}>完整工作台</ActionButton></div>}
     {aiUnknown && !preview ? <div className={styles.warning} role="alert">上次生成请求尚未确认。 <ActionButton variant="outline" disabled={aiBusy} onClick={() => void executeAi()}>核实上次生成</ActionButton></div> : null}
     {view === 'body' || view === 'desk' ? null : <div className={styles.commandRow}>{commandContents}</div>}
     {canUndoTarget && view === 'body' ? <div className={styles.commandRow}>
@@ -1455,7 +1466,17 @@ function WorkEditor({
     <fieldset hidden={!!sourceInvalidated || resetRequired || recheckStatus !== 'ready'} disabled={editingLocked || !!sourceInvalidated || resetRequired || recheckStatus !== 'ready'} className={styles.editingSurface}>
     {view === 'desk' ? <div className="gm-studio"><MaterialDeskLoadBoundary><MaterialDesk domain={initial.domainRef} works={drafts} currentWorkId={initial.workId} currentDocument={document} accounts={accounts.data ?? []} sourceFocus={sourceFocus} onClearSourceFocus={() => setSourceFocus(null)} onOpenWork={onOpenDraftWriting} onSwitchWork={onSwitchWork} onCreateFrame={createFrame} onCreateFramePending={creatingFrame} onAddNote={addDeskNote} onPlaceMaterial={placeMaterial} onUpdateCard={updateCanvas} onRemoveCard={id => edit({ ...live.current, canvas: live.current.canvas.filter(block => block.id !== id) })} onRenameTitle={next => edit({ ...live.current, title: next })} onPickAccount={ref => edit({ ...live.current, accountRef: ref })} templates={templates.data ?? []} templateState={templates.status} onPickTemplate={ref => edit({ ...live.current, writingTemplate: ref })} idea={ideas.find(item => item.ideaRef === document.ideaRef) ?? null} ideaState={ideaState} onOpenIdeaDrafts={openIdeaDrafts} /></MaterialDeskLoadBoundary></div> : null}
     {view === 'canvas' ? <PanelLoadBoundary panelName="创作画布" preserveEditor resetKey={initial.workId}><CanvasBoard onCompose={compose} document={document} busy={busy} onChange={edit} onUpdate={updateCanvas} onLocate={citation=>{setSourceFocus(citation);onView('desk');}} onMaterials={()=>onView('desk')} onUse={target=>{const location=targetLocation(target,document);return {label:location.label,open:()=>onView(location.view)};}} onPlace={openPlacement} /></PanelLoadBoundary> : null}
-    {view === 'body' ? <div className={styles.bodyWorkspace}>
+    {focused && studioSurfaceReady ? <ManuscriptFocus domain={initial.domainRef} work={initial.workId} revisionId={revision.id} role="admin"
+      memberRef={memberRef} accountName={accountRecord?.name} draft={document} edit={edit} compose={compose} composing={composing}
+      onExit={() => onFocusMode(false)} onDelivery={() => { setRightTab('checks'); onFocusMode(false); }}
+      onSave={() => void saveCurrent().catch(() => undefined)} saved={!dirty && !busy && !hasPending && !conflict}
+      saveDisabled={busy || composing || !!conflict || (!dirty && !hasPending)}
+      saveText={hasPending && saveState === 'unknown' ? '核实并重试' : saveStateText}
+      historyControls={<>
+        <button type="button" className={studio.small} disabled={!undoState.canUndo || busy || composing} onClick={() => undoHistory()}>撤销</button>
+        <button type="button" className={studio.small} disabled={!undoState.canRedo || busy || composing} onClick={redoHistory}>重做</button>
+      </>} />
+    : !focused && view === 'body' ? <div className={styles.bodyWorkspace}>
 {compareVisible&&compareBase&&JSON.stringify(compareBase.paragraphs)!==JSON.stringify(document.paragraphs)?<div className={styles.warning}><ActionButton variant="outline" onClick={refreshComparisonBase}>更新对照底稿，保留改稿</ActionButton></div>:null}
 {aiComparison&&ai?.suggestion&&ai.staleBase?<div className={styles.warning}><p>本次采用已改变原底稿，其余改稿仍保留在右侧，不能继续直接采用。</p><ActionButton variant="outline" onClick={()=>void copyUnadoptedAi()}>复制未采用改稿</ActionButton>{aiCopyFallback?<label>未采用改稿，可手动复制<textarea readOnly value={unadoptedAiText()}/></label>:null}</div>:null}
 {aiComparison && ai?.suggestion ? <RevisionCompare draftTexts={aiDrafts} onDraftTexts={texts=>{setAiDrafts(texts);comparisonDirty.current=true;}} key={ai.requestId} pairs={ai.suggestion.paragraphs.map((paragraph,index)=>({id:paragraph.paragraphId??String(index),before:ai.rewriteTarget?.paragraphId===paragraph.paragraphId ? Array.from(document.paragraphs.find(item=>item.id===paragraph.paragraphId)?.text??'').slice(ai.rewriteTarget.start,ai.rewriteTarget.end).join('') : ai.action==='rewrite_selection'&&selection?.paragraphId===paragraph.paragraphId ? selection.text : document.paragraphs.find(item=>item.id===paragraph.paragraphId)?.text??'',after:paragraph.text,label:`第 ${index+1} 段`}))} stale={comparisonStale} staleMessage={focusedRewrite ? (aiAdoptedIndices.includes(0) ? '这一段已采用。' : '目标段已经变化，请返回正文重新选择并生成。') : undefined} hideAdoptAll={focusedRewrite} disabled={busy || editingLocked || adoptionPreparing || composing || recheckStatus !== 'ready'} onAdopt={(indices,texts)=>void adopt(indices,[],false,texts)} onClose={focusedRewrite && (adoptionPreparing || editingLocked) ? undefined : ()=>setAiComparison(false)} onUndo={focusedRewrite ? undefined : () => undoHistory()} canUndo={undoState.canUndo} /> : compareVisible && compareBase && document.experienceGaps.length === 0 ? <RevisionCompare draftTexts={comparisonDrafts} onDraftTexts={texts=>{setComparisonDrafts(texts);comparisonDirty.current=true;}} key={initial.workId+'-manual-comparison'} pairs={compareBase.paragraphs.map((p, index) => ({id:p.id,before:p.text,after:p.text,label:`第 ${index+1} 段`}))} stale={JSON.stringify(compareBase.paragraphs) !== JSON.stringify(document.paragraphs)} disabled={busy || composing} onAdopt={(indices, texts) => { if (JSON.stringify(live.current.paragraphs) !== JSON.stringify(compareBase.paragraphs)) return; const next={...document,paragraphs:document.paragraphs.map((p,index) => indices === null || indices.includes(index) ? {...p,text:texts[index] ?? p.text} : p)};edit(next);if(indices===null){setCompareBase(null);setCompareVisible(false);setComparisonDrafts(null);comparisonDirty.current=false;}else{setCompareBase(next);setComparisonDrafts(texts);comparisonDirty.current=next.paragraphs.some((paragraph,index)=>paragraph.text!==texts[index]);} }} onClose={() => setCompareVisible(false)} onUndo={() => undoHistory()} canUndo={undoState.canUndo} /> : <div className="gm-studio"><div className="workbench"><div className="write"><DraftRail drafts={drafts} ideas={ideas} status={draftsStatus} currentId={initial.workId} onOpen={onOpenDraft} onNewDraft={onNewDraft} onOpenDesk={() => onView('desk')} /><ManuscriptEditor footer={footerInColumns} noteTitleActions={<div ref={setTitleContainer} className={styles.titleCopyMount} hidden={!!sourceInvalidated || resetRequired || recheckStatus !== 'ready' || editingLocked} />} coverActions={<>

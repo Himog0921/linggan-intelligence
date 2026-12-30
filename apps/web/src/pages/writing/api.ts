@@ -107,3 +107,18 @@ export async function savePlan(plan:Plan) {
   const {title,document,plan_ref,revision,expression_pins}=plan;
   return parsePlan(await requestJson(endpoint+'/'+encodeURIComponent(plan_ref),{method:'PUT',body:{title,document,expected_revision:revision,expression_pins}}),plan_ref);
 }
+
+export type Receipt = { work: string; plan: string; revision: number };
+
+export function decodeReceipts(input: unknown): Receipt[] {
+  return decode(input, root => list(root, 'items', item => {
+    const revision = num(item, 'revision');
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new ShapeError('handoff');
+    return { work: id(item, 'work'), plan: id(item, 'plan'), revision };
+  }));
+}
+
+export async function getHandoffs(domain: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ domain_ref: domain });
+  return decodeReceipts(await requestJson('/api/insights/writing-handoffs?' + query, { signal }));
+}
