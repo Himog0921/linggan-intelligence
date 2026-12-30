@@ -56,9 +56,9 @@ groups = [
         "任务教程",
         [
             ("watch", "添加观察目标"),
-            ("single", "单篇采集与历史研究"),
+            ("single", "单篇采集与助手研究"),
             ("keywords", "关键词批量采集"),
-            ("batch", "批量 L1 研究"),
+            ("batch", "批量助手研究"),
             ("insights", "跨篇洞察与选题"),
             ("export", "查资料与导表"),
             ("publications", "团队发布记录"),
@@ -221,7 +221,7 @@ add(
         2,
         "复制安装命令，粘贴后回车",
         para(
-            "首次安装和更新都用这一行。点「复制命令」，切回终端，按 "
+            "从 0.6.0 升级或首次安装都用这一行。安装后重启助手，新开对话。以后可用 <code>lgi update</code> 检查新版。点「复制命令」，切回终端，按 "
             + key("⌘")
             + " + "
             + key("V")
@@ -366,15 +366,15 @@ add(
                         ),
                     ),
                     (
-                        "核对可复用的研究",
+                        "复用已有卡，研究剩余笔记",
                         prompt(
-                            "用已完成的调研.json，跨词去重后按收藏取前 10 篇。列出可复用、缺少研究和缺收藏数的篇数。保存研究.json 并导出研究.xlsx。"
-                        )
+                            "用已完成的调研.json，跨词去重后按收藏取前 10 篇。列出可复用、缺少研究和缺收藏数的篇数。在当前对话按项目提示词做剩余的基础研究，核对每条引文。只在本机保存报告.json 和研究.xlsx。"
+                        ),
                     ),
                     (
                         "读证据，决定下一篇怎么写",
                         prompt(
-                            "用研究.json 里的已有成果做跨篇洞察。按同一读者任务聚类，找本批仍没讲透的内容，最多推荐 3 题。附提纲、反例和可核对的原文，导出洞察.xlsx。不要补做研究。"
+                            "用报告.json 里的已有成果做跨篇洞察。按同一读者任务聚类，找本批仍没讲透的内容，最多推荐 3 题。附提纲、反例和可核对的原文，导出洞察.xlsx。不要补做研究。"
                         ),
                     ),
                 ],
@@ -536,7 +536,7 @@ add(
 )
 begin(
     "single",
-    "采集单篇笔记",
+    "采集和研究一篇笔记",
     "从手机分享文案、小红书 xhslink 短链或完整笔记链接开始。每次只给一篇。",
     researcher,
 )
@@ -560,23 +560,21 @@ add(
         2,
         "确认采集范围",
         note(
-            "采集会访问平台。洞察中的新增研究由经营域审批管理。",
+            "采集会访问平台。已有作品编号可以直接跳到第 4 步。",
             "执行前",
         )
         + prompt(
             "确认只把刚才那一篇采集到「考研自习」。本次采集一篇，不登记作者，不开巡检。完成后给我作品编号和材料缺口。",
             "只采集一篇",
             "采集",
-        )
+        ),
     )
 )
 add(
     step(
         3,
         "核对是否真的完成",
-        para(
-            "按任务编号核对采集结果。已有历史研究卡可按材料和引用状态核对。"
-        )
+        para("按任务编号核对采集结果。已有历史研究卡可按材料和引用状态核对。")
         + prompt(
             "只读核对刚才这篇的采集、图片或视频、评论与 L1 状态。把模型结论和原文证据分开列出，标出未完成项，不重发。",
             "核对单篇进度与证据",
@@ -591,6 +589,47 @@ add(
             ),
         )
         + related("resume"),
+    )
+)
+add(
+    step(
+        4,
+        "让你正在用的助手完成研究",
+        para(
+            "在 Codex 或 Claude Code 里发送下面这段话。助手读取项目提示词和授权的文字材料，自己分析，CLI 逐条核对引文。你不用写 JSON 或提供模型密钥。"
+        )
+        + prompt(
+            "用 Intelligence 研究刚才这篇笔记。优先复用有效的旧研究。缺少时，请你按项目 L1 提示词完成研究，附原句、出处和看不到的材料，把研究报告和 Excel 留在本机。",
+            "让助手研究一篇笔记",
+        )
+        + note(
+            "这一步不调用 Intelligence 的模型 API，使用当前助手的额度。研究材料会进入当前对话，请按团队许可使用。报告仅保存在本机，不会自动进入站内研究库或选题池。",
+            "研究费用与去向",
+        )
+        + term(
+            [
+                "lgi research prompt --method l1",
+                'lgi research prepare --domain "考研自习" --work 作品编号 --out 研究包.json',
+            ],
+            "作品编号要换成实际值。prepare 只准备材料，终端不会自己生成答案。将研究包交给当前助手，按包内 instructions 完成答卷。",
+        ),
+    )
+)
+add(
+    sec(
+        "从每日发现找素材",
+        prompt(
+            "查询「考研自习」的每日发现，按收藏量找 10 篇外部作品。选一篇查看站内研究进度、证据和缺口。只查已有数据。",
+            "查看站内洞察",
+        )
+        + term(
+            [
+                'lgi discovery list --domain "考研自习" --sort collect_count --limit 10',
+                "lgi discovery brief 发现编号",
+                "lgi discovery evidence 发现编号 证据编号 --revision 卡片版本",
+            ],
+            "发现编号取 profile_ref，研究作品时另用作品编号。请勿混用。",
+        ),
     )
 )
 begin(
@@ -696,14 +735,64 @@ add(
 )
 begin(
     "batch",
-    "批量读取历史研究",
-    "从已入库作品中筛选历史研究卡、资料缺口和可用证据。",
+    "让当前助手批量研究",
+    "优先复用材料未变的研究。当前助手按项目提示词处理剩余笔记，保存本机报告。",
     researcher,
 )
 add(
     step(
         1,
-        "选篇并盘点已有成果",
+        "请助手选篇并准备材料",
+        prompt(
+            "用上次的调研.json，按收藏取前 10 篇，去重并复用有效研究。剩下的按 Intelligence 提示词逐篇做基础研究。按原文核对每条引用，交付报告.json、研究.xlsx 和未完成清单。不要新采集。",
+            "批量助手研究",
+        )
+        + para(
+            "只想看规模时，在对话末尾加上「只生成研究包，先别分析」。有上次的本机报告时一起提供，助手可用 --reuse 核对同一账号、领域、方法和材料版本。明确要求重新研究才用 --fresh。"
+        )
+        + table(
+            ["想做什么", "可以直接这样说"],
+            [
+                (
+                    "基础研究 · l1",
+                    "提炼作者要解决的问题、已采取的行动和限制，逐项附原句。",
+                ),
+                (
+                    "原作成题 · tasks",
+                    "从正文找读者能做的下一步。只有标题或缺证据时先暂缓。",
+                ),
+                (
+                    "评论理解 · comments",
+                    "只看每篇现有的前 20 条高赞评论样本，区分需求、做法和反例。",
+                ),
+                (
+                    "独立发现 · signals",
+                    "单独看读者发言，找出他们真正需要作的决定，并列出还缺什么证据。",
+                ),
+            ],
+        )
+        + prompt(
+            "对这批作品做评论理解，再从读者原话独立发现每个问题的下一步。每篇最多看 20 条已有评论，不补采，分两份表交付。",
+            "研究评论与读者需求",
+        )
+        + term(
+            [
+                "lgi research prepare --batch 调研.json --sort collects --top 10 --out 研究包.json",
+                "lgi research status 研究包.json --answers 答卷.json",
+                "lgi research finish 研究包.json --answers 答卷.json --out 报告.json --excel 研究.xlsx",
+                "lgi insights prepare 报告.json --from-report --out 材料.json",
+            ],
+            "助手按研究包写完答卷后执行后两步。全部复用时省略 --answers 答卷.json。只完成部分时保留原答卷，补齐 remaining 里的作品后另存新报告。",
+        )
+        + para(
+            "表格展示摘要和证据，完整答卷与限制在报告.json。校验通过代表引文可以在本次材料定位，仍需判断原句是否支持结论。"
+        ),
+    )
+)
+add(
+    step(
+        2,
+        "只查历史研究时",
         prompt(
             "读取已完成的调研.json，跨词去重后按收藏数降序取前 10 篇。只生成研究.json。告诉我多少篇可复用、缺少成果、受阻或缺少收藏数。",
             "历史研究盘点",
@@ -716,7 +805,7 @@ add(
 )
 add(
     step(
-        2,
+        3,
         "核对原次研究并导出",
         prompt(
             "按原研究.json 查回进度，导出研究.xlsx。区分新完成、复用、等待、失败和未提交。请按原研究编号读取，不补做，不替换成最新卡。",
@@ -758,7 +847,7 @@ add(
         1,
         "提供研究计划或完整回执",
         para(
-            "优先交给助手上次的 <code>研究.json</code>。只有完整的 <code>batch report --json</code> 回执也能离线整理。只有 Excel 时，先找回原计划或原报告 JSON。"
+            "优先交给助手本机 <code>报告.json</code>，或历史研究计划 <code>研究.json</code>。只有完整的 <code>batch report --json</code> 回执也能离线整理。只有 Excel 时，先找回原计划或原报告 JSON。"
         )
         + prompt(
             "用研究.json 的已有研究卡，把处境和目标相似的读者需求归组。每个需求至少由两篇不同笔记支持，单篇线索另列。附原文引用和反例。先不要拟题，不新增研究。",
@@ -1081,9 +1170,10 @@ qa(
 qa(
     "如何核对研究记录和材料缺口",
     para(
-        "换成实际领域执行下面的只读诊断。区分当前阻塞和历史预警。需要处理账号、余额或站点配置时，把错误码和任务编号交给管理员。"
+        "换成实际领域执行下面的只读诊断。区分当前阻塞和历史预警。需要处理账号或站点配置时，把错误码和任务编号交给管理员。"
     )
     + cmd('lgi doctor --for collect --domain "考研自习"')
+    + cmd('lgi doctor --for research --domain "考研自习"')
     + prompt(
         "请运行 Intelligence 的只读环境诊断，检查登录、研究领域、采集工位和媒体。把当前阻塞与历史警告分开，不采集、不试跑模型。",
         "只读检查环境",
@@ -1105,9 +1195,7 @@ qa(
 )
 qa(
     "采集等待超时或退出码 6 / 7",
-    para(
-        "等待超时不会取消任务。用原计划核对回执，保留已完成结果。"
-    )
+    para("等待超时不会取消任务。用原计划核对回执，保留已完成结果。")
     + related("resume"),
 )
 qa(
@@ -1193,6 +1281,14 @@ add(
     )
 )
 descs = {
+    "research prompt": "查看项目提示词和答卷格式",
+    "research prepare": "按作品或批次生成当前助手的研究包",
+    "research status": "查验已完成项和剩余作品",
+    "research finish": "校验证据，保存本机 JSON 报告和 Excel",
+    "discovery list": "筛选每日发现的外部作品",
+    "discovery brief": "核对站内研究卡、进度与缺口",
+    "discovery evidence": "按卡片版本查看原文证据",
+    "update": "检查正式版本和升级方式，不安装",
     "setup": "安装内置技能并检查登录",
     "login": "在浏览器配对登录",
     "whoami": "查看当前账号、权限和默认领域",
@@ -1299,7 +1395,7 @@ add(
             4,
             "继续做研究或跨篇洞察",
             para(
-                "用调研.json 生成研究.json。批量研究的预算命令和跨篇归纳稿格式见下列教程，展开「终端示例」。"
+                "用调研.json 生成研究.json。助手研究的制包步骤和跨篇归纳稿格式见下列教程，展开「终端示例」。"
             )
             + related("batch", "insights"),
         ),
@@ -1343,6 +1439,8 @@ for c in caps:
 add('<p id="none" hidden>没有匹配的命令。试试切换到「全部」，或缩短关键词。</p>')
 skills = [
     ("shared", "核对账号、环境和领域"),
+    ("comments", "评论理解和读者独立发现"),
+    ("discovery", "每日发现和站内研究详情"),
     ("watch", "登记观察目标，管理巡检"),
     ("research", "单篇笔记、评论和 L1"),
     ("keywords", "关键词计划与批量调研"),
@@ -1398,13 +1496,13 @@ for folder, font in [
 ]:
     file = next((repo / "apps/web/public/fonts/lids" / folder).glob("*.woff2"))
     fonts += f'@font-face{{font-family:{font};src:url("/ui-assets/fonts/lids/{folder}/{file.name}") format("woff2");font-weight:100 900;font-display:swap}}'
-template = f'''<!doctype html>
+template = f"""<!doctype html>
 <html lang="zh-CN" data-theme="linggan-intelligence"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Intelligence CLI 使用手册 · @VERSION@</title>
 <noscript><style>article{{scroll-margin-top:110px}}.filters,.copy,.progress,.maker,#find,#print,#csv,.personal,.findline{{display:none!important}}</style></noscript><style>{fonts}{(HERE / "style.css").read_text()}</style></head>
 <body>
-{''.join(f'<template id="symbol-{k}">{ic(k)}</template>' for k in icons)}
+{"".join(f'<template id="symbol-{k}">{ic(k)}</template>' for k in icons)}
 <a href="#content" class="skip">跳到正文</a>
 <header><div class="global">
 <button id="menu" aria-label="打开目录" aria-expanded="false">{ic("menu")}</button>
@@ -1418,7 +1516,7 @@ template = f'''<!doctype html>
 <main id="content" tabindex="-1"><noscript>当前为连续阅读模式。可手动选择文字复制。启用 JavaScript 可使用目录、搜索和复制功能。</noscript>{articles}</main>
 <dialog aria-label="搜索手册" id="searchDialog"><div class="dialoghead">{ic("search")}<input id="q" type="search" aria-label="搜索关键词" autocomplete="off" placeholder="找任务、命令、问题，如「短链」"><button id="close" aria-label="关闭搜索">{ic("close")}</button></div><div id="results"></div></dialog>
 <div class="toast" role="status" aria-live="polite" hidden></div>
-<script src="__GUIDE_SCRIPT__"></script></body></html>'''
+<script src="__GUIDE_SCRIPT__"></script></body></html>"""
 template = (
     template.replace("@VERSION@", meta["version"])
     .replace("@TOTAL@", str(len(caps)))

@@ -1,6 +1,6 @@
 {
-  "source": "22440e2c7df29cfd38fdc1b415fecb5b6bd8d59578476bf1026071395d28e587",
-  "version": "0.6.0",
+  "source": "d835e62c679b301c44ff45f717912288d7632203977f345682aac47c2eb30f22",
+  "version": "0.7.0",
   "commands": [
     {
       "command": "setup",
@@ -127,7 +127,7 @@
         "server",
         "json"
       ],
-      "help": "只读检查身份、服务版本、工位和媒体\n\nUsage: lgi doctor [OPTIONS]\n\nOptions:\n      --for <INTENT>     指定需要检查的操作，默认检查全部 [default: collect] [possible values: targets, collect]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "help": "只读检查身份、服务、工位、媒体和本机研究环境\n\nUsage: lgi doctor [OPTIONS]\n\nOptions:\n      --for <INTENT>     默认检查采集，research 检查助手研究环境 [default: collect] [possible values: targets, collect, research]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
       "mayInvokeModel": false,
       "options": [
         "for"
@@ -431,6 +431,149 @@
       ],
       "requiresApply": false,
       "role": "researcher"
+    },
+    {
+      "command": "research prompt",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "离线查看项目提示词及助手交付格式\n\nUsage: lgi research prompt [OPTIONS]\n\nOptions:\n      --method <METHOD>  [default: l1] [possible values: l1, tasks, comments, signals]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "method"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "research prepare",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "读取获授权的材料，单篇或批量生成本地研究包，默认复用有效历史 L1\n\nUsage: lgi research prepare [OPTIONS] --out <OUT> <--batch <BATCH>|--work <WORK>|--run <RUN>>\n\nOptions:\n      --batch <BATCH>                  已完成的关键词计划文件\n      --server <SERVER>                服务地址，也可设置 LGI_SERVER\n      --json                           返回机器可读回执\n      --run <RUN>                      采集任务编号，可重复\n      --domain <DOMAIN>                唯一领域名或 UUID\n      --work <WORK>                    已入库作品编号，可重复\n      --sort <SORT>                    按输入顺序，或按收藏、点赞、评论数降序。未知指标不参排 [default: input] [possible values: input, collects, likes, comments]\n      --top <TOP>                      跨词去重后的总篇数上限\n      --out <OUT>                      \n      --method <METHOD>                [default: l1] [possible values: l1, tasks, comments, signals]\n      --fresh                          跳过历史卡，按本次材料重新交给当前助手\n      --comment-limit <COMMENT_LIMIT>  每篇最多读取的评论条数，仅评论类任务使用 [default: 20]\n      --reuse <REUSE>                  按同账号、领域、方法及材料版本复用本机报告\n  -h, --help                           Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "batch",
+        "run",
+        "work",
+        "sort",
+        "top",
+        "out",
+        "method",
+        "fresh",
+        "comment-limit",
+        "reuse"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "research status",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "核对材料包和已有答卷，列出尚未完成的作品\n\nUsage: lgi research status [OPTIONS] <PACKET>\n\nArguments:\n  <PACKET>  \n\nOptions:\n      --answers <ANSWERS>  \n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "answers"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "research finish",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "验证当前助手提交的原文引用，保存本机研究报告和可选的 Excel\n\nUsage: lgi research finish [OPTIONS] --out <OUT> <PACKET>\n\nArguments:\n  <PACKET>  \n\nOptions:\n      --answers <ANSWERS>  \n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --json               返回机器可读回执\n      --out <OUT>          \n      --domain <DOMAIN>    唯一领域名或 UUID\n      --excel <EXCEL>      \n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "answers",
+        "out",
+        "excel"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "discovery list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "在指定领域筛选外部作品，可按互动或发布时间排序\n\nUsage: lgi discovery list [OPTIONS]\n\nOptions:\n      --limit <LIMIT>    [default: 20]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --cursor <CURSOR>  \n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n      --query <QUERY>    \n      --from <FROM>      \n      --to <TO>          \n      --state <STATE>    [possible values: available, observation_only, missing, stale, restricted]\n      --sort <SORT>      [default: event] [possible values: event, published, collect_count, like_count, comment_count]\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "limit",
+        "cursor",
+        "query",
+        "from",
+        "to",
+        "state",
+        "sort"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "discovery brief",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "读取洞察研究卡、材料缺口和进度，使用发现列表的 profile_ref\n\nUsage: lgi discovery brief [OPTIONS] <PROFILE>\n\nArguments:\n  <PROFILE>  \n\nOptions:\n      --evaluation <EVALUATION>  \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "evaluation"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "discovery evidence",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按卡片版本查看某条证据\n\nUsage: lgi discovery evidence [OPTIONS] --revision <REVISION> <PROFILE> <EVIDENCE>\n\nArguments:\n  <PROFILE>   \n  <EVIDENCE>  \n\nOptions:\n      --revision <REVISION>  \n      --server <SERVER>      服务地址，也可设置 LGI_SERVER\n      --json                 返回机器可读回执\n      --domain <DOMAIN>      唯一领域名或 UUID\n  -h, --help                 Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "revision"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "update",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "检查正式站版本和升级方式，不安装\n\nUsage: lgi update [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "public"
     },
     {
       "command": "batch plan",
@@ -768,6 +911,8 @@
   ],
   "skills": [
     "lgi-batch",
+    "lgi-comments",
+    "lgi-discovery",
     "lgi-export",
     "lgi-insights",
     "lgi-keywords",

@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::Path};
 mod execution;
-mod report;
+pub(super) mod report;
 mod select;
 
 const SCHEMA: &str = "lgi.l1-plan.v1";
@@ -110,42 +110,112 @@ fn dispatch_owner(api: &Api, profile: &Value, d: Uuid) -> Result<Value> {
     Ok(json!({"server":api.base,"memberRef":id(&profile["member"]["ref"])?,"domainRef":d}))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Legacy,
+    PreferHistory,
+    Fresh,
+}
+fn selected(
+    api: &Api,
+    profile: &Value,
+    domain: Option<&str>,
+    args: &BatchPlan,
+    mode: Selection,
+) -> Result<Plan> {
+    if args.out.exists() {
+        return Err(bad("计划已存在，请接续或另选文件名"));
+    }
+    let source = args.batch.as_deref().map(read_file::<Value>).transpose()?;
+    let fallback = team::current(api, profile);
+    let name = domain
+        .or_else(|| source.as_ref()?.get("owner")?["domainRef"].as_str())
+        .or(fallback.as_deref())
+        .ok_or_else(|| bad("请指定 --domain 或设置默认领域"))?;
+    let d = api.domain(name)?;
+    let owner = dispatch_owner(api, profile, d)?;
+    let mut plan = select::plan(
+        api,
+        d,
+        args,
+        source,
+        owner,
+        profile["member"]["role"] == "admin",
+        mode,
+    )?;
+    if let Some(name) = profile["researchDomains"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["domainRef"] == json!(d)))
+        .and_then(|r| r["name"].as_str())
+    {
+        plan.domain = name.to_owned();
+    }
+    Ok(plan)
+}
+
+pub(super) fn for_assistant(
+    api: &Api,
+    domain: Option<&str>,
+    args: &BatchPlan,
+    history: bool,
+    comments: Option<u32>,
+) -> Result<Value> {
+    let profile = api.get("/api/local/auth/cli")?;
+    let plan = selected(
+        api,
+        &profile,
+        domain,
+        args,
+        if history {
+            Selection::PreferHistory
+        } else {
+            Selection::Fresh
+        },
+    )?;
+    let d = id(&plan.owner["domainRef"])?;
+    let mut data = serde_json::to_value(&plan).map_err(|_| bad("无法生成研究范围"))?;
+    let mut inputs = vec![];
+    for item in &plan.items {
+        let w = item.work_ref;
+        if let Some(r) = item.request_ref {
+            match report::card(api, d, w, r) {
+                Ok(c) if c["sourceChanged"] == false => {
+                    inputs.push(json!({"reuse":c}));
+                    continue;
+                }
+                Err(e @ (3, _)) => return Err(e),
+                _ => {}
+            }
+        }
+        let path = if let Some(n) = comments {
+            format!(
+                "/api/local/comment-study/comments?domain={d}&workRef={w}&limit={n}&sort=like_desc"
+            )
+        } else {
+            format!("/api/local/work-resources/{w}/research-dossier?domain={d}")
+        };
+        match api.get(&path) {
+            Ok(v) if comments.is_some() || v["dossier"]["workRef"] == w.to_string() => {
+                inputs.push(v)
+            }
+            Ok(_) => return Err(bad("底稿作品编号不一致")),
+            Err(e @ (3, _)) => return Err(e),
+            Err((_, reason)) => inputs.push(json!({"missing":reason})),
+        }
+    }
+    data["inputs"] = json!(inputs);
+    Ok(data)
+}
+
 pub(super) fn dispatch(api: &Api, domain: Option<&str>, cmd: &Batch) -> Result<Value> {
     let profile = api.get("/api/local/auth/cli")?;
     let path = match cmd {
         Batch::Plan(args) => {
-            if args.out.exists() {
-                return Err(bad("计划已存在，请接续或另选文件名"));
-            }
-            let source = args.batch.as_deref().map(read_file::<Value>).transpose()?;
-            let fallback = team::current(api, &profile);
-            let name = domain
-                .or_else(|| source.as_ref()?.get("owner")?["domainRef"].as_str())
-                .or(fallback.as_deref())
-                .ok_or_else(|| bad("请指定 --domain 或设置默认领域"))?;
-            let d = api.domain(name)?;
-            let owner = dispatch_owner(api, &profile, d)?;
-            let mut plan = select::plan(
-                api,
-                d,
-                args,
-                source,
-                owner,
-                profile["member"]["role"] == "admin",
-            )?;
-            if let Some(name) = profile["researchDomains"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|r| r["domainRef"] == json!(d)))
-                .and_then(|r| r["name"].as_str())
-            {
-                plan.domain = name.to_owned();
-            }
+            let plan = selected(api, &profile, domain, args, Selection::Legacy)?;
             plan.save(&args.out)?;
             return Ok(plan.receipt("preview", &args.out));
         }
-        Batch::Status { plan, .. } | Batch::Report { plan, .. } => {
-            plan
-        }
+        Batch::Status { plan, .. } | Batch::Report { plan, .. } => plan,
     };
     let mut plan: Plan = read_file(path)?;
     let d = id(&plan.owner["domainRef"])?;

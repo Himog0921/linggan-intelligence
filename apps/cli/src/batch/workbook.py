@@ -13,7 +13,7 @@ out = Path(sys.argv[1])
 
 def render_batch(data, out, sheet, save):
     labels = {
-        "ready": "待提交",
+        "ready": "待助手研究" if data.get("method") else "待提交",
         "checking": "待核对回执",
         "waiting": "进行中",
         "blocked": "受阻",
@@ -52,10 +52,12 @@ def render_batch(data, out, sheet, save):
                 len(evidence) if evidence is not None else None,
                 work,
                 item["requestRef"],
-                item["jobRef"],
+                "当前助手" if row.get("origin") == "user_agent" else item["jobRef"],
                 item["requestId"],
             ]
         )
+        if (row.get("answer") or {}).get("limits"):
+            issues.append([index, work, "研究边界", row["answer"]["limits"]])
         if item["gaps"] or item["state"] not in ("succeeded", "reused"):
             issues.append([index, work, state, item["gaps"]])
         for origin in item["sources"]:
@@ -113,9 +115,15 @@ def render_batch(data, out, sheet, save):
             "图片证据",
             "原文摘录只列文本原句。图片请查看证据表的材料定位、模型识读文字和模型观察描述，引用前请核对原图。",
         ],
-        ["费用", "按篇核对任务，未取得实际计费金额。"],
+        [
+            "费用",
+            "助手研究未调用站内模型，助手额度另计。"
+            if data.get("method")
+            else "按篇核对任务，未取得实际计费金额。",
+        ],
+        ["研究方法", data.get("method", "历史 L1")],
     ]
-    sheet("调研概览", ["批量 L1", "本次范围与结果"], [28, 76], overview)
+    sheet("调研概览", ["研究报告", "本次范围与结果"], [28, 76], overview)
     sheet(
         "研究卡",
         [
@@ -124,13 +132,13 @@ def render_batch(data, out, sheet, save):
             "状态",
             "命中词",
             metric if metric != "输入顺序" else "未按指标排序",
-            "L1 摘要",
+            "研究摘要",
             "知识单元数",
             "证据数",
             "作品编号",
             "研究编号",
-            "任务编号",
-            "提交请求编号",
+            "来源或任务编号",
+            "本次请求编号",
         ],
         [9, 33, 16, 24, 18, 74, 14, 12, 39, 39, 39, 39],
         summary,

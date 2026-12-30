@@ -81,6 +81,7 @@ pub(super) fn plan(
     source: Option<Value>,
     owner: Value,
     admin: bool,
+    mode: Selection,
 ) -> Result<Plan> {
     let mut items = vec![];
     if let Some(b) = source {
@@ -120,7 +121,13 @@ pub(super) fn plan(
         items.truncate(n as usize)
     }
     for item in &mut items {
-        if item.title.is_none() {
+        if mode != Selection::Fresh {
+            match inspect(api, d, item) {
+                Err((4, _)) if mode == Selection::PreferHistory => (),
+                other => other?,
+            }
+        }
+        if item.title.is_none() && (mode == Selection::Legacy || item.request_ref.is_some()) {
             let doc = api.get(&format!(
                 "/api/local/work-resources/{}/research-dossier?domain={d}",
                 item.work_ref
@@ -132,7 +139,6 @@ pub(super) fn plan(
                 .as_str()
                 .map(str::to_owned);
         }
-        inspect(api, d, item)?;
     }
     Ok(Plan {
         schema: SCHEMA.into(),
@@ -171,6 +177,7 @@ pub(super) fn inspect(api: &Api, d: Uuid, item: &mut Item) -> Result<()> {
         return Ok(());
     }
     item.state = State::Blocked;
-    item.gaps = json!({"reasons":["legacy_research_retired"],"material":v["materialReadiness"]["state"]});
+    item.gaps =
+        json!({"reasons":["legacy_research_retired"],"material":v["materialReadiness"]["state"]});
     Ok(())
 }

@@ -1,4 +1,5 @@
 #!/bin/sh
+# lgi-version: 0.7.0
 set -eu
 if [ "$(uname -s)/$(uname -m)" != Darwin/arm64 ]; then
   echo "当前支持 Apple 芯片 Mac。请在原生终端打开，其他系统请使用网页版。" >&2

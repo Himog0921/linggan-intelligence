@@ -19,6 +19,10 @@ it('普通成员通过分享入口阅读完整手册，不加载授权名单', a
   expect(source).toContain('跨篇洞察');
   expect(source).toContain('lgi insights prepare');
   expect(source).toContain('lgi batch report');
+  expect(source).toContain('lgi research prepare');
+  expect(source).toContain('lgi research finish');
+  expect(source).toContain('lgi discovery list');
+  expect(source).toContain('研究材料会进入当前对话');
   expect(source).not.toContain('lgi batch submit');
   expect(source).not.toContain('__GUIDE_SCRIPT__');
   expect(source).not.toContain('示例成员');
