@@ -2792,7 +2792,7 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
             "signedLocator": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=SYNTHETIC_SAVED_LINK",
         }),
     ).await;
-    assert_eq!(status, StatusCode::CREATED, "{repeated}");
+    assert_eq!(status, StatusCode::OK, "{repeated}");
     assert_eq!(uuid(&repeated["receipt"]["recordRef"]), sources[1].3);
 }
 
