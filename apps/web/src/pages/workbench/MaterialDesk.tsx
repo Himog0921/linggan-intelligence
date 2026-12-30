@@ -779,6 +779,16 @@ export function MaterialDesk({
                 <button type="button" className="btn sm" onClick={() => onOpenWork(frame.work.workId)}>{personal ? '写案' : '去稿件'}</button>
               </div>
             </header>
+            {!personal && editable && frame.cards.length === 0 && <div className="frame-start">
+              <strong>给这篇稿件放入第一张材料</strong>
+              <span>从材料库选一条，点「放进框」，再标记它适合用在哪一段。</span>
+              <div className="row">
+                <button type="button" className="btn sm primary" onClick={() => {
+                  setEditor(null); setSettingsFor(null); setShelfOpen(true);
+                }}>从材料库挑选</button>
+                <button type="button" className="btn sm" onClick={onAddNote}>写张便签</button>
+              </div>
+            </div>}
             {frame.cards.map(card => <div key={card.id} role="group" tabIndex={0} data-card={card.id}
               className={`mcard${card.note ? ' note' : ''}${editor?.blockId === card.id ? ' sel' : ''}${draggingId === card.id ? ' dragging' : ''}`}
               style={{ left: card.x, top: card.y }}

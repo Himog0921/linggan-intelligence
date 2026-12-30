@@ -13,52 +13,12 @@ type Props = EditorProps & { onCreated: (href: string) => void };
 type Loaded = { plan: Plan } | { error: string };
 
 export function EditionMenu(props: Props) {
-  const { plan, onCreated } = props;
-  const [open, setOpen] = useState(false);
   const [compare, setCompare] = useState(false);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const rows = editions(plan);
-  const current = rows.find(row => row.id === plan.plan_ref)?.kind ?? 'original';
-  useEffect(() => {
-    if (!open) return;
-    function outside(event: PointerEvent) {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    }
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, [open]);
-
-  async function switchTo(id: string) {
-    setBusy(true);
-    setMessage('');
-    try {
-      if (await props.save()) onCreated(writingUrl(plan.domain_ref, id));
-      else setMessage('请先完成当前写案的保存，再切换。');
-    } finally { setBusy(false); }
-  }
-
+  const current = editions(props.plan).find(row => row.id === props.plan.plan_ref)?.kind ?? 'original';
   return <>
-    <div className={styles.menu} ref={root} onKeyDown={event => {
-      if (event.key === 'Escape' && !(event.target as HTMLElement).closest('dialog')) { setOpen(false); trigger.current?.focus(); }
-    }}>
-      <ActionButton ref={trigger} size="compact" variant="soft" aria-expanded={open} aria-label={label(current) + ' · 同题版本'}
-        onClick={() => { setOpen(!open); setMessage(''); }}>{label(current)} <span aria-hidden>⌄</span></ActionButton>
-      {open && <div className={styles.dropdown} role="group" aria-label="同题版本">
-        <ActionButton variant="quiet" disabled={busy} onClick={() => { setOpen(false); setCompare(true); }}>一题多稿 · 比较与新建</ActionButton>
-        {rows.map(({ id, kind }, i) => <ActionButton variant="quiet" key={id} disabled={busy || id === plan.plan_ref}
-          onClick={() => void switchTo(id)}>{i + 1} {label(kind)}{id === plan.plan_ref && ' · 正在编辑'}</ActionButton>)}
-        <ForkWritingAction {...props} onCreated={href => {
-          const id = new URLSearchParams(href.split('?')[1]).get('plan');
-          try { if (id) remember(plan, { id, kind: 'copy' }); }
-          catch { setMessage('新写案已建立，但未能在本机记录分组。'); }
-          onCreated(href);
-        }} />
-        {message && <p role="status">{message}</p>}
-      </div>}
-    </div>
+    <ActionButton ref={trigger} size="compact" variant="soft" aria-expanded={compare} aria-label={label(current) + ' · 同题版本'}
+      onClick={() => setCompare(true)}>{label(current)} <span aria-hidden>⌄</span></ActionButton>
     {compare && <Comparison {...props} onClose={() => { setCompare(false); trigger.current?.focus(); }} />}
   </>;
 }
@@ -100,7 +60,7 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
   async function select(item: Edition) {
     setBusy(true);
     if (await save()) onCreated(writingUrl(plan.domain_ref, item.id));
-    else setMessage('请先保存本篇再切换。');
+    else setMessage('请先完成当前写案的保存，再切换。');
     setBusy(false);
   }
 
@@ -144,7 +104,12 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
   const disabled = busy || retry.length > 0;
   return <WritingDialog title="一题多稿" busy={busy} onClose={onClose}>
     <div className={styles.comparison}>
-      <h3>{documents[0]?.other?.title || '同题写案'}</h3>
+      <div className={styles.row}>
+        <h3>{documents[0]?.other?.title || '同题写案'}</h3>
+        <details><summary>本篇可带入素材 · {plan.sources.filter(s => s.state === 'available').length}</summary>
+          {plan.sources.filter(s => s.state === 'available').map(s => <p key={s.material_id}>{s.title || '已核对来源'}</p>)}
+        </details>
+      </div>
       <div className={styles.cards}>
         {documents.map(({ item, other, lines, error }) => {
           const here = item.id === plan.plan_ref;
@@ -156,8 +121,8 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
               <strong>{other.title || '未命名写案'}</strong>
               <p className={styles.excerpt}>{lines.join(' ') || '正文待写'}</p>
               {other.document.paragraphs.length !== readableParagraphs(other).length && <small>来源不可用的段落已隐藏</small>}
-              <small>{card?.total} 图 {item.kind !== 'copy' && item.kind !== 'original' && ' · 目标为' + angles[item.kind].goal}</small>
-              <ActionButton size="compact" variant="quiet" disabled={here || busy} onClick={() => void select(item)}>
+              <small>{Array.from(lines.join('')).length} 字 · {card?.total} 图 {item.kind !== 'copy' && item.kind !== 'original' && ' · 目标为' + angles[item.kind].goal}</small>
+              <ActionButton size="compact" variant="quiet" aria-label={here ? '正在编辑' : '切到这版 · ' + label(item.kind)} disabled={here || busy} onClick={() => void select(item)}>
                 {here ? '正在编辑' : '切到这版'}</ActionButton>
             </> : <p role="status">{error || '正在读取写案…'}</p>}
           </article>;
@@ -174,6 +139,13 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
       </details>}
       <div className={styles.row}>
         <h3>另开切口</h3>
+        <ForkWritingAction plan={plan} save={save} recheck={recheck} onCreated={href => {
+          const id = new URLSearchParams(href.split('?')[1]).get('plan');
+          try { if (id) remember(plan, { id, kind: 'copy' }); }
+          catch { setMessage('新写案已建立，但未能在本机记录分组。'); }
+          onCreated(href);
+        }} />
+
         <ActionButton variant="quiet" size="compact" disabled={disabled} onClick={() => void start([{ id: crypto.randomUUID(), kind: 'copy' }])}>复制当前稿</ActionButton>
         <ActionButton variant="primary" size="compact" disabled={disabled} onClick={() => void start(choices.map(kind => ({ id: crypto.randomUUID(), kind })))}>一次开三版</ActionButton>
       </div>

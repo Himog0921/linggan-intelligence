@@ -113,6 +113,10 @@ describe('账号身份', () => {
     ]);
     show('identity');
     expect(await screen.findByText('陪跑营学员家长 · 简介已写明 · 负责：小王')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /乙号/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /甲号/ }));
+    fireEvent.change(screen.getByLabelText('搜索账号'), { target: { value: '乙' } });
+    expect(screen.queryByRole('button', { name: '不指定账号' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /乙号/ }));
     expect(await screen.findByText('还没填写')).toBeInTheDocument();
     const form = await screen.findByRole('form', { name: '乙号 · 账号身份' });
@@ -192,6 +196,9 @@ describe('产品事实卡', () => {
     show();
     open('产品事实卡');
     expect(await screen.findByText('生效第 1 版 · 第 2 版待确认')).toBeInTheDocument();
+    expect(screen.getByText('未填写 · 是什么、适合谁、能讲的、不能讲的、必带提示')).toBeVisible();
+    expect(screen.getByText('示例陪跑营')).toBeVisible();
+    expect(screen.queryByText('未填写')).toBeNull();
   });
 
   it('creates a card from one-per-line names and confirms the latest revision only on request', async () => {

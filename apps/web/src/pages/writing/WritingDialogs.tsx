@@ -125,6 +125,7 @@ export function HandoffDialog({ plan, role, memberRef, onClose, onWrite }: { mem
         <ActionButton variant="quiet" onClick={onClose}>回原写案</ActionButton>
       </div>
     </> : <>
+      <strong>仅新建文字稿。封面与内页保留在原写案，请另行下载图文包。</strong>
       {authored.length ? <p>默认只带标题。可以勾选自写正文。素材、原话和出处留在个人写案里。</p> : <>
         <p>当前只会带入标题。改写过的素材段仍与出处一起保留在写案里。</p>
         <ActionButton variant="outline" disabled={busy || !!command.current} onClick={onWrite}>先补写正文</ActionButton>

@@ -12,8 +12,10 @@ import { SelectField } from '../../shared/SelectField';
 import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { checkSavedDrafts } from '../workbench/draftChecks';
 import { readWorkspace } from '../workbench/memberWorkbenchApi';
-import { listWorks } from '../workbench/workbenchApi';
-import { listPlans, writingUrl } from './api';
+import { checkDraft } from '../workbench/assets/assetsApi';
+import { listWorks, readWork } from '../workbench/workbenchApi';
+import { PublicationPreview, PublicationCover } from '../ops/PublicationDetail';
+import { getPlan, listPlans, writingUrl } from './api';
 import { creationRows, lastEditor, matches, rememberEditor, sections, workHref,
   type CreationRow, type Manuscript, type Section } from './creationRows';
 import { useHandoffs } from './handoffHistory';
@@ -77,11 +79,24 @@ export function CreationList({ memberRef, domain, role }: Scope & { role: string
     queryFn: ({ signal }: { signal: AbortSignal }) => checkSavedDrafts(batch, signal),
     enabled: section === 'all' || section === 'delivery', retry: false, gcTime: 0,
   })) });
-  const must = new Map(checks.flatMap(check => Object.entries(check.data ?? {}).map(([id, item]) => [id, item.must] as const)));
+  const byDraft = new Map(checks.flatMap(check => Object.entries(check.data ?? {})));
+  const previews = useQueries({ queries: rows.flatMap(row => row.plan ? [row.plan] : []).slice(0, 6).map(plan => ({
+    queryKey: ['writing', memberRef, domain, 'preview', plan.plan_ref, plan.revision],
+    enabled: section === 'all' || section === 'writing',
+    retry: false, refetchOnWindowFocus: false, gcTime: 0,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const full = await getPlan(plan.plan_ref, signal);
+      if (full.domain_ref !== domain || full.revision !== plan.revision) return null;
+      const paragraph = full.document.paragraphs.find(p => !p.material_id && p.text.trim());
+      return paragraph ? { id: plan.plan_ref, text: Array.from(paragraph.text.trim()).slice(0, 120).join('') } : null;
+    },
+  })) });
+  const excerpts = new Map(previews.flatMap(p => p.isSuccess && p.data ? [[p.data.id, p.data.text] as const] : []));
 
   const terms = keyword.toLowerCase().split(/\s+/u).filter(Boolean);
   const published = section === 'published';
-  const items = rows.filter(row => (section === 'all' || row.kind === section) &&
+  const items = rows.map(row => row.plan && excerpts.has(row.plan.plan_ref)
+    ? { ...row, summary: excerpts.get(row.plan.plan_ref)! } : row).filter(row => (section === 'all' || row.kind === section) &&
     (!published || ((!account || row.publication?.account?.name === account) &&
       (!publisher || row.publication?.publisher === publisher))) && (!terms.length || matches(row, terms)));
   const sources = [
@@ -128,8 +143,8 @@ export function CreationList({ memberRef, domain, role }: Scope & { role: string
       </EmptyState>)}
     {items.length > 0 && <ul className={styles.list}>
       {items.map(row => <CreationItem key={row.key} row={row} memberRef={memberRef} domain={domain}
-        recent={lastOpened === row} terms={terms} planIds={planIds} byWork={byWork} receipts={receipts}
-        must={row.kind === 'delivery' && row.work ? must.get(row.work.workId) : undefined} />)}
+        recent={lastOpened?.key === row.key} terms={terms} planIds={planIds} byWork={byWork} receipts={receipts}
+        check={row.kind === 'delivery' && row.work ? byDraft.get(row.work.workId) : undefined} />)}
     </ul>}
     {(showPlans || showPublished) && <div className={styles.more}>
       {showPlans && <ActionButton busy={plans.isFetchingNextPage} onClick={() => void plans.fetchNextPage()}>继续读取写案</ActionButton>}
@@ -138,12 +153,14 @@ export function CreationList({ memberRef, domain, role }: Scope & { role: string
   </>;
 }
 
-function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipts, must, terms }: Scope & {
-  receipts: ReturnType<typeof useHandoffs>['receipts']; must: number | undefined;
+function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipts, check, terms }: Scope & {
+  receipts: ReturnType<typeof useHandoffs>['receipts']; check?: { must: number; warn: number; notRun: number };
   row: CreationRow; terms: string[]; recent: boolean; planIds: Set<string>; byWork: Map<string, Manuscript>;
 }) {
   const { state } = useLocation();
   const { work, plan, publication, kind } = row;
+  const [reasons, setReasons] = useState(false);
+  const [cover, setCover] = useState(false);
   const source = work && receipts.find(receipt => receipt.work === work.workId)?.plan;
   const transfers = plan ? receipts.filter(receipt => receipt.plan === plan.plan_ref && byWork.has(receipt.work)) : [];
   const handed = source && planIds.has(source);
@@ -156,19 +173,39 @@ function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipt
   const hit = terms.find(term => summary.includes(term));
   const from = hit ? summary.indexOf(hit) : 0;
   return <li className={styles.row}>
-    <span className={styles.status} data-kind={kind}>{kind === 'unknown' ? '待核对' : sections[kind]}</span>
+    <div className={styles.type}>
+      {publication?.cover?.available && <PublicationPreview publication={publication} onOpen={() => setCover(true)} />}
+      {publication?.cover?.available && cover && <PublicationCover publication={publication} close={() => setCover(false)} />}
+      <span className={styles.status} data-kind={kind}>{kind === 'unknown' ? '待核对' : sections[kind]}</span>
+    </div>
     <div className={styles.details}>
-      <Link className={styles.title} state={plan ? state : undefined} to={to}>{row.title}</Link>
+      <div className={styles.name}>
+        {!publication && <span className={styles.kind}>{plan ? transfers.length ? '原写案' : '个人写案' : source ? '交付副本' : '运营稿'}</span>}
+        <Link className={styles.title} state={plan ? state : undefined} to={to}>{row.title}</Link>
+      </div>
+      {check && (check.must > 0 || check.notRun > 0 || check.warn > 0) && <div className={styles.check}>
+        {check.must > 0 && <strong>必改 {count(check.must)}</strong>}
+        {check.warn > 0 && <span>提醒 {count(check.warn)}</span>}
+        {check.notRun > 0 && <span>未检查 {count(check.notRun)}</span>}
+        {work && 'domainRef' in work && <>
+          <button type="button" aria-expanded={reasons} onClick={() => setReasons(value => !value)}>
+            {reasons ? '收起原因' : '查看原因'}
+          </button>
+          {reasons && <CheckReasons memberRef={memberRef} domain={domain} id={work.workId} revision={work.revisionId}/>}
+        </>}
+      </div>}
       {row.summary && <p className={styles.summary}>
         {hit ? <>{from > 12 && '…'}{row.summary.slice(Math.max(0, from - 12), from)}
           <mark>{row.summary.slice(from, from + hit.length)}</mark>{row.summary.slice(from + hit.length)}</> : row.summary}
       </p>}
       <div className={styles.meta}>
         {recent && <strong>上次打开</strong>}
-        <span>{row.note}</span>
+        {!plan && row.note !== '运营稿件' && <span className={styles.note} title={row.note}>{row.note}</span>}
+        {plan && <span>第 {count(plan.revision)} 版</span>}
+        {!publication && work && 'listSummary' in work && work.listSummary?.state === 'available' &&
+          <span>{count(work.listSummary.wordCount)} 字 · {count(work.listSummary.innerPageCount)} 张内页</span>}
         {work && 'ownership' in work && work.publishedRevisionId && <span>登记后版本未核对</span>}
-        {must ? <strong>必改 {count(must)}</strong> : null}
-        {row.date ? <time dateTime={row.date}>{publication ? row.date : humanMoment(row.date)}</time> : '修改时间未知'}
+        {row.date ? <time dateTime={row.date}>{publication ? row.date : humanMoment(row.date)}</time> : <span>修改时间未知</span>}
         {publication?.dateState === 'suspect_year' && <span>年份待核对</span>}
         {transfers.map(({ work: id, revision }, index) =>
           <Link key={id} title={byWork.get(id)?.title} to={workHref(domain, byWork.get(id)!, false)}>
@@ -184,4 +221,26 @@ function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipt
       {publication && <StartPlanAction domain={domain} publication={publication} />}
     </div>
   </li>;
+}
+
+function CheckReasons({ memberRef, domain, id, revision }: Scope & { id: string; revision: string }) {
+  const report = useQuery({
+    queryKey: ['creation-assets', 'draft-checks', memberRef, domain, id, revision],
+    gcTime: 0, retry: false,
+    queryFn: async ({ signal }) => {
+      const draft = await readWork(id, signal);
+      if (draft.domainRef !== domain || draft.revision.id !== revision || draft.experienceResetRequired) return null;
+      const result = await checkDraft(draft.revision.document, signal, id);
+      return [
+        ...result.findings.filter(item => item.level === 'must').map(item => '必改 · ' + item.message),
+        ...result.findings.filter(item => item.level === 'warn').map(item => '提醒 · ' + item.message),
+        ...result.notRun.map(item => '未检查 · ' + item.reason),
+      ];
+    },
+  });
+  return <div className={styles.reasons} role="status">
+    {report.isPending ? '正在核对这版稿件…' : report.isError ? '暂时无法读取原因，请打开稿件核对。'
+      : !report.data?.length ? '稿件或检查结果已变化，请打开稿件核对。'
+        : report.data.map((line, index) => <p key={index}>{line}</p>)}
+  </div>;
 }

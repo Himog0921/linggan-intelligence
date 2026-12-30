@@ -51,7 +51,7 @@ it('registers an existing structured draft using its saved revision without savi
   fireEvent.click(screen.getByRole('button', { name: '登记发布' }));
   expect(operations.createNativePublication).not.toHaveBeenCalled();
   expect(creation.save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
+  fireEvent.click(screen.getByRole('button', { name: '用已保存版本打开登记表' }));
   const dialog = within(await screen.findByRole('dialog', { name: '新增原生发布' }));
   fireEvent.change(dialog.getByLabelText('发布链接'), { target: { value: 'https://example.test/post' } });
   fireEvent.change(dialog.getByLabelText('发布日期'), { target: { value: '2026-11-22' } });
@@ -168,6 +168,8 @@ it('运营稿件交接保留入口，可返回当前交接的私有写案', asyn
   });
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
   expect(await screen.findByRole('link', { name: '回原写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=private-plan');
+  expect(screen.getByRole('link', { name: '回原写案看图文' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=private-plan&delivery=1');
+  expect(screen.getByText(/独立交付副本/)).toBeVisible();
   expect(screen.getByRole('link', { name: '我的创作' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain');
   expect(screen.getByRole('link', { name: '我的创作' })).toHaveAttribute('aria-current', 'page');
 });
@@ -238,7 +240,9 @@ it('运营稿在专注写作与交付间保留未保存的编辑、发布账号�
   fireEvent.change(first, { target: { value: '改写段落' } });
   fireEvent.click(screen.getByRole('button', { name: '发布前审稿' }));
   expect(screen.getByText(/仅在本机检查当前标题和正文/)).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '交付 →' }));
+  expect(screen.queryByRole('link', { name: /回原写案/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: '图文' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '发布登记 →' }));
   expect(await screen.findByLabelText('正文')).toHaveValue('改写段落');
   expect(screen.getByLabelText('话题')).toHaveValue('写作');
   expect(screen.getByLabelText('发布账号')).toHaveValue('account');

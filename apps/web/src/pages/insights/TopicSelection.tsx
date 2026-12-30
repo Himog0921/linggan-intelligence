@@ -53,6 +53,7 @@ function describeItem(item: SelectionInput, data: Selection) {
 
 export function TopicSelection(props: Props) {
   const [open, setOpen] = useState<boolean | null>(null);
+  const angle = props.topic.angles.find(item => item.disposition !== 'hold');
   const id = useId();
   const archived = props.topic.status === 'archived';
   const startable = topicCanStart(props.topic);
@@ -67,6 +68,7 @@ export function TopicSelection(props: Props) {
     {archived ? <p className={s.muted}>已归档的讲法和旧写案可回看。你仍可以自己起题。<WritingNavigation/></p> :
       !open && <p className={s.muted}>{startable ? '可用整套讲法，也可以只选几段。' :
         '现有讲法暂缓使用。可核对已有组合，或查看证据缺项。'}</p>}
+    {!open && startable && angle && <p className={s.cut}>切口 · {angle.action || angle.editorialUse || angle.decision}</p>}
     <div id={id} hidden={!open}>
       {open !== null && <SelectionEditor {...props}/>}
     </div>
@@ -188,9 +190,10 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
       </div>
     </section>}
     {data.options.length > 0 && <div className={s.planGrid} aria-label="可选讲法">
-      {data.options.map(option => <article key={option.ref} className={s.plan}>
+      {data.options.map(option => <article key={option.ref} className={s.plan} data-selected={current.plan === option.ref}>
         <span className={s.badge}>{archived ? '已归档讲法' : planStates[option.state]}</span>
         <h4>{option.angle}</h4>
+        <span className={s.muted}>{[...new Set(option.fragments.map(fragment => slotName(fragment.slot)))].join(' · ')}</span>
         {!archived && <ActionButton size="compact" variant={current.plan === option.ref ? 'ink' : 'outline'}
           aria-pressed={current.plan === option.ref} aria-label={'选用讲法《' + option.angle + '》'}
           disabled={conflict || !canSave || !option.fragments.length || save.isPending}

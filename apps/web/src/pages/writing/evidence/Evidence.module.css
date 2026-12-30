@@ -119,3 +119,10 @@
 @media (max-width: 640px) {
   .marker { max-width: var(--lgi-space-8); }
 }
+@media (min-width: 900px) {
+  dialog[aria-label='给粗纲配证据']:has(.hint) { margin-inline-end:var(--lgi-space-4); width:min(43vw,calc(6 * var(--lgi-space-24))); }
+  dialog[aria-label='给粗纲配证据']:has(.hint)::backdrop { backdrop-filter:none; background:transparent; }
+  body:has(dialog[aria-label='给粗纲配证据'] .hint) [aria-label='写案编辑区'] > div:last-of-type { padding-inline-end:min(46vw,calc(7 * var(--lgi-space-24))); }
+}
+.detail mark { color:var(--lgi-success); background:var(--lgi-success-soft); }
+.popover > small:last-child { position:sticky; bottom:0; background:var(--lgi-canvas); }

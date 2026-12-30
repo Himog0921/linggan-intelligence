@@ -1,9 +1,9 @@
 /* Adaptations for running the design-reference stylesheet inside the app shell. */
 .gm-studio {height:100%;min-height:0;overflow:hidden}
-.gm-studio > .workbench {height:100%;min-height:0;display:flex}
+.gm-studio > .workbench {height:100%;min-height:0;display:flex;container:manuscript / inline-size}
 .gm-studio > .workbench > .write {flex:1;min-width:0;min-height:0;height:auto}
 .gm-studio .write > .queue {grid-column:1;grid-row:1}
-.gm-studio .write > .editor {grid-column:2;grid-row:1}
+.gm-studio .write > .editor {grid-column:2;grid-row:1;container:paper / inline-size}
 .gm-studio .write > .right {grid-column:3;grid-row:1}
 .gm-studio .editor > .ed-scroll {min-height:0}
 .gm-studio .ed-head .grow {flex:1}
@@ -12,13 +12,13 @@
 .gm-studio .ed-head .ed-meta {flex:1 1 auto;min-width:0;max-width:44ch;margin-left:0;justify-content:flex-start}
 .gm-studio .ed-head .meta-basic {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-aux);color:var(--lgi-muted)}
 .gm-studio .ed-head > button {flex:none}
-.gm-studio .editor > .ed-foot {flex-wrap:nowrap}
+.gm-studio .editor > .ed-foot {flex-wrap:wrap}
 .gm-studio .editor > .ed-foot > * {flex:none}
 .gm-studio .editor > .ed-foot > :not([class*="footerCopyMount"]) {order:3}
 .gm-studio .editor > .ed-foot > [class*="footerCopyMount"] {display:contents}
 .gm-studio .editor > .ed-foot > [class*="footerCopyMount"][hidden] {display:none}
 .gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section {display:contents}
-.gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section > :is(p,.chk-sum) {order:0;margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section > :is(p:not([role]),.chk-sum) {order:0;margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section > .aux {order:1;margin:0 0 0 var(--lgi-space-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section > [class*="actions"] {order:4;display:flex;gap:var(--lgi-space-3);margin-left:auto;flex:none}
 .gm-studio .write .field-row [class*="titleCopyMount"][hidden] {display:none}
@@ -81,7 +81,7 @@
 .gm-studio .r-tabs button[aria-current="page"]::after {content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--lgi-signal-mark)}
 
 .gm-studio.studio-foot-scope {height:auto;min-height:0;overflow:visible;display:block;position:sticky;bottom:0;z-index:var(--lgi-z-sticky)}
-.gm-studio.studio-foot-scope > .ed-foot {flex-wrap:nowrap}
+.gm-studio.studio-foot-scope > .ed-foot {flex-wrap:wrap}
 .gm-studio.studio-foot-scope > .ed-foot > *:first-child {flex:1;min-width:0}
 .gm-studio.studio-foot-scope .footerCopyMount:empty {display:none}
 
@@ -134,9 +134,19 @@
 .gm-studio .ed-head .idea-link summary {list-style:none;cursor:pointer;color:var(--lgi-body)}
 .gm-studio .ed-head .idea-link summary::-webkit-details-marker {display:none}
 .gm-studio .ed-head .idea-link summary::after {content:" ▾";color:var(--lgi-muted)}
-.gm-studio .ed-head .idea-link .idea-panel {position:absolute;top:calc(100% + 6px);left:0;z-index:var(--lgi-z-popover);display:grid;gap:var(--lgi-space-3);width:min(360px,calc(100vw - 32px));padding:var(--lgi-space-3);border:1px solid var(--lgi-ink);background:var(--lgi-canvas);box-shadow:var(--lgi-shadow-brutal);white-space:normal;font:400 var(--lgi-type-control-size)/1.5 var(--lgi-font-ui);color:var(--lgi-body)}
+.gm-studio .ed-head .idea-link .idea-panel {position:absolute;grid-template-columns:minmax(0,1fr);top:calc(100% + 6px);left:0;z-index:var(--lgi-z-popover);display:grid;gap:var(--lgi-space-3);width:min(360px,calc(100vw - 32px));padding:var(--lgi-space-3);border:1px solid var(--lgi-ink);background:var(--lgi-canvas);box-shadow:var(--lgi-shadow-brutal);white-space:normal;font:400 var(--lgi-type-control-size)/1.5 var(--lgi-font-ui);color:var(--lgi-body)}
 .gm-studio .ed-head .idea-link .idea-panel label {display:grid;gap:var(--lgi-space-1);font-size:var(--lgi-type-label-size);color:var(--lgi-muted)}
 .gm-studio .ed-head .idea-link .idea-panel p {margin:0}
+.gm-studio .ed-head .idea-link details:not([open]) .idea-panel {display:none}
+.gm-studio .ed-head .idea-link .idea-panel small {white-space:normal;overflow-wrap:anywhere}
+.gm-studio .ed-head .idea-link .idea-panel label {min-width:0;grid-template-columns:minmax(0,1fr)}
+@container paper (max-width:740px) {
+  .gm-studio .ed-head {position:relative}
+  .gm-studio .ed-head .idea-link {position:static}
+  .gm-studio .ed-head .idea-link .idea-panel {
+    left:var(--lgi-space-4);max-width:calc(100% - var(--lgi-space-8));top:100%
+  }
+}
 /* 页头里的账号按钮：点开是这个领域的账号，带搜索，没选账号的稿也能在写稿处选；面板外观沿用选题框弹出面板。 */
 .gm-studio .ed-head .acc-pick {position:relative;display:inline-flex;flex:none}
 .gm-studio .ed-head .acc-pick .acc-btn {cursor:pointer}
@@ -174,3 +184,57 @@
 .gm-studio .ed-foot > .aux, .gm-studio .ed-foot [class*="footerCopy"] .aux {min-width:0;flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 材料桌右下角“看全部”与旁边的缩放框等高（样稿里两者同为 36px，墨色描边）。 */
 .gm-studio .immersive-desk .view-tools .btn {height:var(--lgi-studio-control-height);border-color:var(--lgi-ink)}
+
+
+/* The shell navigation can change width independently of the viewport. */
+.gm-studio .write > .queue-switch {display:none}
+.gm-studio .write > .right {grid-template-columns:minmax(0,1fr)}
+.gm-studio .review-rail > section {max-height:none;background:var(--lgi-canvas);padding:0}
+.gm-studio .review-rail .aux {display:block;margin-top:var(--lgi-space-3)}
+.gm-studio .write .ed-head .acc-name {max-width:calc(var(--lgi-space-24) + var(--lgi-space-12));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gm-studio .write .ed-head .acc-btn {max-width:100%;min-width:0}
+.gm-studio .write .ed-head .acc-pick {max-width:100%}
+.gm-studio .write .cands > * {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.gm-studio .write .cands .cand {min-width:0;white-space:normal;overflow-wrap:anywhere}
+.gm-studio .write .ed-foot .save-first {font-size:var(--lgi-type-label-size);color:var(--lgi-muted)}
+.gm-studio .editor .ed-foot :is([role="status"],[role="alert"]) {
+  order:5;flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:var(--lgi-type-label-size)
+}
+.gm-studio .editor > .ed-foot > [class*="footerCopyMount"] > section > .aux {flex:1 1 0}
+@container paper (max-width:760px) {
+  .gm-studio .editor .ed-foot .save-first {margin-left:auto;order:2}
+  .gm-studio .editor .ed-foot::after {content:"";order:2;flex-basis:100%;height:0}
+  .gm-studio .write .ed-foot {row-gap:var(--lgi-space-1)}
+  .gm-studio .write .ed-head {column-gap:var(--lgi-space-2)}
+  .gm-studio .write .ed-foot [data-action-button="v8"]:not([data-variant="quiet"]) {
+    height:var(--lgi-space-8);padding-inline:var(--lgi-space-3);font-size:var(--lgi-type-label-size)
+  }
+}
+@container paper (max-width:550px) {
+  .gm-studio .write .ed-foot {column-gap:var(--lgi-space-1);padding-inline:var(--lgi-space-3)}
+  .gm-studio .write .ed-scroll {padding-inline:var(--lgi-space-3)}
+  .gm-studio .write .ed-head .idea-link {max-width:100%;flex-wrap:wrap;height:auto;min-height:var(--lgi-space-8)}
+  .gm-studio .write .cover-row {grid-template-columns:var(--lgi-space-24) minmax(0,1fr);gap:var(--lgi-space-3)}
+  .gm-studio .write .cover-row .cover {width:100%}
+}
+@container manuscript (max-width:1020px) {
+  .gm-studio > .workbench > .write {grid-template-columns:minmax(0,1fr) 304px;grid-template-rows:auto minmax(0,1fr)}
+  .gm-studio .write > .queue-switch {display:block;grid-column:1/-1;grid-row:1;justify-self:start;margin:var(--lgi-space-1) var(--lgi-space-3)}
+  .gm-studio .write > .queue {display:none;grid-column:1/-1;grid-row:2/-1}
+  .gm-studio .write > .editor {grid-column:1;grid-row:2}
+  .gm-studio .write > .right {grid-column:2;grid-row:2}
+  .gm-studio .write[data-list-open="true"] > .queue {display:flex}
+  .gm-studio .write[data-list-open="true"] > :is(.editor,.right) {display:none}
+}
+@container manuscript (max-width:780px) {
+  .gm-studio > .workbench > .write {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 36%;min-height:calc(var(--lgi-space-24) * 8)}
+  .gm-studio .write > .right {grid-column:1;grid-row:3;border-left:none;border-top:var(--lgi-action-border-width) solid var(--lgi-border)}
+  .gm-studio .write > .editor {display:grid}
+  .gm-studio .write .ed-scroll {overflow:auto}
+  .gm-studio .write .ed-foot {position:static}
+}
+.gm-studio .frame-start {
+  display:grid;justify-items:center;gap:var(--lgi-space-3);padding:var(--lgi-space-10);
+  color:var(--lgi-muted);font-size:var(--lgi-type-control-size)
+}
+.gm-studio .frame-start strong {color:var(--lgi-ink);font-size:var(--lgi-type-body-size)}

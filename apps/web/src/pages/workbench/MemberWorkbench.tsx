@@ -296,7 +296,7 @@ export function MemberDraft({ draft, accounts, refresh, memberRef, focused, onFo
       compose={setComposing} composing={composing} saved={!dirty && !busy && !unknown}
       readOnly={unknown} saveDisabled={busy || !title.trim() || (!dirty && !unknown)}
       saveText={unknown ? '沿用原请求重试' : busy ? '保存中' : failed ? '重试保存' : dirty ? '未保存' : '已保存'}
-      onSave={() => void saveCurrent().catch(() => undefined)} onExit={exit} onDelivery={exit}
+      onSave={() => void saveCurrent().catch(() => undefined)} onExit={exit} deliveryLabel={readyToPublish ? '发布登记' : '返回稿件'} onDelivery={exit}
       notices={<>{navigationWarning}{failed && <p role="alert">{message}</p>}</>} />;
   }
 
@@ -330,7 +330,8 @@ export function MemberDraft({ draft, accounts, refresh, memberRef, focused, onFo
     </>}
     {draft.editable || readyToPublish ? <div className={styles.row}>
       {draft.editable ? <ActionButton form={form} type="submit" variant="primary" busy={busy} disabled={busy || !title.trim()}>{unknown ? '沿用原请求重试' : '保存稿件'}</ActionButton> : null}
-      {readyToPublish ? <CreationPublicationButton workId={draft.workId} domainRef={draft.domainRef}
+      {readyToPublish && draft.editable && <small>登记前先保存版本</small>}
+      {readyToPublish ? <CreationPublicationButton existingVersion={!draft.editable} workId={draft.workId} domainRef={draft.domainRef}
         disabled={draft.editable && (busy || unknown || !title.trim() || !writableAccounts.some(option => option.ref === account))}
         saveCurrent={revisionForPublication} onRegistered={refresh} /> : null}
     </div> : null}

@@ -12,7 +12,7 @@ import styles from './Evidence.module.css';
 
 type Panel = { kind: 'outline' } | { kind: 'list'; paragraphId?: string } |
   { kind: 'detail'; paragraphId: string; sourceId: string };
-type Props = { draft: Plan; library: EvidenceLibrary; owner: string; children: ReactNode; onRequestLibrary?: () => void };
+type Props = { draft: Plan; library: EvidenceLibrary & { replacements?: EvidenceItem[] }; owner: string; children: ReactNode; onRequestLibrary?: () => void };
 
 function Details({ item }: { item: EvidenceItem }) {
   return <div className={styles.detail}>
@@ -40,6 +40,9 @@ function Session({ storageKey, owner, draft, library, children, onRequestLibrary
   const [temporary, setTemporary] = useState(false);
   const paragraphs = readableParagraphs(draft).filter(p => !p.material_id || draft.document.materials.some(m => m.id === p.material_id));
   const available = new Map(library.items.map(item => [item.id, item]));
+  for (const item of library.replacements ?? []) {
+    if (notes.some(n => n.sourceId === item.id)) available.set(item.id, item);
+  }
   const ids = new Set(paragraphs.map(p => p.id));
   const paragraphNumber = (id: string | null) => draft.document.paragraphs.findIndex(p => p.id === id) + 1;
   const current = active && ids.has(active) ? active : undefined;
@@ -104,11 +107,25 @@ function Session({ storageKey, owner, draft, library, children, onRequestLibrary
       {!notes.length && <p>在正文输入 / 找读者原话，或输入 @ 找个人积累。</p>}
       {notes.filter(n => !panel.paragraphId || panel.paragraphId === n.paragraphId).map(n => {
         const item = available.get(n.sourceId);
+        const [kind, ref, , line] = n.sourceId.split(':');
+        const newer = !item && line && library.replacements?.find(row => {
+          const [source, work, , paragraph] = row.id.split(':');
+          return kind === source && work === ref && line === paragraph && row.id !== n.sourceId;
+        });
         const linked = n.paragraphId && ids.has(n.paragraphId);
         return <article key={n.no} className={styles.entry}>
           <strong>〔{n.no}〕{linked ? `第 ${paragraphNumber(n.paragraphId)} 段` : '原段已变化或不可见，请重新关联'}</strong>
           {!linked && !current && <p className={styles.hint}>先关闭此处，点击正文中的目标段落，再从本篇证据移到光标段。</p>}
-          {item ? <Details item={item} /> : <p className={styles.hint}>{library.loading ? '正在核对出处…' : '当前无法核对出处，请检查素材和账号。'}</p>}
+          {item ? <Details item={item} /> : newer ? <>
+            <p className={styles.hint}>旧版已无法核对。请确认同一段落的新版内容。</p>
+            <Details item={newer} />
+            <ActionButton size="compact" disabled={notes.some(row => row.paragraphId === n.paragraphId && row.sourceId === newer.id)}
+              onClick={() => {
+                update(notes.map(row => row === n ? { ...n, sourceId: newer.id } : row), '已换到新版出处，正文保持原样。', notes);
+                recordUse(owner, draft, [newer.id]);
+                close();
+              }}>换到新版</ActionButton>
+          </> : <p className={styles.hint}>{library.loading ? '正在核对出处…' : '当前无法核对出处，请检查素材和账号。'}</p>}
           <div className={styles.actions}>
             {linked && <ActionButton size="compact" variant="quiet" onClick={() => {
               close();

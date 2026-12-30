@@ -88,8 +88,8 @@ it('原作先读，展开后按本作读取，原声、语境、用法和未知�
   fireEvent.click(screen.getByText('核对来源编号'));
   expect(screen.getByText(key(6))).toBeVisible();
   expect(screen.getByText(key(5))).toBeVisible();
-  expect(within(screen.getByText('结果').parentElement!).getByText('未知')).toBeVisible();
-  expect(screen.getByText('时间待补').tagName).toBe('SPAN');
+  expect(screen.getByText('未提供 · 参与者、触发、条件、转折、结果、发生时间')).toBeVisible();
+  expect(screen.queryByText('未知')).toBeNull();
   expect(screen.getByRole('link', { name: /查看讲法与组合/ })).toHaveAttribute(
     'href', `/insights/discovery?domain_ref=${domain}&topics=true&topic=${key(45)}`);
   fireEvent.click(screen.getByText('找其他用法'));

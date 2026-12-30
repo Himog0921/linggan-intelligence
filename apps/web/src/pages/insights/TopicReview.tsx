@@ -7,7 +7,7 @@ import { SelectField } from '../../shared/SelectField';
 import { failure, status } from './api';
 import { label, quantity } from './model';
 import { Moment } from './Notes';
-import { TopicCount, TopicMaterials } from './TopicMaterials';
+import { TopicCount, TopicMaterials, TopicSamples } from './TopicMaterials';
 import { TopicQuestions } from './TopicQuestions';
 import { TopicSelection } from './TopicSelection';
 import { feedbackKinds, readTopic, sendTopicFeedback, topicCanStart, type FeedbackKind, type TopicDetail, type TopicSummary } from './topicsApi';
@@ -39,13 +39,13 @@ export function TopicStatus({ topic }: { topic: TopicSummary }) {
 }
 
 type TopicReviewProps = {
-  topic: TopicDetail; member: string;
+  topic: TopicDetail; member: string; focused: boolean;
   mark: () => void; marking: boolean; notice: string | null;
   openSource: (profile: string) => void; openTopic: (topic: string) => void;
   onLost: (error: Error) => void; refresh: () => void;
 };
 
-export function TopicReview({ topic, member, mark, marking, notice, openSource, openTopic, onLost, refresh }: TopicReviewProps) {
+export function TopicReview({ topic, member, focused, mark, marking, notice, openSource, openTopic, onLost, refresh }: TopicReviewProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const counter = topic.evidence.find(item => item.role === 'counter' && item.quote);
   const sources = useRef<HTMLHeadingElement>(null);
@@ -57,7 +57,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
     sources.current?.focus();
   }
   const id = useId();
-  useLayoutEffect(() => { title.current?.focus(); }, []);
+  useLayoutEffect(() => { if (focused) title.current?.focus(); }, [focused]);
   return <article className={s.detail}>
     <header className={s.hero}>
       <TopicStatus topic={topic}/>
@@ -76,9 +76,9 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       </dl>
       {notice && <InlineNotice>{notice}</InlineNotice>}
     </header>
-    <TopicSources topic={topic} member={member} openSource={openSource} onLost={onLost} refresh={refresh}
-      expanded={expanded} setExpanded={setExpanded} filter={filter} setFilter={setFilter} heading={sources}/>
     <TopicSelection topic={topic} member={member} openSource={openSource} onLost={onLost}/>
+    <TopicSources preview={!focused} topic={topic} member={member} openSource={openSource} onLost={onLost} refresh={refresh}
+      expanded={expanded} setExpanded={setExpanded} filter={filter} setFilter={setFilter} heading={sources}/>
     {!!topic.changes.length && <section className={s.panel}>
       <h3>选题依据变化</h3>
       <ul className={s.stackList}>{topic.changes.map(change => <li key={change.task}>
@@ -170,12 +170,12 @@ function Gaps({ gaps }: { gaps: string[] }) {
 }
 
 type SourceProps = Pick<TopicReviewProps, 'topic' | 'member' | 'openSource' | 'onLost' | 'refresh'> & {
-  expanded: boolean; setExpanded: (value: boolean) => void;
+  preview: boolean; expanded: boolean; setExpanded: (value: boolean) => void;
   filter: EvidenceFilter; setFilter: (filter: EvidenceFilter) => void;
   heading: React.RefObject<HTMLHeadingElement | null>;
 };
 
-function TopicSources({ topic, member, openSource, onLost, refresh, expanded, setExpanded, filter, setFilter, heading }: SourceProps) {
+function TopicSources({ preview, topic, member, openSource, onLost, refresh, expanded, setExpanded, filter, setFilter, heading }: SourceProps) {
   const id = useId();
   const query = useQuery({
     queryKey: ['insights', 'topics', member, topic.domain, 'evidence', topic.ref, topic.revision],
@@ -206,7 +206,10 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起证据' : '回查证据'}</ActionButton>
     </div>
     {expanded ? evidence && <TopicCount items={evidence}/> :
-      !error && !mismatch && <TopicCount items={data?.evidence ?? topic.evidence}/>}
+      !error && !mismatch && <>
+        <TopicCount items={data?.evidence ?? topic.evidence}/>
+        {preview && <TopicSamples items={data?.evidence ?? topic.evidence} openSource={openSource}/>}
+      </>}
     <div id={id} hidden={!expanded}>
       {expanded && <>
         {(query.isPending || checking) && <p className={s.muted} role="status">正在核对当前可用证据…</p>}

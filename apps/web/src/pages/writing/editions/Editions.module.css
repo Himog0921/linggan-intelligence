@@ -1,24 +1,4 @@
-.menu { display: inline-flex; position: relative; }
-.dropdown {
-  position: absolute;
-  inset-block-start: calc(100% + var(--lgi-space-2));
-  inset-inline-start: 0;
-  z-index: var(--lgi-z-popover);
-  display: grid;
-  width: max-content;
-  max-height: 65dvh;
-  overflow: auto;
-  gap: var(--lgi-space-2);
-  padding: var(--lgi-space-3);
-  background: var(--lgi-canvas);
-  border: var(--lgi-action-border-width) solid var(--lgi-hairline);
-  border-radius: var(--lgi-radius-md);
-  box-shadow: var(--lgi-shadow-overlay);
-  font-variant-numeric: tabular-nums;
-}
-.dropdown > button { justify-content: flex-start; }
-.dropdown > p { max-width: var(--lgi-cr-popover-width); }
-dialog:has(.comparison) { width: min(94vw, calc(var(--lgi-cr-inspector-width) + var(--lgi-cr-popover-width))); }
+dialog:has(.comparison) { width: min(94vw, calc(10 * var(--lgi-space-24))); }
 .comparison, .visual, .tools, .packet, .card, .quote {
   display: grid;
   align-content: start;
@@ -106,3 +86,18 @@ dialog:has(.comparison) { width: min(94vw, calc(var(--lgi-cr-inspector-width) + 
   .cards, .cards:has(:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .choices { grid-template-columns: minmax(0, 1fr); }
 }
+.checks { padding:0; margin:0 0 var(--lgi-space-4); list-style:none; color:var(--lgi-body); font-size:var(--lgi-text-label); }
+.checks li { padding-block:var(--lgi-space-2); border-bottom:var(--lgi-action-border-width) solid var(--lgi-hairline); }
+.packet { gap:var(--lgi-space-2); }
+.packet p { margin:0; line-height:var(--lgi-lh-longform); }
+@container (min-width:681px) {
+  .visual { position:sticky; top:0; overflow:auto; max-height:calc(100dvh - var(--lgi-space-24)); }
+  .visual .preview { max-width:clamp(var(--lgi-space-24), calc((100dvh - 3 * var(--lgi-space-24) - var(--lgi-space-16)) * .75), 100%); }
+}
+.studio[data-compact=true] .layout { grid-template-columns:minmax(0,1fr); gap:var(--lgi-space-3); }
+.studio[data-compact=true] .visual { padding:0; gap:var(--lgi-space-2); }
+.studio[data-compact=true] .visual .preview { max-width: min(100%, 28dvh); }
+.studio[data-compact=true] .themes { grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--lgi-space-2); }
+.studio[data-compact=true] .swatch { display:flex; gap:var(--lgi-space-2); background:var(--lgi-canvas); padding:var(--lgi-space-2); align-items:center; }
+.studio[data-compact=true] .swatch svg { width:var(--lgi-space-5); }
+.studio[data-compact=true] .copy { display:none; }

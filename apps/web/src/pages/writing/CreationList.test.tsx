@@ -4,8 +4,10 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { checkSavedDrafts } from '../workbench/draftChecks';
 import { readWorkspace } from '../workbench/memberWorkbenchApi';
-import { listWorks } from '../workbench/workbenchApi';
-import { createPlan, listPlans, type Plan } from './api';
+import { checkDraft } from '../workbench/assets/assetsApi';
+import { listWorks, readWork } from '../workbench/workbenchApi';
+import { createPlan, getPlan, listPlans, type Plan } from './api';
+import { StartPlanAction } from './StartPlanAction';
 import { CreationList } from './CreationList';
 import { creationRows, rememberEditor, workHref } from './creationRows';
 import { rememberHandoff } from './handoffHistory';
@@ -13,8 +15,9 @@ import { readPublications, type Publication } from './library/publications';
 
 vi.mock('../workbench/draftChecks', () => ({ checkSavedDrafts: vi.fn() }));
 vi.mock('../workbench/memberWorkbenchApi', () => ({ readWorkspace: vi.fn() }));
-vi.mock('../workbench/workbenchApi', () => ({ listWorks: vi.fn() }));
-vi.mock('./api', async original => ({ ...(await original<typeof import('./api')>()), createPlan: vi.fn(), listPlans: vi.fn() }));
+vi.mock('../workbench/workbenchApi', () => ({ listWorks: vi.fn(), readWork: vi.fn() }));
+vi.mock('../workbench/assets/assetsApi', () => ({ checkDraft: vi.fn() }));
+vi.mock('./api', async original => ({ ...(await original<typeof import('./api')>()), createPlan: vi.fn(), getPlan: vi.fn(), listPlans: vi.fn() }));
 vi.mock('./library/publications', async original => ({
   ...(await original<typeof import('./library/publications')>()), readPublications: vi.fn(),
 }));
@@ -41,6 +44,9 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(getPlan).mockResolvedValue({ ...plan, document: { paragraphs: [
+    { id: 'p1', text: '不显示来源段', material_id: 'material' }, { id: 'p2', text: '接下来再看作业单。' },
+  ], materials: [], layout: {} }, sources: [] });
   vi.mocked(listPlans).mockResolvedValue({ items: [plan], next_cursor: null });
   vi.mocked(readWorkspace).mockResolvedValue({ works: [mine], accounts: [], ideas: [] });
   vi.mocked(listWorks).mockResolvedValue([adminWork]);
@@ -52,6 +58,8 @@ it('同标题不合并，最近一次打开的个人稿优先，旧稿按原 ID 
   open();
   expect(await screen.findAllByRole('link', { name: mine.title })).toHaveLength(2);
   expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('上次打开');
+  expect(await screen.findByText('接下来再看作业单。')).toBeVisible();
+  expect(screen.queryByText('不显示来源段')).toBeNull();
   expect(readWorkspace).toHaveBeenCalledWith('domain', true, expect.any(AbortSignal));
   expect(listWorks).not.toHaveBeenCalled();
   expect(checkSavedDrafts).not.toHaveBeenCalled();
@@ -64,6 +72,8 @@ it('交付回执提供单独的交付副本和原写案入口，原稿不进入�
   rememberHandoff('me', 'domain', { plan: 'plan', work: 'work', revision: 1 });
   open();
   expect(await screen.findByRole('link', { name: '检查与交付' })).toHaveAttribute('href', '/ops/creation?domain=domain&work=work&view=body');
+  expect(screen.getByText('原写案')).toBeVisible();
+  expect(screen.getByText('交付副本')).toBeVisible();
   expect(screen.getByRole('link', { name: '回原写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=plan');
   expect(screen.getByRole('link', { name: /查看交接稿/ })).toHaveTextContent('写案第 1 版');
 });
@@ -108,6 +118,16 @@ it('管理员只对待交付的当前版本批量读取必改数', async () => {
   vi.mocked(checkSavedDrafts).mockResolvedValue({ new: { revisionId: 'v1', must: 3, warn: 0, notRun: 1 } });
   open('admin');
   expect(await screen.findByText('必改 3')).toBeVisible();
+  expect(screen.getByText('未检查 1')).toBeVisible();
+  expect(readWork).not.toHaveBeenCalled();
+  vi.mocked(readWork).mockResolvedValueOnce({ domainRef: 'domain', revision: { id: 'v1', document: {} } } as Awaited<ReturnType<typeof readWork>>);
+  vi.mocked(checkDraft).mockResolvedValueOnce({
+    findings: [{ level: 'must', message: '先填写标题' }], notRun: [{ reason: '产品事实卡未确认' }],
+  } as Awaited<ReturnType<typeof checkDraft>>);
+  fireEvent.click(screen.getByRole('button', { name: '查看原因' }));
+  expect(await screen.findByText('必改 · 先填写标题')).toBeVisible();
+  expect(screen.getByText('未检查 · 产品事实卡未确认')).toBeVisible();
+  expect(readWork).toHaveBeenCalledWith('new', expect.any(AbortSignal));
   expect(checkSavedDrafts).toHaveBeenCalledWith([pending], expect.any(AbortSignal));
 });
 
@@ -146,4 +166,22 @@ it('导入记录把全文当作标题时，列表与另写一版只取短标题�
   expect(await screen.findByText('书包')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '另写一版' }));
   expect(createPlan).toHaveBeenCalledWith('domain', title, undefined, expect.any(String));
+});
+
+it('自己起题先填标题，空标题或取消不创建写案', () => {
+  const router = createMemoryRouter([{ path: '/', element: <StartPlanAction domain="domain" /> }]);
+  render(<RouterProvider router={router} />);
+  fireEvent.click(screen.getByRole('button', { name: '自己起题' }));
+  expect(screen.getByRole('button', { name: '开始写' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '先写一题' } });
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(createPlan).not.toHaveBeenCalled();
+});
+
+it('已发布图文按记录展示封面，缺图时不构造图片请求', async () => {
+  const post = { ...publication, cover: { available: true }, sync: { lastProjectedAt: null } };
+  vi.mocked(readPublications).mockResolvedValueOnce({ items: [post, { ...publication, ref: 'b' }], page: 1,
+    total: 2, totalPages: 1 } as Awaited<ReturnType<typeof readPublications>>);
+  open();
+  expect(await screen.findByRole('img', { name: '封面' })).toHaveAttribute('src', '/ops/covers/a%2F1');
 });

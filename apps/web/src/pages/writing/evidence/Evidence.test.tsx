@@ -126,9 +126,9 @@ it('粗纲逐段预览、换选、固定、跳过和批量撤销，不写入原�
   render(editor());
   await user.click(screen.getByText('配证据'));
   await user.click(screen.getByText('匹配原话'));
-  expect(screen.getByText(scene.text)).toBeVisible();
+  expect(screen.getByText((_, el) => el?.tagName === 'BLOCKQUOTE' && el.textContent === scene.text)).toBeVisible();
   await user.click(screen.getByText('换一条'));
-  expect(screen.getByText(other.text)).toBeVisible();
+  expect(screen.getByText((_, el) => el?.tagName === 'BLOCKQUOTE' && el.textContent === other.text)).toBeVisible();
   await user.click(screen.getAllByText('固定')[0]!);
   expect(screen.getByText('换一条').closest('button')).toBeDisabled();
   await user.click(screen.getAllByText('跳过')[1]!);
@@ -196,9 +196,9 @@ it('粗纲预览按出处标识核对，失效时撤下原话，保留其他可�
   const view = render(editor());
   await user.click(screen.getByText('配证据'));
   await user.click(screen.getByText('匹配原话'));
-  expect(screen.getByText(scene.text)).toBeVisible();
+  expect(screen.getByText((_, el) => el?.tagName === 'BLOCKQUOTE' && el.textContent === scene.text)).toBeVisible();
   view.rerender(editor([action]));
-  expect(screen.queryByText(scene.text)).toBeNull();
+  expect(screen.queryByText((_, el) => el?.tagName === 'BLOCKQUOTE' && el.textContent === scene.text)).toBeNull();
   expect(screen.getByText('出处当前不可用，本条不会采用。')).toBeVisible();
   await user.click(screen.getByText('采用所选证据'));
   expect(screen.getByText('证据 1')).toBeVisible();

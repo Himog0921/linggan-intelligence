@@ -49,7 +49,6 @@ beforeEach(() => {
 function compare() {
   render(<MemoryRouter><EditionMenu {...props} /></MemoryRouter>);
   click('原稿 · 同题版本');
-  click(/一题多稿/);
 }
 
 it('复制当前稿只带入可用段落、素材、布局和修订，按标识分组，改标题也能找回', async () => {
@@ -83,13 +82,13 @@ it('批量创建部分失败仍可比较已创建的切口，只核实未确认�
 });
 
 it('未保存成功时不切换或另建', async () => {
+  vi.mocked(getPlan).mockResolvedValueOnce({ ...plan, plan_ref: 'second' });
   remember(plan, { id: 'second', kind: 'list' });
   props.save.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
   render(<MemoryRouter><EditionMenu {...props} /></MemoryRouter>);
   click('原稿 · 同题版本');
-  click(/清单图文版/);
+  fireEvent.click(await screen.findByRole('button', { name: /切到这版 · 清单图文版/ }));
   expect(await screen.findByText(/请先完成当前写案的保存/)).toBeVisible();
-  click(/一题多稿/);
   click('一次开三版');
   await screen.findByText(/请先完成当前写案的保存/);
   expect(props.onCreated).not.toHaveBeenCalled();

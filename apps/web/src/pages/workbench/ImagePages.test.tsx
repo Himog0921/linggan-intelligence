@@ -77,6 +77,26 @@ describe('image editing author control',()=>{
 });
 
 describe('V3 controlled image steps',()=>{
+  it('keeps a single creation action and the source link through cover, inner and export empty states', async () => {
+    const props = { document: newDocument('文字副本'), workId: 'work', onChange: vi.fn(), onUploadAsset: vi.fn(),
+      onStepChange: vi.fn(), handoff: <a href="?plan=origin&delivery=1">回原写案看图文</a> };
+    const view = render(<ImagePages {...props} step="cover" />);
+    expect(screen.getByRole('link', { name: '回原写案看图文' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '添加封面' })).toBeEnabled();
+    view.rerender(<ImagePages {...props} step="inner" />);
+    expect(screen.getByRole('link', { name: '回原写案看图文' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /添加内页/ })).toHaveLength(1);
+    view.rerender(<ImagePages {...props} step="export" />);
+    expect(screen.getByRole('link', { name: '回原写案看图文' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '保存并生成图文包' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '制作封面' }));
+    expect(props.onStepChange).toHaveBeenCalledWith('cover');
+    fireEvent.click(screen.getByRole('button', { name: '回正文检查与复制' }));
+    expect(props.onStepChange).toHaveBeenCalledWith('body');
+    expect(props.onChange).not.toHaveBeenCalled();
+    await act(async () => {});
+  });
+
   it('drops old title proposals on an experience reset while preserving an unconfirmed upload', async()=>{
     const doc=initial(), file=new File(['synthetic'],'own.png',{type:'image/png'});
     const upload=vi.fn().mockRejectedValueOnce(new ApiError({kind:'network'})).mockResolvedValue({id:crypto.randomUUID(),workId:'work',sha256:'a'.repeat(64),byteSize:5,mimeType:'image/png',width:400,height:300});

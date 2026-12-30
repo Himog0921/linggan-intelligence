@@ -5,7 +5,9 @@ import type { ReactNode } from 'react';
 import { readMaterialPage } from '../../insights/materialsApi';
 import { readDraft, readWorkspace, type Draft } from '../../workbench/memberWorkbenchApi';
 import { readWork } from '../../workbench/workbenchApi';
-import { getPlan, listPlans, type Plan } from '../api';
+import { EvidenceProvider, EvidenceCount } from '../evidence';
+import { noteKey, readNotes } from '../evidence/notes';
+import { getHandoffs, getPlan, listPlans, type Plan } from '../api';
 import { rankEvidence } from '../evidence/model';
 import { draftItems, publicationItems } from './history';
 import { changeWritingAssets, getWritingAssets } from '../assetsApi';
@@ -19,7 +21,7 @@ vi.mock('../assetsApi', async load => ({
 vi.mock('../../insights/materialsApi', () => ({ readMaterialPage: vi.fn(), bookmarkMaterial: vi.fn() }));
 vi.mock('../../workbench/memberWorkbenchApi', () => ({ readWorkspace: vi.fn(), readDraft: vi.fn() }));
 vi.mock('../../workbench/workbenchApi', () => ({ readWork: vi.fn(), listWorks: vi.fn() }));
-vi.mock('../api', async load => ({ ...await load<typeof import('../api')>(), listPlans: vi.fn(), getPlan: vi.fn() }));
+vi.mock('../api', async load => ({ ...await load<typeof import('../api')>(), listPlans: vi.fn(), getPlan: vi.fn(), getHandoffs: vi.fn(async () => []) }));
 vi.mock('./publications', async load => ({
   ...await load<typeof import('./publications')>(), readPublication: vi.fn(), readPublications: vi.fn(),
 }));
@@ -270,4 +272,34 @@ it('旧积累导入失败保留账号手记，重试成功后可同时查看两�
   expect(screen.getByText('账号手记')).toBeVisible();
   expect(screen.queryByText(/旧积累导入未完成/)).toBeNull();
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it('速搜根据交付回执排除本篇的运营副本，保留无回执同名写案', async () => {
+  vi.mocked(getHandoffs).mockResolvedValue([{ plan: 'current', revision: 1, work: 'draft' }]);
+  function Editor() {
+    const library = useLibrary({ ...plan, plan_ref: 'current' }, true, 'member');
+    return <WritingLibrary library={library} initialMode="search" onClose={vi.fn()} onAttach={vi.fn()} onInsert={vi.fn()} />;
+  }
+  mount(<Editor />);
+  await screen.findByText('我的读书笔记。');
+  expect(screen.queryByText('改稿里新增的句子。')).toBeNull();
+});
+
+it('段旁出处仅在同一稿件同一段落可读时提供新版，用户确认后替换且可撤销', async () => {
+  const key = noteKey('member', 'current');
+  const old = { no: 1, paragraphId: 'line', sourceId: 'plan:old:1:line' };
+  localStorage.setItem(key, JSON.stringify([old]));
+  function Editor() {
+    const current = { ...plan, plan_ref: 'current' };
+    const library = useLibrary(current, true, 'member');
+    return <EvidenceProvider draft={current} owner="member" library={library}><EvidenceCount /></EvidenceProvider>;
+  }
+  mount(<Editor />);
+  fireEvent.click(screen.getByText('证据 1'));
+  expect(await screen.findByText('我的读书笔记。')).toBeVisible();
+  expect(readNotes(key)).toEqual([old]);
+  fireEvent.click(screen.getByRole('button', { name: '换到新版' }));
+  expect(readNotes(key)).toEqual([{ ...old, sourceId: 'plan:old:2:line' }]);
+  fireEvent.click(screen.getByRole('button', { name: '撤销证据修改' }));
+  expect(readNotes(key)).toEqual([old]);
 });

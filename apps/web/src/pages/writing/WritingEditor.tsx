@@ -20,7 +20,8 @@ import { WritingMethods } from './methods/WritingMethods';
 import { useWritingAssets } from './useWritingAssets';
 import { describe, type Guide } from './methods/guides';
 import methodCss from './methods/Methods.module.css';
-import { useLibrary, WritingLibrary, type LibraryItem } from './library';
+import { QuickSwitch } from './QuickSwitch';
+import { ImmersiveFeed, useLibrary, WritingLibrary, type LibraryItem } from './library';
 import { EvidenceCount, EvidenceProvider, EvidenceToolbar, rankEvidence, useEvidence } from './evidence';
 import { sceneTerms } from './library/model';
 import { FlowPaper } from './FlowPaper';
@@ -96,8 +97,9 @@ export function WritingEditor({ initial, role, onSaved, memberRef }: { initial: 
   useEffect(() => {
     if (requested) rememberOriginal(memberRef,initial,requested);
   }, [memberRef,initial,requested]);
-  const [active, setActive] = useState(!!requested);
-  const library = useLibrary(editor.checking || editor.sourceFailed ? null : editor.draft, active, memberRef, role, { publication });
+  const focusAsset = query.get('collect') || undefined;
+  const [active, setActive] = useState(!!requested || !!focusAsset);
+  const library = useLibrary(editor.checking || editor.sourceFailed ? null : editor.draft, active, memberRef, role, { publication, focusAsset });
   function activate() {
     if (active) return;
     setActive(true);
@@ -119,8 +121,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const { draft, edit } = editor;
   const [params, setParams] = useSearchParams();
   const requestedMaterial = params.get('material');
-  const [pane, setPane] = useState<Pane>(requestedMaterial ? 'materials' : 'write');
+  const [pane, setPane] = useState<Pane>(requestedMaterial ? 'materials' : params.get('delivery') === '1' ? 'preview' : 'write');
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const [targetSlot, setTargetSlot] = useState<Slot>();
   const [materialFocus, setMaterialFocus] = useState<string | null>(requestedMaterial);
   const [retired, setRetired] = useState<string[]>([]);
   const [replacement, setReplacement] = useState<Material | null>(null);
@@ -152,10 +155,10 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const assets = useWritingAssets(memberRef, domain);
   const guide = assets.items.find(item => item.kind === 'guide' && item.key === planId);
   const method = guide?.kind === 'guide' ? guide.value : undefined;
-  const [methodsOpen, setMethodsOpen] = useState(false);
+
   async function applyMethod(next?: Guide) {
     const ok = next ? await assets.put({kind:'guide',key:planId,value:next}) : await assets.remove('guide',planId);
-    setMethodsOpen(false);
+    setTool(null);
     if (!ok) setNotice('本篇写法未能同步，请重新打开写法库后重试。');
   }
   async function collect(text: string) {
@@ -185,6 +188,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   }, [pane, doc.paragraphs]);
 
   function show(next: Pane) {
+    setTool(null);
+    setTargetSlot(undefined);
     setPane(next);
     if (next !== 'write') { setReviewOpen(false); setShelf(null); }
     panel.current?.parentElement?.scrollTo?.(0, 0);
@@ -259,7 +264,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
 
   function addMaterial(candidate: Candidate) {
     if (doc.materials.length >= 64) return;
-    const key = pickKey(candidate.material.source, candidate.pin);
+    const key = pickKey(candidate.material.source, candidate.pin, targetSlot);
     const duplicate = doc.materials.find(material =>
       pickKey(material.source, draft.expression_pins?.find(pin => pin.material_id === material.id), material.slot) === key);
     if (duplicate) { openMaterial(duplicate.id, 'material'); return; }
@@ -267,10 +272,11 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     const source = candidate.source && { ...candidate.source, material_id: id };
     edit(current => ({ ...current, sources: source ? [...current.sources, source] : current.sources,
       expression_pins: candidate.pin ? [...(current.expression_pins ?? []), { ...candidate.pin, material_id: id }] : current.expression_pins,
-      document: { ...current.document, materials: [...current.document.materials, { ...candidate.material, id }] },
+      document: { ...current.document, materials: [...current.document.materials, { ...candidate.material, id, slot: targetSlot ?? candidate.material.slot }] },
     }));
     setMaterialFocus(id);
-    setNotice('已加入本篇备选素材。');
+    if (targetSlot) show('canvas');
+    setNotice(targetSlot ? '已放入画布 · ' + slotLabel[targetSlot] : '已加入本篇备选素材。');
   }
 
   function replaceMaterial(candidate: Candidate, choice: 'keep' | 'detach') {
@@ -378,18 +384,31 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const [activeParagraph, setActiveParagraph] = useState<string>();
   const cursor = useRef<Cursor | undefined>(undefined);
   const [help, setHelp] = useState(false);
-  const [shelf, setShelf] = useState<'search' | 'feed' | 'history' | null>(params.get('publication') ? 'history' : null);
+  const [shelf, setShelf] = useState<'search' | 'feed' | 'collection' | 'history' | null>(params.has('collect') ? 'collection' : params.get('publication') ? 'history' : null);
   const { attach, fields, unlink } = useEvidence();
-  const [heading, setHeading] = useState(false);
+  const [tool, setTool] = useState<'titles' | 'graphics' | 'methods' | null>(null);
+  const [immersive, setImmersive] = useState(false);
+  function immerse() {
+    activate();
+    setImmersive(true);
+  }
+  function openTool(next: typeof tool) {
+    if (!pageOpen) show('write');
+    setReviewOpen(false);
+    setShelf(null);
+    if (next === 'titles') setProposed(draft.title);
+    setTool(next === tool ? null : next);
+  }
   const [titleIdeas, setTitleIdeas] = useState<string[]>([]);
   const [shortView, setShortView] = useState(false);
   const [proposed, setProposed] = useState('');
   const [wide, setWide] = useState(false);
-  const [lastShelf, setLastShelf] = useState<'search' | 'feed' | 'history'>(library.history.publication ? 'history' : 'search');
+  const [lastShelf, setLastShelf] = useState<'search' | 'feed' | 'collection' | 'history'>(library.history.publication ? 'history' : 'search');
   const pageOpen = pane === 'write';
 
   function openShelf(mode: typeof shelf) {
     if (mode) {
+      setTool(null);
       activate();
       setLastShelf(mode);
       setReviewOpen(false);
@@ -426,6 +445,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   }
 
   function audit() {
+    setTool(null);
     setShelf(null);
     if (!pageOpen) show('write');
     setReviewOpen(!reviewOpen);
@@ -442,12 +462,13 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       if (meta && event.key.toLowerCase() === 'k') openShelf('search');
       else if (meta && event.key.toLowerCase() === 's') void editor.save();
       else if (meta && event.shiftKey && event.key === 'Enter') openShelf(shelf ? null : lastShelf);
+      else if (event.key === 'Escape' && tool) setTool(null);
       else if (event.key === 'Escape' && shelf) openShelf(null);
       else return;
       event.preventDefault();
     }
     function up(event: KeyboardEvent) {
-      if (alt && event.key === 'Alt') { alt = false; openShelf(shelf === 'feed' ? null : 'feed'); }
+      if (alt && event.key === 'Alt') { alt = false; immerse(); }
     }
     window.addEventListener('keydown', keys);
     window.addEventListener('keyup', up);
@@ -459,9 +480,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const transfers = receipts.filter(row => row.plan === planId);
   const header = <>
     <Link className={css.brand} to={writingUrl(domain)} state={routeState}><b aria-hidden>LI</b><span>我的创作</span></Link>
-    <span aria-hidden className={css.secondary}>/</span>
+    <QuickSwitch memberRef={memberRef} plan={draft} />
     <button className={css.topic} aria-label="素材" title={title + ' · 本题材料'} onClick={() => show(pane === 'materials' ? 'write' : 'materials')}>
-      <span>{draft.sources.find(s => s.state === 'available' && s.title)?.title || '选题'}</span>⌄
+      <span>本篇素材</span> {doc.materials.length}
     </button>
     <EditionMenu plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
   </>;
@@ -477,16 +498,49 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       disabled={editor.composing || (!editor.dirty && !editor.needsCheck) || !!editor.conflict || editor.status === 'saving'}
       onClick={() => void editor.save()}><span role="status">{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : saveLabel[editor.status]}</span></button>
     <button className={css.help} aria-label="快捷键与使用指南" onClick={() => setHelp(true)}>?</button>
-    <button className={css.deliver} onClick={() => show('preview')}>交付 →</button>
+    <button className={css.deliver} onClick={() => {
+      if (pane === 'preview') panel.current?.querySelector<HTMLElement>('[data-delivery-download]')?.focus();
+      else show('preview');
+    }}>{pane === 'preview' ? '定位下载 ↓' : '交付 →'}</button>
   </>;
-  const rail = reviewOpen ? <div className={css.review}>
+  const rail = tool ? <div key={tool} className={css.tray}>
+    <div className={css.meta}>
+      <button className={css.small} onClick={() => setTool(null)}>← 回到写作</button>
+      <div className={css.group}>
+        <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}>写法</button>
+        <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}>标题</button>
+        <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}>图文</button>
+      </div>
+    </div>
+    {tool === 'methods' && <><h2>写法库</h2>
+      <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
+    </>}
+    {tool === 'graphics' && <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} compact />}
+    {tool === 'titles' && <>
+      <h2>备选标题</h2>
+      <label className={styles.formField}>本次写作的标题草案
+        <input value={proposed} maxLength={200} onChange={event => setProposed(event.target.value)} />
+      </label>
+      {titleIdeas.map(value => <button className={css.idea} key={value} onClick={() => setProposed(value)}>{value}</button>)}
+      <div className={styles.actions}>
+        <ActionButton disabled={!proposed.trim()} onClick={() => {
+          setTitleIdeas([...new Set([...titleIdeas, draft.title, proposed].filter(Boolean))]);
+          edit(current => ({ ...current, title: proposed.trim() })); setTool(null);
+        }}>用作标题</ActionButton>
+        <ActionButton variant="quiet" disabled={!proposed.trim()} onClick={() => {
+          setTitleIdeas([...new Set([...titleIdeas, proposed.trim()])]); setProposed('');
+        }}>留作备选</ActionButton>
+      </div>
+      <small>备选仅在本次编辑期间保留，选用后随正文保存。</small>
+    </>}
+  </div> : reviewOpen ? <div className={css.review}>
     <h2>发布前审稿</h2>
     <PlanReview draft={draft} onLocate={locateReview} onClose={() => {
       if (document.activeElement?.closest('[aria-label="发布前审稿"]')) reviewTrigger.current?.focus();
       setReviewOpen(false);
     }} />
     <MemoAction plan={draft} />
-  </div> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onClose={() => openShelf(null)}
+  </div> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onImmerse={immerse} focusAsset={params.get('collect') || undefined} onClose={() => openShelf(null)}
     contextText={visibleRows.find(p => p.id === activeParagraph)?.text} onPick={addMaterial} onInsert={item => insert(item)} onAttach={attachHere} /> : undefined;
   const footer = <>
     <div className={css.group}>
@@ -498,12 +552,12 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       {shelf && <button className={css.small} onClick={() => setWide(!wide)}>{wide ? '还原宽度' : '放大参考'}</button>}
       <EvidenceCount />
       <button className={css.small} aria-pressed={shortView} onClick={() => { show('write'); setShortView(!shortView); }}>前三行</button>
-      <button className={css.small} onClick={() => openShelf(shelf === 'feed' ? null : 'feed')}><kbd>⌥</kbd> 刷对标</button>
+      <button className={css.small} onClick={immerse}><kbd>⌥</kbd> 刷对标</button>
       <button className={css.small} onClick={() => openShelf(shelf ? null : lastShelf)}><kbd>⌘⇧↵</kbd> {shelf ? '专注' : lastShelf === 'history' && library.history.publication ? '查看原作' : '展开参考'}</button>
     </div>
   </>;
   return <>
-    <FocusDesk label="写案编辑区" heading={header} tabs={tabs} actions={actions} aside={rail} expanded={!!shelf && wide}
+    <FocusDesk label="写案编辑区" heading={header} tabs={tabs} actions={actions} aside={rail} paired={!!shelf || tool === 'graphics'} expanded={!!shelf && wide}
       asideLabel={reviewOpen ? '审稿建议' : '写作参考'} footer={footer} notices={<>
     {editor.message && <InlineNotice tone="error">{editor.message}</InlineNotice>}
     {editor.conflict && <InlineNotice tone="warning" action={<ActionButton onClick={() => setCompare(true)}>比较版本</ActionButton>}>
@@ -521,17 +575,23 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       <div ref={panel} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
         {pane === 'canvas' && <section aria-label="写案无限画布">
           <WritingCanvas plan={draft} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
-            onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} />
+            onSlot={(id, slot) => changeMaterial(id, { slot })} onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} onSelectSlot={slot => {
+              show('materials');
+              setTargetSlot(slot);
+            }} />
         </section>}
         {pageOpen && <>
           <div className={css.meta}>
-            <span>小红书图文 · {library.account?.name || '个人写案'}</span>
+            <div className={css.identity}><span>小红书图文</span>
+              {library.accounts.length ? <SelectField compact label="参考账号经历" value={library.account?.ref || ''}
+                options={[{ value: '', label: '个人写案' }, ...library.accounts.map(a => ({ value: a.ref, label: a.name }))]} onChange={library.setAccount} /> :
+                <button className={css.small} onClick={() => openShelf('collection')}>个人写案 · 看积累 ⌄</button>}
+            </div>
             <div className={css.group}>
               <EvidenceToolbar />
-              <button className={css.small} aria-pressed={!!method} onClick={() => setMethodsOpen(true)}>写法</button>
-              <button className={css.small} onClick={() => { setProposed(draft.title); setHeading(true); }}>标题</button>
-              <button className={css.small} onClick={() => show('preview')}>图文</button>
-              <button className={css.small} onClick={audit}>检查</button>
+              <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}>写法</button>
+              <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}>标题</button>
+              <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}>图文</button>
             </div>
           </div>
           <div className={css.titleRow}>
@@ -545,7 +605,12 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
               }}
               onCompositionStart={() => editor.compose(true)} onCompositionEnd={() => editor.compose(false)}
               onChange={event => edit(current => ({ ...current, title: event.target.value.replace(/[\r\n]+/g, ' ') }))} /></h1>
+          </div>
+          <div className={css.metrics}>
+            <progress aria-label="标题字数" max={20} value={Array.from(draft.title).length} />
             <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
+            <button className={css.small} onClick={() => openTool('titles')}>备选标题 {titleIdeas.length || ''}</button>
+            <button className={css.small} onClick={() => openTool('graphics')}>拆成图文</button>
           </div>
           {shortView && <div className={css.lead}><b>前三行预览</b><p>{visibleRows.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
           {method && <div className={methodCss.guide}>
@@ -560,6 +625,11 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
         </>}
         {pane === 'materials' && <div className={styles.panel}>
             <div className={styles.rowHeader}><h2>这篇的素材</h2><Link {...discovery}>继续选材</Link></div>
+            {targetSlot && <div className={styles.rowHeader}>
+              <strong>为「{slotLabel[targetSlot]}」选材料</strong>
+              <ActionButton size="compact" variant="quiet" onClick={() => show('canvas')}>返回画布</ActionButton>
+            </div>}
+            {targetSlot && <RelatedMaterials plan={draft} onPick={addMaterial} />}
             {arrangement && <details className={styles.card} key={arrangement.materialIds.join(',')}>
               <summary>对照不同作品的素材</summary>
               <div className={styles.rowHeader}>
@@ -585,26 +655,26 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
               onSource={() => source(material.id)} onHide={() => setRetired(previous => [...previous, material.id])} onRemove={() => removeMaterial(material)}
               onCompose={editor.compose} />)}
             {retired.length > 0 && <ActionButton variant="quiet" onClick={() => setRetired([])}>显示收起的素材</ActionButton>}
-            <RelatedMaterials plan={draft} onPick={addMaterial} />
+            {!targetSlot && <RelatedMaterials plan={draft} onPick={addMaterial} />}
           </div>}
           {pane === 'preview' && <>
             <div className={styles.rowHeader}>
               <h2>预览与交付</h2>
               <div className={styles.actions}>
                 <ActionButton variant="quiet" onClick={() => show('write')}>返回修改</ActionButton>
-                <ActionButton variant="outline" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
+                <ActionButton variant="outline" title="复制写案包含可见的关联段落" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
                 <ActionButton variant={transfers.length ? 'outline' : 'primary'} disabled={editor.checking || editor.composing || !!editor.conflict}
                   onClick={async () => { if (await editor.save()) setHandoff(true); }}>{transfers.length ? '再交付一份副本' : '另存成稿'}</ActionButton>
               </div>
             </div>
-            <p className={styles.status}>复制写案包含可见的关联段落。交接运营稿件时，只带入你确认的自写正文。</p>
             {transfers.length > 0 && <div className={css.receipts}>
               <span>{unavailable ? '仅显示本机交接记录' : '已交接'} · 后续修改独立保存</span>
               {transfers.map(({ work, revision }, i) => <Link key={work} to={workHref(domain, work)}>
                 {transfers.length === 1 ? '打开交付稿' : '交付稿 ' + (i + 1)} · 原稿第 {revision} 版 ↗
               </Link>)}
             </div>}
-            <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} />
+            <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} onAdjust={() => openTool('graphics')} />
+            <p className={styles.status}>复制写案包含可见的关联段落。交接运营稿件时，只带入你确认的自写正文。</p>
             {editor.checking ? <p role="status">正在核对出处…</p> : <>
               <div className={styles.paper} aria-label="写案内容">
                 <strong>{title}</strong>
@@ -616,24 +686,13 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           </>}
       </div>
     </FocusDesk>
-    {methodsOpen && <WritingDialog busy={assets.busy} title="写法库" onClose={() => setMethodsOpen(false)}>
-      <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
-    </WritingDialog>}
-    {heading && <WritingDialog title="备选标题" onClose={() => setHeading(false)}>
-      <label className={styles.formField}>本次写作的标题草案
-        <input value={proposed} maxLength={200} onChange={event => setProposed(event.target.value)} />
-      </label>
-      {titleIdeas.map(value => <button className={css.small} key={value} onClick={() => setProposed(value)}>{value}</button>)}
-      <div className={styles.actions}>
-        <ActionButton disabled={!proposed.trim()} onClick={() => {
-          setTitleIdeas([...new Set([...titleIdeas, draft.title, proposed].filter(Boolean))]);
-          edit(current => ({ ...current, title: proposed.trim() })); setHeading(false);
-        }}>用作标题</ActionButton>
-        <ActionButton variant="quiet" disabled={!proposed.trim()} onClick={() => {
-          setTitleIdeas([...new Set([...titleIdeas, proposed.trim()])]); setProposed('');
-        }}>留作备选</ActionButton>
-      </div>
-    </WritingDialog>}
+    {immersive && <ImmersiveFeed library={library} onInsert={item => insert(item)} onClose={inserted => {
+      setImmersive(false);
+      if (inserted) return;
+      requestAnimationFrame(() => {
+        if (cursor.current) fields.current.get(cursor.current.id)?.focus({ preventScroll: true });
+      });
+    }} />}
     {help && <WritingDialog title="快捷键与使用指南" onClose={() => setHelp(false)}>
       <p>输入 / 挑下一段的走法，输入 @ 查个人积累。用 ↑ ↓ 选择，Tab 挂段旁，回车看出处，Esc 收起。</p>
       <p>回车分段，Shift + 回车在段内换行。拖动参考中的句子到正文，会按落点保留出处。</p>

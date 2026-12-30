@@ -31,7 +31,7 @@ describe('publication link', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(save).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '关联发布记录' }));
-    fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存版本并选择发布记录' }));
     await screen.findByRole('combobox', { name: '发布记录' });
     expect(save).toHaveBeenCalled();
     expect(api.linkPublication).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ describe('publication link', () => {
   it('reuses the request identity after an uncertain response', async () => {
     vi.mocked(api.linkPublication).mockRejectedValueOnce(new Error('network'));
     show(); fireEvent.click(screen.getByRole('button', { name: '关联发布记录' }));
-    fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存版本并选择发布记录' }));
     await screen.findByRole('combobox', { name: '发布记录' });
     chooseOption('发布记录', /合成发布/);
     fireEvent.click(screen.getByRole('button', { name: '确认关联' }));
@@ -57,7 +57,7 @@ describe('publication link', () => {
     vi.mocked(api.unlinkPublication).mockResolvedValue({ linkRef: publication, replayed: false });
     vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
     show(); fireEvent.click(screen.getByRole('button', { name: '关联发布记录' }));
-    fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存版本并选择发布记录' }));
     expect(await screen.findByRole('link', { name: '查看发布记录' })).toHaveAttribute('href', `/ops/publications?domain=${work}&publication_ref=${publication}`);
     fireEvent.click(await screen.findByRole('button', { name: '撤销关联' }));
     await screen.findByText('已撤销关联，运营发布记录仍保留。');
@@ -69,7 +69,7 @@ describe('publication link', () => {
     vi.mocked(api.unlinkPublication).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ linkRef: publication, replayed: true });
     vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
     show(); fireEvent.click(screen.getByRole('button', { name: '关联发布记录' }));
-    fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存版本并选择发布记录' }));
     fireEvent.click(await screen.findByRole('button', { name: '撤销关联' }));
     await screen.findByText('撤销结果尚未确认，请沿用原请求重试。');
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));

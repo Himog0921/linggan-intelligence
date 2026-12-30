@@ -9,15 +9,19 @@ import * as review from './review/inspectDraft';
 import { draftLines } from './review/draftLines';
 
 const button = (name: string) => screen.getByRole('button', { name });
-function Fixture({ value, workId, edit = () => {} }: {
+function Fixture({ value, workId, edit = () => {}, withRail }: {
+  withRail?: boolean;
   value: WorkDocument;
   workId?: string;
   edit?: (next: WorkDocument) => void;
 }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const [draft, setDraft] = useState(value);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [open, toggle] = useState(false);
   return <QueryClientProvider client={client}>
-    <ManuscriptEditor workId={workId} document={draft} edit={next => { edit(next); setDraft(next); }}
+    {withRail && <aside aria-label="检查与复制"><div ref={setContainer} /></aside>}
+    <ManuscriptEditor reviewRail={withRail ? { container, open, toggle } : undefined} workId={workId} document={draft} edit={next => { edit(next); setDraft(next); }}
       draftInputs={{ cover: '', note: '', idea: '' }} onDraftInputs={() => {}}
       compose={() => {}} isComposing={() => false} textSelection={() => {}} tagsDraft="" onTagsChange={() => {}} />
   </QueryClientProvider>;
@@ -81,6 +85,17 @@ describe('发布前审稿接入', () => {
     fireEvent.click(button('发布前审稿'));
     view.rerender(<Fixture value={draft} workId="two" />);
     expect(button('发布前审稿')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens review beside the manuscript and restores focus when the rail closes', () => {
+    render(<Fixture value={{ ...newDocument('题目'), paragraphs: [{ id: 'one', text: '内容' }] }} withRail />);
+    fireEvent.click(button('发布前审稿'));
+    const rail = screen.getByRole('complementary', { name: '检查与复制' });
+    expect(within(rail).getByRole('region', { name: '发布前审稿' })).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '正文编辑' })).queryByRole('region', { name: '发布前审稿' })).toBeNull();
+    button('收起审稿').focus();
+    fireEvent.click(button('收起审稿'));
+    expect(button('发布前审稿')).toHaveFocus();
   });
 
   it('names the inner page without inserting anything', () => {

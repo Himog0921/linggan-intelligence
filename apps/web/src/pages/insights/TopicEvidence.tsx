@@ -31,11 +31,14 @@ export function EvidenceCard({ evidence, openSource }: { evidence: TopicEvidence
       <p className={s.muted}>回应的原话</p>
       <blockquote>{context.parentQuote}</blockquote>
     </>}
-    {(sourceVersion || observedAt || occurredAt) && <p className={s.muted}>
-      {sourceVersion && <>来源版本 <span className={s.version}>{sourceVersion}</span></>}
-      {observedAt && <> · 记录 <Moment at={observedAt}/></>}
-      {occurredAt && <> · 发生 <Moment at={occurredAt}/></>}
-    </p>}
+    {(sourceVersion || observedAt || occurredAt) && <details className={s.muted}>
+      <summary>核对出处</summary>
+      <p>
+        {sourceVersion && <>来源版本 <span className={s.version}>{sourceVersion}</span></>}
+        {observedAt && <> 记录 <Moment at={observedAt}/></>}
+        {occurredAt && <> 发生 <Moment at={occurredAt}/></>}
+      </p>
+    </details>}
     {profile && openSource && <ActionButton size="compact" variant="quiet" onClick={() => openSource(profile)}>
       查看来源原作 <IntelligenceIcon name="next" size={16}/>
     </ActionButton>}

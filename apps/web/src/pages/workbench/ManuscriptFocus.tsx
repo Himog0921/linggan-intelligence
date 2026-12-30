@@ -6,6 +6,7 @@ import { usePocket } from '../writing/library/pocket';
 import { HistoryPicker } from '../writing/library';
 import css from '../writing/Studio.module.css';
 import { OriginalWritingLink } from './OriginalWritingLink';
+import { CoverCanvas } from './assets/CoverCanvas';
 import { ReviewPanel } from './review/ReviewPanel';
 import { draftLines } from './review/draftLines';
 import { canJoin, splitParagraph } from './manuscriptFlow';
@@ -26,6 +27,10 @@ interface Props {
   accountName?: string;
   onExit: () => void;
   onDelivery: () => void;
+  deliveryLabel: string;
+  onCanvas?: () => void;
+  onPreview?: () => void;
+  onImages?: (step: 'cover' | 'inner') => void;
   onSave: () => void;
   saveDisabled: boolean;
   saveText: string;
@@ -39,9 +44,11 @@ type Cursor = { id: string; start: number; end: number };
 
 /** Both legacy work types stay in their own editor and revision lifecycle. */
 export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, ownText, draft, edit, compose, composing,
-  accountName, onExit, onDelivery, onSave, saveDisabled, saveText, saved, readOnly, notices, historyControls }: Props) {
-  const [pane, setPane] = useState<'history' | 'review' | null>(null);
+  accountName, onExit, onDelivery, deliveryLabel, onCanvas, onPreview, onImages, onSave, saveDisabled, saveText, saved, readOnly, notices, historyControls }: Props) {
+  const [pane, setPane] = useState<'history' | 'review' | 'titles' | 'images' | null>(null);
   const [active, setActive] = useState('');
+  const [wide, setWide] = useState(false);
+  const [shortView, setShortView] = useState(false);
   const [selection, setSelection] = useState<{ id: string; text: string }>();
   const [notice, setNotice] = useState('');
   const pocket = usePocket(memberRef, domain);
@@ -80,6 +87,10 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
         if (cursor.current) focus(cursor.current.id, cursor.current.start, cursor.current.end);
       }
       if (!(event.metaKey || event.ctrlKey)) return;
+      if (memberRef && event.shiftKey && event.key === 'Enter') {
+        event.preventDefault();
+        setPane(pane === 'history' ? null : 'history');
+      }
       if (event.key.toLowerCase() === 'k' && memberRef) {
         event.preventDefault();
         setPane('history');
@@ -129,9 +140,14 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
   }
   const history = pane === 'history';
   const reviewing = pane === 'review';
+  const titles = pane === 'titles';
+  const images = pane === 'images';
+  const cover = draft.pages.find(page => page.kind === 'cover');
+  const wordCount = Array.from(draft.title).length;
+  const backToPaper = <button type="button" className={css.small} onClick={() => setPane(null)}>← 回到写作</button>;
   const brand = <><b aria-hidden>LI</b><span>我的创作</span></>;
   return <div className={styles.frame}>
-    <FocusDesk label="稿件专注写作" notices={notices}
+    <FocusDesk label="稿件专注写作" notices={notices} expanded={history && wide}
       heading={<>
         {saved ? <Link className={css.brand} to={writingUrl(domain)} aria-label="我的创作">{brand}</Link>
           : <span className={css.brand} title="保存后可返回我的创作">{brand}</span>}
@@ -139,19 +155,35 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
       </>}
       tabs={<>
         <button type="button" aria-pressed={!pane} onClick={() => setPane(null)}>写作</button>
-        {memberRef && <button type="button" aria-pressed={history} onClick={() => setPane(history ? null : 'history')}>查积累</button>}
+        {onCanvas && <button type="button" aria-pressed={false} disabled={composing} onClick={onCanvas}>画布 <small>{draft.canvas.length}</small></button>}
+        {onPreview && <button type="button" aria-pressed={false} disabled={composing} onClick={onPreview}>预览</button>}
       </>}
       actions={<>
+        {memberRef && <button type="button" aria-pressed={history} className={css.small} onClick={() => setPane(history ? null : 'history')}>查积累 <kbd>⌘K</kbd></button>}
         <button type="button" className={css.audit} aria-expanded={reviewing} disabled={composing}
           onClick={() => setPane(reviewing ? null : 'review')}>发布前审稿</button>
-        <button type="button" className={css.small} disabled={saveDisabled || composing} aria-label="保存稿件"
+        <button type="button" className={css.small} disabled={saveDisabled || composing} aria-label="保存稿件" title="⌘ / Ctrl S 保存"
           onClick={onSave}><span role="status">{saveText}</span></button>
-        <button type="button" className={css.deliver} disabled={composing} onClick={onDelivery}>交付 →</button>
+        <button type="button" className={css.deliver} disabled={composing} onClick={onDelivery}>{deliveryLabel} →</button>
       </>}
-      asideLabel={reviewing ? '发布前审稿' : '查积累'}
+      asideLabel={reviewing ? '发布前审稿' : titles ? '备选标题' : images ? '运营稿图文' : '查积累'}
       aside={reviewing ? <div className={css.review}>
+        <h2>发布前审稿</h2>
         <ReviewPanel textOnly lines={draftLines(draft).filter(line => line.kind === 'title' || line.kind === 'body')}
           onLocate={anchor => { if (!composing) focus(anchor.replace(/^body:/, '')); }} onClose={() => setPane(null)} />
+      </div> : titles ? <div className={css.tray}>
+        {backToPaper}
+        <h2>备选标题</h2>
+        <small>可直接修改左侧标题，或选用这篇稿件已保存的备选。</small>
+        {draft.noteTitleCandidates.length ? draft.noteTitleCandidates.map(title => <button key={title} type="button" className={css.idea}
+          disabled={readOnly || composing} aria-pressed={title === draft.title} onClick={() => edit({ ...draft, title })}>{title}</button>)
+          : <p>还没有备选标题。可在完整工作台的「笔记标题」下添加。</p>}
+      </div> : images && onImages ? <div className={css.tray}>
+        {backToPaper}
+        <h2>运营稿图文</h2>
+        {cover ? <div className={styles.cover}><CoverCanvas workId={work} page={cover} /></div> : <small>本稿还没有封面。</small>}
+        <button type="button" className={css.idea} disabled={composing} onClick={() => onImages('cover')}>{cover ? '编辑封面' : '制作封面'} →</button>
+        <button type="button" className={css.idea} disabled={composing} onClick={() => onImages('inner')}>编辑内页 · {draft.pages.filter(page => page.kind !== 'cover').length} 张 →</button>
       </div> : history && memberRef ? <HistoryPicker domain={domain} role={role} memberRef={memberRef} workId={work}
         title={draft.title} context={context} onInsert={insert} /> : null}
       footer={<>
@@ -167,13 +199,27 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
             notice && <span role="status">{notice}</span>}
         </div>
         <div className={css.group}>
-          {saved && <OriginalWritingLink memberRef={memberRef} work={work} domain={domain} />}
-          {memberRef && <span className={styles.detail}>⌘ / Ctrl K 查积累</span>}
-          <span className={styles.detail}>⌘ / Ctrl S 保存</span>
+          <OriginalWritingLink memberRef={memberRef} work={work} domain={domain} saved={saved} />
+          {history && <button type="button" className={css.small} onClick={() => setWide(!wide)}>{wide ? '还原宽度' : '放大参考'}</button>}
+          <button type="button" className={css.small} aria-pressed={shortView} onClick={() => setShortView(!shortView)}>前三行</button>
+          {memberRef && <button type="button" className={css.small} aria-pressed={history} onClick={() => setPane(history ? null : 'history')}>
+            <kbd>⌘⇧↵</kbd> {history ? '专注' : '展开参考'}
+          </button>}
         </div>
       </>}>
       <article ref={paper} className={css.paper} onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}>
-        <div className={css.meta}><span>{draft.ideaName || '运营稿件'}</span><span>{accountName}</span></div>
+        <div className={css.meta}>
+          <div className={css.identity}>
+            <span>运营稿件</span>
+            <span>{accountName || draft.ideaName}</span>
+          </div>
+          <div className={css.group}>
+            <button type="button" className={css.small} disabled={composing} aria-pressed={titles}
+              onClick={() => role === 'admin' ? setPane(titles ? null : 'titles') : focus('title', draft.title.length)}>标题</button>
+            {onImages && <button type="button" className={css.small} disabled={composing} aria-pressed={images}
+              onClick={() => setPane(images ? null : 'images')}>图文</button>}
+          </div>
+        </div>
         <div className={css.titleRow}>
           <h1 aria-label={draft.title || '未命名稿件'}><textarea rows={1} aria-label="正文标题" data-paragraph="title"
             value={draft.title} placeholder="写个标题" readOnly={readOnly}
@@ -185,8 +231,15 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
               }
             }}
             onChange={event => edit({ ...draft, title: event.target.value.replace(/[\r\n]+/g, ' ') })} /></h1>
-          <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
         </div>
+        <div className={css.metrics}>
+          <progress aria-label="标题字数" max={20} value={wordCount} />
+          <span title="标题建议控制在 20 字内">{wordCount} / 20</span>
+          {role === 'admin' && <button type="button" className={css.small} disabled={composing}
+            onClick={() => setPane('titles')}>备选标题 {draft.noteTitleCandidates.length || ''}</button>}
+          {onImages && <button type="button" className={css.small} disabled={composing} onClick={() => setPane('images')}>拆成图文</button>}
+        </div>
+        {shortView && <div className={css.lead}><b>前三行预览</b><p>{visible.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
         {paragraphs.map((p, index) => {
           if (experienceGaps.includes(p.id)) return <p key={p.id} className={styles.source}>请在完整工作台补全经历位。</p>;
           const linked = draft.experienceSlots.some(slot => slot.paragraphId === p.id);
