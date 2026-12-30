@@ -155,7 +155,7 @@ source "$project_root/scripts/cargo-proof.sh"
 export LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir"
 cargo_proof -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
 cargo_proof -p linggan-intelligence --locked --test insights_direct_research_append_postgres -- --ignored --test-threads=1
-cargo_proof -p linggan-intelligence --locked --example insights_historical_backfill
+cargo_proof -p linggan-intelligence --locked --example insights_historical_backfill -- --test-threads=1
 cargo_proof -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
 # Explicit SDK proofs require the existing pi-adapter dependencies and a local Node.
 # Endpoints bind to loopback and use synthetic credentials, never a configured model.
