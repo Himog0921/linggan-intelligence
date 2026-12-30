@@ -995,3 +995,38 @@ test('capture package capacity fails explicitly instead of dropping tail records
     records: Array.from({ length: 2049 }, (_, index) => ({ index })),
   }), /capture_package_record_limit_exceeded/);
 });
+
+test('Douyin waits through an initially stable video URL for the actual photo document and title', async () => {
+  const id = '1234567890123456789';
+  let url = 'https://www.douyin.com/video/' + id;
+  const events = new Set();
+  let probes = 0;
+  const tabs = {
+    onUpdated: { addListener: f => events.add(f), removeListener: f => events.delete(f) },
+    async get() { return { url }; },
+    async sendMessage(_tab, request) {
+      assert.equal(request.douyinDetailId, id);
+      probes++;
+      if (probes === 2) {
+        url = url.replace('/video/', '/note/');
+        for (const listener of events) listener(42, { url }, { url });
+      }
+      return { success: true, context: { url }, detailReady: probes >= 4 };
+    },
+  };
+  assert.equal(await waitForStableTab({ tabs, tabId: 42, readinessAction: 'getPageContext',
+    douyinDetailId: id, timeoutMs: 500, stableForMs: 5, probeRetryMs: 5 }), true);
+  assert.equal(probes, 4);
+  assert.equal(events.size, 0);
+});
+
+test('Douyin leaves an unready document uncollected and never accepts a context-only response', async () => {
+  const url = 'https://www.douyin.com/video/1234567890123456789';
+  const tabs = {
+    onUpdated: { addListener() {}, removeListener() {} },
+    async get() { return { url }; },
+    async sendMessage() { return { success: true, context: { url } }; },
+  };
+  assert.equal(await waitForStableTab({ tabs, tabId: 3, readinessAction: 'getPageContext',
+    douyinDetailId: '1234567890123456789', timeoutMs: 50, stableForMs: 5, probeRetryMs: 5 }), false);
+});

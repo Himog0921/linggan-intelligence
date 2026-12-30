@@ -16,6 +16,7 @@ export function waitForStableTab({
   tabs,
   tabId,
   readinessAction,
+  douyinDetailId,
   timeoutMs = 20000,
   stableForMs = DEFAULT_STABLE_FOR_MS,
   probeRetryMs = DEFAULT_PROBE_RETRY_MS,
@@ -67,9 +68,12 @@ export function waitForStableTab({
           return;
         }
 
-        const response = await tabs.sendMessage(tabId, { action: readinessAction });
+        const response = await tabs.sendMessage(tabId, {
+          action: readinessAction, ...(douyinDetailId ? { douyinDetailId } : {}),
+        });
         const contentUrl = String(response?.context?.url || '');
-        if (response?.success === true && contentUrl === currentUrl) {
+        if (response?.success === true && contentUrl === currentUrl
+            && (!douyinDetailId || response.detailReady === true || response.context.platformBlocked === true)) {
           finish(true);
           return;
         }

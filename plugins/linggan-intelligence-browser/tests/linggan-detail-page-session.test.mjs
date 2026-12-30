@@ -350,7 +350,7 @@ test('the detail body is handed off before comments, and a timeout is not report
   assert.match(content, /onDetailReady: queueDetailBeforeComments/);
   assert.match(content, /contentDelivery \|\| await producer\.submitContentDetail/);
 
-  const ready = background.indexOf('const ready = await waitForTabReady(tabId)');
+  const ready = background.indexOf('const ready = await waitForTabReady(tabId, douyinDetailId)');
   const timeout = background.indexOf("stopReason: 'page_unavailable'", ready);
   const observed = background.indexOf("kind: 'navigation_observed'", ready);
   assert.ok(ready >= 0 && timeout > ready && observed > timeout,

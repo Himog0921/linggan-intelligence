@@ -78,3 +78,14 @@ export function readDouyinNote(root, id, observedAt = Date.now()) {
     collectedAt: observedAt, updatedAt: observedAt, createdAt: observedAt,
   };
 }
+
+// A profile modal can open /video/ first and redirect to /note/ after the
+// initial document has answered a probe. A photo soundtrack has no video frame.
+export function douyinDetailReady(root, pathname, id) {
+  if (pathname === '/note/' + id) {
+    return !!readDouyinNote(root.querySelector('[data-e2e="note-detail"]'), id);
+  }
+  if (pathname !== '/video/' + id) return false;
+  return [...root.querySelectorAll('[data-e2e="player-container"] video')].some(video =>
+    video.videoWidth > 0 && video.videoHeight > 0 && video.getClientRects().length > 0);
+}

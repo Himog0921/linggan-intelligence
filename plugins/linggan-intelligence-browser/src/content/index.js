@@ -1,3 +1,4 @@
+import { douyinDetailReady } from '../platforms/douyin/noteDetail.js';
 import { douyinDetailForDelivery } from '../linggan/douyinExecutionTarget.js';
 import '../extensionPublicPath.js';
 import '../content.css';
@@ -610,7 +611,11 @@ async function dispatchProducerRuntimeAction(action, message) {
 chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
   const action = String(message.action || '');
   if (action === LINGGAN_RUNTIME_ACTION.GET_PAGE_CONTEXT) {
-    getCollectionContext(platform()).then(context => sendResponse({ success: true, context }))
+    getCollectionContext(platform()).then(context => sendResponse({
+      success: true, context,
+      ...(message.douyinDetailId && platform() === 'douyin'
+        ? { detailReady: douyinDetailReady(document, location.pathname, message.douyinDetailId) } : {}),
+    }))
       .catch(error => sendResponse({ success: false, message: error.message }));
     return true;
   }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildXhsSurfaceNoteRecords, buildDouyinSurfaceNoteRecords } from '../src/linggan/localExecutionSupport.js';
-import { readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
+import { douyinDetailReady, readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
 import { mapAwemeDetailToApiData } from '../src/platforms/douyin/videoApiData.js';
 import { packageContentDetail } from '../src/linggan/producerRuntime.js';
 import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
@@ -90,4 +90,24 @@ test('XHS batch summary distinguishes skipped comments from an actual empty obse
   ctrl.commentResults = [{ total: 0, error: 'read_error' }];
   assert.doesNotMatch(ctrl._batchResultMessage(false), /评论 0 条/);
   assert.match(ctrl._batchResultMessage(false), /评论未完成/);
+});
+
+test('scheduled Douyin readiness requires the target author and title or a visible video frame', () => {
+  const id = '1234567890123456789';
+  const author = { href: 'https://www.douyin.com/user/Author', innerText: '作者', closest: () => null };
+  const title = { innerText: '' };
+  const photo = { innerText: '', querySelectorAll: () => [author], querySelector: s => s === 'h3' ? title : null };
+  const video = { videoWidth: 0, videoHeight: 0, getClientRects: () => [{}] };
+  const doc = { querySelector: () => photo, querySelectorAll: () => [video] };
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), false);
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  title.innerText = '标题';
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), true);
+  assert.equal(douyinDetailReady(doc, '/note/' + id + '0', id), false);
+  author.innerText = '';
+  assert.equal(douyinDetailReady(doc, '/note/' + id, id), false);
+  Object.assign(video, { videoWidth: 640, videoHeight: 480 });
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), true);
+  video.getClientRects = () => [];
+  assert.equal(douyinDetailReady(doc, '/video/' + id, id), false);
 });
