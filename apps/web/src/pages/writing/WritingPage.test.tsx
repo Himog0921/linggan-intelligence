@@ -636,3 +636,17 @@ it('没有手排布局时展示分段画布，各列的取材入口记住目标�
   expect(screen.getByText('场景共鸣')).toBeVisible();
   expect(savePlan).not.toHaveBeenCalled();
 });
+
+it('纸面一键拆图直接打开第一张内页，再次拆图先确认替换', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '一键拆图' }));
+  expect(screen.getByLabelText('内页正文')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('内页正文'), { target: { value: '手动调整的内页' } });
+  fireEvent.click(screen.getByRole('button', { name: '← 回到写作' }));
+  fireEvent.click(screen.getByRole('button', { name: '一键拆图' }));
+  const modal = within(screen.getByRole('dialog', { name: '重新拆出图文内页' }));
+  fireEvent.click(modal.getByRole('button', { name: '关闭' }));
+  fireEvent.click(screen.getByRole('button', { name: '内页 1' }));
+  expect(screen.getByLabelText('内页正文')).toHaveValue('手动调整的内页');
+  expect(savePlan).not.toHaveBeenCalled();
+});

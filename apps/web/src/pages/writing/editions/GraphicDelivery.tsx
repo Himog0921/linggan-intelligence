@@ -5,19 +5,19 @@ import shared from '../Writing.module.css';
 import { palettes } from './card';
 import { deliver } from './download';
 import { key, missingPrompt, readLocal, type EditorProps } from './editions';
-import { artwork, copyText, printable, readDeck, splitPages, type Deck, type Page } from './graphics';
+import { artwork, copyText, printable, readDeck, splitPages, storeDeck, type prepareSplit, type Deck, type Page } from './graphics';
 import { MemoAction } from './MemoAction';
 import { Preview } from './Preview';
 import styles from './Editions.module.css';
 
-export function GraphicDelivery({ plan, save, recheck, compact, onAdjust }: EditorProps & { compact?: boolean; onAdjust?: () => void }) {
-  const [deck, setDeck] = useState(() => readDeck(plan));
-  const [current, setCurrent] = useState(0);
+export function GraphicDelivery({ plan, save, recheck, compact, prepared, onAdjust }: EditorProps & { prepared?: ReturnType<typeof prepareSplit>; compact?: boolean; onAdjust?: () => void }) {
+  const [deck, setDeck] = useState(() => prepared?.deck ?? readDeck(plan));
+  const [current, setCurrent] = useState(prepared && !prepared.replacing && deck.pages.length ? 1 : 0);
   const [mode, setMode] = useState<'detail' | 'feed'>('detail');
   const [message, setMessage] = useState('');
-  const [localFailed, setLocalFailed] = useState(false);
+  const [localFailed, setLocalFailed] = useState(prepared?.localFailed ?? false);
   const [busy, setBusy] = useState(false);
-  const [replacing, setReplacing] = useState(false);
+  const [replacing, setReplacing] = useState(prepared?.replacing ?? false);
   const pages = artwork(plan, deck);
   const page = pages[current];
   const paragraphs = printable(plan);
@@ -28,11 +28,8 @@ export function GraphicDelivery({ plan, save, recheck, compact, onAdjust }: Edit
   function change(patch: Partial<Deck>) {
     const next = { ...deck, ...patch };
     setDeck(next);
+    setLocalFailed(!storeDeck(plan, next));
     setMessage('');
-    try {
-      localStorage.setItem(key(plan, 'graphics'), JSON.stringify(next));
-      setLocalFailed(false);
-    } catch { setLocalFailed(true); }
   }
 
   function select(index: number) { setCurrent(index); setMode('detail'); }

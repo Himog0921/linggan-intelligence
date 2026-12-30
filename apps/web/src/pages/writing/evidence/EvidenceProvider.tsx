@@ -1,3 +1,4 @@
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { recordUse } from '../library/lastUse';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
@@ -151,7 +152,7 @@ function Session({ storageKey, owner, draft, library, children, onRequestLibrary
 
 export function EvidenceToolbar() {
   const { outline } = useEvidence();
-  return <button className={styles.control} type="button" onClick={outline} aria-label="给粗纲配证据">配证据</button>;
+  return <button className={styles.control} type="button" onClick={outline} aria-label="给粗纲配证据"><IntelligenceIcon name="evidence" size={14} />配证据</button>;
 }
 
 export function EvidenceCount() {

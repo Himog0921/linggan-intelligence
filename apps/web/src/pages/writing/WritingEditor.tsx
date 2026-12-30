@@ -2,6 +2,8 @@ import { originalReference, recordUse, rememberOriginal } from './library/lastUs
 import { useHandoffs, workHref } from './handoffHistory';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
+import { printable, prepareSplit } from './editions/graphics';
 import { ActionButton } from '../../shared/ActionButton';
 import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
@@ -387,12 +389,14 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const [shelf, setShelf] = useState<'search' | 'feed' | 'collection' | 'history' | null>(params.has('collect') ? 'collection' : params.get('publication') ? 'history' : null);
   const { attach, fields, unlink } = useEvidence();
   const [tool, setTool] = useState<'titles' | 'graphics' | 'methods' | null>(null);
+  const [prepared, setPrepared] = useState<ReturnType<typeof prepareSplit>>();
   const [immersive, setImmersive] = useState(false);
   function immerse() {
     activate();
     setImmersive(true);
   }
-  function openTool(next: typeof tool) {
+  function openTool(next: typeof tool, split = false) {
+    setPrepared(split ? prepareSplit(draft) : undefined);
     if (!pageOpen) show('write');
     setReviewOpen(false);
     setShelf(null);
@@ -492,8 +496,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     <button aria-label="预览写案" aria-pressed={pane === 'preview'} onClick={() => show('preview')}>预览</button>
   </>;
   const actions = <>
-    <button className={css.small} onClick={() => openShelf('search')}>速搜 <kbd>⌘K</kbd></button>
-    <button ref={reviewTrigger} className={css.audit} data-review-toggle="" aria-expanded={reviewOpen} disabled={editor.composing} onClick={audit}>发布前审稿</button>
+    <button className={css.small} onClick={() => openShelf('search')}><IntelligenceIcon name="search" size={14} />速搜 <kbd>⌘K</kbd></button>
+    <button ref={reviewTrigger} className={css.audit} data-review-toggle="" aria-expanded={reviewOpen} disabled={editor.composing} onClick={audit}><IntelligenceIcon name="check" size={14} />发布前审稿</button>
     <button className={css.small} aria-label={editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : '保存'}
       disabled={editor.composing || (!editor.dirty && !editor.needsCheck) || !!editor.conflict || editor.status === 'saving'}
       onClick={() => void editor.save()}><span role="status">{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : saveLabel[editor.status]}</span></button>
@@ -507,15 +511,15 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     <div className={css.meta}>
       <button className={css.small} onClick={() => setTool(null)}>← 回到写作</button>
       <div className={css.group}>
-        <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}>写法</button>
-        <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}>标题</button>
-        <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}>图文</button>
+        <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}><IntelligenceIcon name="list" size={14} />写法</button>
+        <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}><IntelligenceIcon name="edit" size={14} />标题</button>
+        <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}><IntelligenceIcon name="grid" size={14} />图文</button>
       </div>
     </div>
     {tool === 'methods' && <><h2>写法库</h2>
       <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
     </>}
-    {tool === 'graphics' && <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} compact />}
+    {tool === 'graphics' && <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} compact prepared={prepared} />}
     {tool === 'titles' && <>
       <h2>备选标题</h2>
       <label className={styles.formField}>本次写作的标题草案
@@ -589,9 +593,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
             </div>
             <div className={css.group}>
               <EvidenceToolbar />
-              <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}>写法</button>
-              <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}>标题</button>
-              <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}>图文</button>
+              <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}><IntelligenceIcon name="list" size={14} />写法</button>
+              <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}><IntelligenceIcon name="edit" size={14} />标题</button>
+              <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}><IntelligenceIcon name="grid" size={14} />图文</button>
             </div>
           </div>
           <div className={css.titleRow}>
@@ -609,8 +613,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           <div className={css.metrics}>
             <progress aria-label="标题字数" max={20} value={Array.from(draft.title).length} />
             <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
-            <button className={css.small} onClick={() => openTool('titles')}>备选标题 {titleIdeas.length || ''}</button>
-            <button className={css.small} onClick={() => openTool('graphics')}>拆成图文</button>
+            <button className={css.small} onClick={() => openTool('titles')}><IntelligenceIcon name="refresh" size={13} />备选标题 {titleIdeas.length || ''}</button>
+            {tool !== 'graphics' && <button className={css.small} disabled={!printable(draft).some(row => row.text.trim())}
+              onClick={() => openTool('graphics', true)}><IntelligenceIcon name="frame-add" size={13} />一键拆图</button>}
           </div>
           {shortView && <div className={css.lead}><b>前三行预览</b><p>{visibleRows.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
           {method && <div className={methodCss.guide}>
