@@ -97,8 +97,8 @@ export function PendingPicks() {
   return writing && <TakeWritingGroup items={writing.selection.items}/>;
 }
 
-export function WorkActions({ summary, member, domain, title }: {
-  summary: WorkSummary; member: string; domain: string; title: string;
+export function WorkActions({ summary, member, domain, title, showBasisMarks = true }: {
+  summary: WorkSummary; member: string; domain: string; title: string; showBasisMarks?: boolean;
 }) {
   const [proof, showProof] = useState(false);
   const [quotes, showQuotes] = useState(false);
@@ -107,7 +107,7 @@ export function WorkActions({ summary, member, domain, title }: {
   const preview = borrowPreview(summary);
   const available = profile && evaluationRef && ['content', 'review_only', 'expression_only'].includes(allowedUse);
   return <div className={s.stack}>
-    <WorkBasis summary={summary}/>
+    <WorkBasis summary={summary} showMarks={showBasisMarks}/>
     {available && <WritingEntryScope member={member} domain={domain} origin={() => ({
       search: new URLSearchParams({ domain_ref: domain, note: profile }).toString(), contentTop: 0, documentTop: 0, originalTop: 0, pages: 0,
     })}>
