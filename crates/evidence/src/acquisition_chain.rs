@@ -557,7 +557,28 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
     .fetch_optional(&mut **transaction)
     .await?;
     let authorization_ref = authorization.map(|(id, _)| id);
-    let required_installation = authorization.and_then(|(_, installation)| installation);
+    let mut required_installation = authorization.and_then(|(_, installation)| installation);
+    let mut capacity = Capacity::Queueable;
+    if platform == "douyin"
+        && authorization_ref.is_some()
+        && let Some(station) = crate::collection_control::douyin_station_ref()
+    {
+        // Freeze the same installation for the detail and media queues. An
+        // explicit per-note grant cannot be redirected to another installation.
+        required_installation = sqlx::query_scalar(
+            "SELECT i.installation_ref FROM plugin_installation i
+             JOIN execution_station s USING(station_ref)
+             WHERE s.station_ref::text=$1 AND s.retired_at IS NULL AND i.superseded_at IS NULL
+               AND ($2::uuid IS NULL OR i.installation_ref=$2)",
+        )
+        .bind(station)
+        .bind(required_installation)
+        .fetch_optional(&mut **transaction)
+        .await?;
+        if required_installation.is_none() {
+            capacity = Capacity::NoStaffedStation;
+        }
+    }
     let authorization_failure = if authorization_ref.is_some() {
         None
     } else {
@@ -595,7 +616,9 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
         })
     };
 
-    let merge_work_order_ref = if let Some(authorization_ref) = authorization_ref {
+    let merge_work_order_ref = if let Some(authorization_ref) = authorization_ref
+        && capacity == Capacity::Queueable
+    {
         sqlx::query_scalar(
             "SELECT work_order.work_order_ref \
              FROM collection_work_order work_order \
@@ -605,6 +628,7 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
              WHERE work_order.target_ref=$1 AND work_order.lane='deep_archive' \
                AND work_order.dispatch_lane='batch' AND work_order.queue_state='queued' \
                AND decision.authorization_ref=$2 \
+               AND (work_order.stop_conditions #>> '{opsPublicationSync,requiredInstallationRef}') IS NOT DISTINCT FROM $6::uuid::text
                AND scope.publication_ref=$3 AND scope.publication_version=$4 AND scope.locator_ref=$5 \
                AND NOT EXISTS (SELECT 1 FROM collection_work_order_material_target material \
                                WHERE material.work_order_ref=work_order.work_order_ref) \
@@ -621,6 +645,7 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
         .bind(target.publication_ref)
         .bind(target.publication_version)
         .bind(target.locator_ref)
+        .bind(required_installation)
         .fetch_optional(&mut **transaction)
         .await?
     } else {
@@ -631,7 +656,7 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
         authorization_failure,
         mergeable_work_order_exists: merge_work_order_ref.is_some(),
         need_already_satisfied: false,
-        capacity: Capacity::Queueable,
+        capacity,
         stop_conditions_expressible: true,
     };
     let outcome = decide_admission(&facts);

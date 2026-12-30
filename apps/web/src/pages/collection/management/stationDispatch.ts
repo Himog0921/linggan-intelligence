@@ -23,6 +23,7 @@ const reasons: Record<string, { label: string; action: string; section: StationS
   plugin_version_unsupported: { label: '需要更新插件', action: '检查连接', section: 'connection' },
   station_not_accepting: { label: '自动接活已暂停', action: '检查接活设置', section: 'account' },
   capability_missing: { label: '插件缺少任务所需能力', action: '检查平台能力', section: 'capabilities' },
+  account_unbound: { label: '未指定此工位执行抖音同步', action: '查看派单条件', section: 'dispatch' },
   account_binding_changed: { label: '观察账号和绑定账号不一致', action: '核对账号', section: 'account' },
   account_needs_login: { label: '平台账号需要重新登录', action: '核对账号', section: 'account' },
   account_restricted: { label: '平台限制了账号访问', action: '核对账号', section: 'account' },

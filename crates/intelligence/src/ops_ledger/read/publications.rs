@@ -157,6 +157,7 @@ pub struct OpsPublicationCreation {
 pub struct OpsPublicationSync {
     pub issue: Option<String>,
     pub platform_at: Option<String>,
+    pub publication_time_text: Option<String>,
     pub platform_likes: Option<i64>,
     pub platform_collects: Option<i64>,
     pub platform_comments: Option<i64>,
@@ -278,7 +279,7 @@ fn page_sql() -> String {
            sync.work_order_ref, sync.counts, input_check.issue, locator.locator_sha256 IS NOT NULL AS has_locator, sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
            to_char(sync.submitted_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sync_submitted_at, \
            to_char(observation.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_projected_at, \
-           evidence.platform_at,evidence.platform_likes,evidence.platform_collects,evidence.platform_comments,evidence.observed_at AS platform_observed_at, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
+           evidence.platform_at,evidence.publication_time_text,evidence.platform_likes,evidence.platform_collects,evidence.platform_comments,evidence.observed_at AS platform_observed_at, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
            adoption.body AS adopted_body, adoption.like_count AS adopted_like_count, \
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
            adoption.title_state,adoption.body_state,adoption.like_count_state,adoption.collect_count_state, \
@@ -535,7 +536,7 @@ async fn read_page(
                 CASE WHEN edit.field_overrides ? 'collects' THEN CASE WHEN edit.field_overrides->>'collects' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.collect_count_state END AS collect_count_state, \
                 CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
                 kept.body_state,kept.published_at_state, \
-                kept.issue,kept.platform_at::text AS platform_at,kept.platform_likes,kept.platform_collects,
+                kept.issue,kept.platform_at::text AS platform_at,kept.publication_time_text,kept.platform_likes,kept.platform_collects,
                 kept.platform_comments,kept.platform_observed_at::text AS platform_observed_at,
                 kept.sync_request_ref, kept.sync_decision, kept.sync_decision_code, kept.sync_submitted_at, kept.last_projected_at, \
                 kept.observed_author, coalesce(kept.sync_state,'not_requested') AS sync_state, \
@@ -733,6 +734,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         sync: OpsPublicationSync {
             issue: sync_issue(row)?,
             platform_at: row.try_get("platform_at")?,
+            publication_time_text: row.try_get("publication_time_text")?,
             platform_likes: row.try_get("platform_likes")?,
             platform_collects: row.try_get("platform_collects")?,
             platform_comments: row.try_get("platform_comments")?,

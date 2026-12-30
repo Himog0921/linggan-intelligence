@@ -7,7 +7,7 @@ import styles from "./PublicationBatchDialog.module.css";
 import { PublicationBatchDialog } from "./PublicationBatchDialog";
 import { useOpsLeave } from "./useOpsLeave";
 
-type Account = Pick<api.Account, "ref" | "name" | "platform">;
+type Account = Pick<api.Account, "ref" | "name" | "platform" | "deviceCode">;
 type Fields = { publicationUrl: string; accountRef: string; publishedOn: string; title: string };
 type Row = Fields & { id: number; saved?: boolean; feedback?: string };
 type Command = api.NativePublicationCommand & { requestId: string };
@@ -54,13 +54,14 @@ export function NativePublicationBatchDialog({ accounts, close }: {
   const client = useQueryClient();
   const nextId = useRef(2);
   const pending = useRef<{ rows: Row[]; commands: Command[] } | null>(null);
-  const initialAccount = accounts[0]?.ref ?? "";
+  const initialAccount = accounts.length === 1 ? accounts[0]!.ref : "";
   const [defaultAccount, setDefaultAccount] = useState("");
   const [defaultDate, setDefaultDate] = useState("");
   const [rows, setRows] = useState(() => [initialRow(1, initialAccount)]);
   const [invalid, setInvalid] = useState<{ id: number; field: keyof Fields }>();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [paste, setPaste] = useState("");
+  const [syncNew, setSyncNew] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [message, setMessage] = useState("");
@@ -141,7 +142,7 @@ export function NativePublicationBatchDialog({ accounts, close }: {
     }
     const next = rows.map(row => {
       if (row.saved || row.publicationUrl.trim() || !links.length) return row;
-      return { ...row, publicationUrl: links.shift()!, feedback: undefined };
+      return { ...row, accountRef: row.accountRef || defaultAccount, publicationUrl: links.shift()!, feedback: undefined };
     });
     for (const link of links) next.push(initialRow(nextId.current++, defaultAccount || initialAccount, defaultDate, link));
     setRows(next);
@@ -186,10 +187,22 @@ export function NativePublicationBatchDialog({ accounts, close }: {
         if (item.outcome === "unchanged") return { ...row, saved: true, feedback: "已有登记" };
         return { ...row, feedback: api.publicationLinkError(item.code) || rejectionText[item.code] || "未登记，请核对后重试。" };
       }));
-      setMessage(count === request.rows.length ? `本批 ${count} 条已登记。` : `已登记 ${count} 条，${request.rows.length - count} 条待修正。`);
+      const registration = count === request.rows.length ? `本批 ${count} 条已登记。` : `已登记 ${count} 条，${request.rows.length - count} 条待修正。`;
+      setMessage(registration);
       pending.current = null;
       setUnconfirmed(false);
-      if (count) await Promise.all(["publications", "daily", "summary"].map(key => client.invalidateQueries({ queryKey: ["ops", key] })));
+      if (syncNew) {
+        const fresh = receipt.items.filter(item => item.outcome === "accepted");
+        const refs = fresh.flatMap(item => item.recordRef ? [item.recordRef] : []);
+        if (refs.length && refs.length === fresh.length) {
+          setMessage(registration + " 正在提交同步…");
+          const summary = await syncRegistered(refs, request.commands[0]!.requestId);
+          setMessage(registration + " " + summary);
+        } else if (fresh.length) {
+          setMessage(registration + " 缺少发布编号，请在列表提交同步。");
+        }
+      }
+      if (count) void Promise.all(["publications", "daily", "summary"].map(key => client.invalidateQueries({ queryKey: ["ops", key] })));
     } catch (error) {
       const failure = api.nativeBatchFailure(error);
       if (failure === "rejected") {
@@ -207,12 +220,24 @@ export function NativePublicationBatchDialog({ accounts, close }: {
     }
   }
 
+  // Registration has its own durable result. A missing sync reply must never
+  // put successful registrations back into the registration retry flow.
+  async function syncRegistered(refs: string[], batchKey: string) {
+    try {
+      const result = await api.createPublicationSync(refs, batchKey);
+      const admitted = result.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
+      return `同步已受理 ${admitted}/${refs.length} 条。请在发布记录查看进度。`;
+    } catch {
+      return "同步回执未确认，请到发布记录核对，无需重新登记。";
+    }
+  }
+
   const options = accounts.map(account => (
-    <option key={account.ref} value={account.ref}>{account.name} · {platformLabel[account.platform]}</option>
+    <option key={account.ref} value={account.ref}>{account.name} · {platformLabel[account.platform]}{account.deviceCode ? ` · 设备 ${account.deviceCode}` : ""}</option>
   ));
 
   return <>
-    <PublicationBatchDialog wide title="新增发布" description="可以一次粘贴多条链接，逐条调整账号、日期和标题。"
+    <PublicationBatchDialog wide title="新增发布" description="可一次粘贴多条链接。切换账号后，请逐行核对实际发布账号和日期。"
       onClose={leave} closeDisabled={locked} onSubmit={submit}
       controls={<div className={styles.controls}>
         <label>批量账号<select value={defaultAccount} disabled={locked || !active.length} onChange={event => setDefaultAccount(event.target.value)}>
@@ -228,9 +253,11 @@ export function NativePublicationBatchDialog({ accounts, close }: {
       </div>}
       status={<span role="status">{message || (savedCount ? `已登记 ${savedCount} 条 · 待登记 ${active.length} 条` : `待登记 ${active.length} 条`)}</span>}
       actions={<>
+        {active.length > 0 && <label><input type="checkbox" checked={syncNew} disabled={locked}
+          onChange={event => setSyncNew(event.target.checked)} />登记后同步新增作品</label>}
         <ActionButton onClick={leave} disabled={locked}>{active.length ? "取消" : "完成"}</ActionButton>
         {active.length ? <ActionButton type="submit" variant="primary" busy={submitting} disabled={!!paste.trim() && !unconfirmed}>
-          {unconfirmed ? "重试同一批请求" : `登记 ${active.length} 条`}
+          {unconfirmed ? "重试同一批请求" : syncNew ? `登记并同步 ${active.length} 条` : `登记 ${active.length} 条`}
         </ActionButton> : null}
       </>}>
       {pasteOpen ? <div className={styles.paste}>
@@ -255,7 +282,9 @@ export function NativePublicationBatchDialog({ accounts, close }: {
             </td>
             <td><select name={rowName(row.id, "accountRef")} aria-label={`第 ${number} 行账号`} value={row.accountRef} disabled={disabled} required
               aria-invalid={invalid?.id === row.id && invalid.field === "accountRef"} aria-describedby={invalid?.id === row.id && invalid.field === "accountRef" ? errorId : undefined}
-              onChange={event => edit(row.id, "accountRef", event.target.value)}>{options}</select></td>
+              onChange={event => edit(row.id, "accountRef", event.target.value)}>
+              {!initialAccount && <option value="" disabled>请选择发布账号</option>}{options}
+            </select></td>
             <td><input type="date" name={rowName(row.id, "publishedOn")} aria-label={`第 ${number} 行发布日期`} value={row.publishedOn} disabled={disabled} required
               aria-invalid={invalid?.id === row.id && invalid.field === "publishedOn"} aria-describedby={invalid?.id === row.id && invalid.field === "publishedOn" ? errorId : undefined}
               onChange={event => edit(row.id, "publishedOn", event.target.value)} /></td>

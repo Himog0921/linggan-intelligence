@@ -24,6 +24,7 @@ const decisionLabel: Record<api.PublicationSyncReceipt["items"][number]["decisio
   conflict: "当前记录冲突",
 };
 const decisionDetail: Record<string, string> = {
+  station_unavailable: "指定的抖音工位没有匹配的在岗插件，请核对配对及授权范围。",
   authorization_missing: "缺少发布同步专用的采集授权，请联系管理员。",
   [expiredSyncAuthorizationCode]: expiredSyncAuthorizationDetail,
   authorization_scope_mismatch: "现有采集授权未覆盖本条发布的同步范围。",

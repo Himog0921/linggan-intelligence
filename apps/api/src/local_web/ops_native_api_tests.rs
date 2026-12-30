@@ -2772,9 +2772,8 @@ async fn publication_sync_douyin_dispatches_and_verifies_the_author() {
     exercise_publication_sync_author(false, true).await;
 }
 
-async fn ops_test_installation(database: &Database, name: &str) -> (Uuid, String) {
+async fn ops_test_installation(database: &Database, name: &str, station_ref: Uuid) -> (Uuid, String) {
     let installation_ref = Uuid::new_v4();
-    let station_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO execution_station(station_ref,display_name,daily_work_quota) \
          VALUES($1,$2,10000)",
@@ -3021,10 +3020,16 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         0,
         "no authorization means no queue instruction"
     );
-    let (installation_ref, credential) = ops_test_installation(&database, "运营同步隔离工位").await;
+    let designated = std::env::var("LINGGAN_OPS_DOUYIN_STATION_REF")
+        .ok()
+        .filter(|_| douyin)
+        .map(|value| Uuid::parse_str(&value).unwrap());
+    let station = designated.unwrap_or_else(Uuid::new_v4);
     // The matching Douyin case exercises an explicitly routed single-publication grant.
-    // The author-mismatch case still goes through the ordinary shared queue.
+    // The mismatch case uses the daily authorization without an installation pin.
     let pinned = douyin && author_matches;
+    let install = || ops_test_installation(&database, "运营同步隔离工位", station);
+    let paired = if pinned { Some(install().await) } else { None };
     let authorization_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO collection_acquisition_authorization \
@@ -3036,8 +3041,10 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     )
     .bind(authorization_ref)
     .bind(platform)
-    .bind(if pinned {
+    .bind(if let Some((installation_ref, _)) = &paired {
         format!("ops_publication_sync:{publication_ref}:installation:{installation_ref}")
+    } else if douyin {
+        "ops_publication_sync".to_owned()
     } else {
         format!("ops_publication_sync:{publication_ref}")
     })
@@ -3065,6 +3072,20 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]
             }).to_string()))
             .unwrap()
+    };
+    if !pinned && designated.is_some() {
+        let blocked = public_app.clone().oneshot(public_sync(&owner_cookie)).await.unwrap();
+        let response: Value = serde_json::from_slice(
+            &to_bytes(blocked.into_body(), 65_536).await.unwrap(),
+        ).unwrap();
+        let item = &response["items"][0];
+        assert_eq!(item["decision"], "blocked", "{response}");
+        assert_eq!(item["code"], "station_unavailable");
+        assert!(item["workOrderRef"].is_null());
+    }
+    let (installation_ref, credential) = match paired {
+        Some(pair) => pair,
+        None => install().await,
     };
     let accepted = public_app.clone().oneshot(public_sync(&owner_cookie)).await.unwrap();
     let status = accepted.status();
@@ -3213,12 +3234,12 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         sqlx::query("UPDATE plugin_installation SET plugin_version='0.8.74',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
             .bind(installation_ref).execute(database.pool()).await.unwrap();
     }
-    let other_installation = if pinned {
-        let (other_id, other_credential) = ops_test_installation(&database, "另一台可用抖音工位").await;
+    let other_installation = if pinned || designated.is_some() {
+        let (other_id, other_credential) = ops_test_installation(&database, "另一台可用抖音工位", Uuid::new_v4()).await;
         sqlx::query("UPDATE plugin_installation SET plugin_version='0.9.2',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
             .bind(other_id).execute(database.pool()).await.unwrap();
         let first = decide_dispatch(&database, &other_id.to_string(), &other_credential).await.unwrap();
-        assert!(matches!(first, DispatchDecision::NothingWaiting));
+        assert!(matches!(first, DispatchDecision::NothingWaiting), "an unassigned plugin must not take daily Douyin work: {first:?}");
         Some((other_id, other_credential))
     } else {
         None
@@ -3288,9 +3309,12 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                     "type":"normal", "platformContentId":note,
                     "dataSource":if douyin { "douyin_note_detail_dom" } else { "xhs_detail_dom" },
                     "canonicalUrl":if douyin { format!("https://www.douyin.com/note/{note}") } else { format!("https://www.xiaohongshu.com/explore/{note}") },
-                    "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
-                    "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
-                    "publishedAtParserVersion":"xhs-detail-time-v2",
+                    "publishedAt":1792515784000_i64,
+                    "publishedAtText":if douyin { Some("2026-10-21 11:36:37") } else { None },
+                    "publishedAtSourceField":if douyin { "发布时间" } else { "publishTime" },
+                    "publishedAtSourceKind":if douyin { "visible_text" } else { "platform_epoch" },
+                    "publishedAtPrecision":if douyin { "unknown" } else { "millisecond" },
+                    "publishedAtParserVersion":if douyin { None } else { Some("xhs-detail-time-v2") },
                     "authorId":if author_matches { author } else { "abcdef0123456789abcdef01" },
                     "authorName":"合成实际作者",
                     "likeCount":71, "collectCount":9, "commentCount":6
@@ -3352,7 +3376,7 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 ("collect_count".into(), "adopted".into(), None, Some(9)),
                 ("comment_count".into(), "adopted".into(), None, Some(6)),
                 ("like_count".into(), "adopted".into(), None, Some(71)),
-                ("published_at".into(), "conflict".into(), None, None),
+                ("published_at".into(), (if douyin { "not_provided" } else { "conflict" }).into(), None, None),
                 (
                     "title".into(),
                     "adopted".into(),
@@ -3561,6 +3585,10 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     if douyin {
         assert_eq!(waiting["items"][0]["publication"]["platform"], "douyin");
+        assert_eq!(waiting["items"][0]["needsReview"], true);
+        let (_, page) = get(app.clone(), &format!("/api/local/ops/publications?domain={domain}&publication_ref={publication_ref}"), Some(&admin_cookie)).await;
+        assert_eq!(page["items"][0]["sync"]["publicationTimeText"], "2026-10-21 11:36:37", "{page}");
+        assert!(page["items"][0]["sync"]["platformAt"].is_null());
         // A later terminal read has no new projection. The prior preview must not
         // hide the page failure or count as a new receipt.
         let states: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

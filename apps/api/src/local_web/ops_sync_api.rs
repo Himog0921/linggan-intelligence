@@ -344,6 +344,26 @@ async fn publication_snapshot(
 
 // Short links are resolved by reading the redirect only. Never visit the work or
 // infer its author from a search result or from the URL of the selected work.
+// Imported profile cells may contain the full Douyin share message. Keep the
+// stored text intact and require exactly one URL before the usual host checks.
+fn douyin_profile_link(value: &str) -> Option<&str> {
+    let mut links = value
+        .split_whitespace()
+        .filter(|word| word.starts_with("https://") || word.starts_with("http://"));
+    let link = links.next()?;
+    links.next().is_none().then_some(link)
+}
+
+#[test]
+fn douyin_profile_share_requires_one_link() {
+    let link = "https://v.douyin.com/example/";
+    let text = format!("长按复制此条消息，打开抖音搜索，查看TA的更多作品。 {link}");
+    assert_eq!(douyin_profile_link(&text), Some(link));
+    assert_eq!(douyin_profile_link(link), Some(link));
+    assert_eq!(douyin_profile_link("无链接"), None);
+    assert_eq!(douyin_profile_link(&format!("{text} {link}")), None);
+}
+
 async fn douyin_destination(value: &str) -> Option<url::Url> {
     let mut url = url::Url::parse(value).ok()?;
     if !account_profile::is_standard_web_url(&url) { return None; }
@@ -452,8 +472,10 @@ async fn prepare_saved_locator(
         "parsed_canonical_url"
     }.into();
     frozen.author_id = if douyin {
-        douyin_destination(frozen.profile_url.as_deref().unwrap_or_default()).await
-            .as_ref().and_then(douyin_author)
+        match frozen.profile_url.as_deref().and_then(douyin_profile_link) {
+            Some(link) => douyin_destination(link).await.as_ref().and_then(douyin_author),
+            None => None,
+        }
     } else {
         xhs_author_id(frozen.author_id.as_deref(), frozen.profile_url.as_deref())
     };
@@ -796,9 +818,10 @@ async fn read_receipt_in(
                       'businessDate',coalesce(p.published_business_date,p.native_published_on)::text,
                       'title',CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
                                    ELSE title.value END) AS publication,
-                    CASE WHEN evidence.platform_at IS NOT NULL OR evidence.platform_likes IS NOT NULL
+                    CASE WHEN evidence.platform_at IS NOT NULL OR evidence.publication_time_text IS NOT NULL OR evidence.platform_likes IS NOT NULL
                             OR evidence.platform_collects IS NOT NULL OR evidence.platform_comments IS NOT NULL THEN
                     ((evidence.platform_at AT TIME ZONE 'Asia/Shanghai')::date <> coalesce(p.published_business_date,p.native_published_on)
+                    OR left(evidence.publication_time_text,10) <> coalesce(p.published_business_date,p.native_published_on)::text
                     OR (evidence.platform_likes IS NOT NULL AND edit.field_overrides ? 'likes'
                         AND (edit.field_overrides->>'likes')::bigint IS DISTINCT FROM evidence.platform_likes)
                     OR (evidence.platform_collects IS NOT NULL AND edit.field_overrides ? 'collects'

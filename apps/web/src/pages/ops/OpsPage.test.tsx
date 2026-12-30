@@ -17,6 +17,7 @@ let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
+let packageReceived = false;
 let unavailableDetail = false;
 let availableImages: number | null = null;
 let missingAuthor = false;
@@ -62,6 +63,7 @@ beforeEach(() => {
   noVisibleBusinesses = false;
   nativeOnly = false;
   persistedSync = false;
+  packageReceived = false;
   unavailableDetail = false;
   availableImages = null;
   missingAuthor = false;
@@ -185,7 +187,7 @@ beforeEach(() => {
         decisionCode: 'ops_sync_author_identity_unresolved', submittedAt: '2026-10-18T03:00:00Z',
       } }
       : persistedSync ? { ...publication, sync: {
-        requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: unavailableDetail ? 'detail_page_unavailable' : 'queued',
+        requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: packageReceived ? 'package_pending_receipt' : unavailableDetail ? 'detail_page_unavailable' : 'queued',
         ...(priorWriteback ? { submittedAt: '2026-10-18T03:00:00Z', lastProjectedAt: '2026-10-18T01:00:00Z' } : {}),
       } } : publication,
       ...(twoPublications ? [{ ...publication, ref: 'pub-two', accountRef: 'somebody-else', title: '第二篇发布' }] : []),
@@ -966,4 +968,14 @@ it('review779 confirms and clears a publication date range through the data rout
   fireEvent.click(clearDialog.getByRole('button', { name: '清空日期' }));
   await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('from')).toBeNull());
   expect(new URLSearchParams(router.state.location.search).get('to')).toBeNull();
+});
+
+it('distinguishes a new registration from a returned capture awaiting verification', async () => {
+  const first = show();
+  expect(await screen.findByText('未提交同步')).toBeVisible();
+  first.unmount();
+  persistedSync = true;
+  packageReceived = true;
+  show();
+  expect(await screen.findByText('回包核验中')).toBeVisible();
 });

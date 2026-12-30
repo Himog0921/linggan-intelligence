@@ -490,3 +490,42 @@ test('DOM enrichment leaves image order unknown without claiming platform pages'
   assert.equal(value.imageInventory.expectedPages, null);
   assert.equal(value.imagePositions[0].page, null);
 });
+
+test('a partial SSR note checks the same open note for complete counters without losing its body', async (t) => {
+  const noteId = '69b1081c000000003402c1c4';
+  const user = {userId:'author', nickname:'合成作者'};
+  const note = {noteId, user, title:'合成笔记', desc:'保留原正文', interactInfo:{}};
+  const live = {noteId, user, title:note.title, interactInfo:{likedCount:'8', collectedCount:'0', commentCount:'2'}};
+  let reply;
+  const wd = {
+    location: {href: 'https://www.xiaohongshu.com/explore/' + noteId},
+    addEventListener(_, fn) {reply = fn;},
+    removeEventListener() {},
+    document: {
+      scripts:[{textContent:'window.__INITIAL_STATE__=' + JSON.stringify({note:{noteDetailMap:{[noteId]:{note}}}})}],
+      querySelector() {return null;},
+      createElement() {return {};},
+      documentElement: {appendChild(script) {
+        const requestId = new URL(script.src).searchParams.get('requestId');
+        reply({source:wd, data:{type:'noteMap',requestId,data:{[noteId]:live}}});
+      }},
+    },
+  };
+  t.mock.method(noteStore,'getById',async () => null);
+  t.mock.method(noteStore,'upsert',async () => {});
+  const previous = globalThis.chrome;
+  globalThis.chrome = {runtime:{id:'synthetic-extension',getURL:file=>'chrome-extension://fixture/'+file}};
+  t.after(()=>{globalThis.chrome=previous;});
+  const collect = () => collectNote(wd, {expectedNoteId:noteId, deferLingganDelivery:true});
+  const row = await collect();
+  assert.deepEqual([row.likes,row.collects,row.comments],[8,0,2]);
+  assert.equal(row.bodyText, note.desc);
+  assert.equal(row.dataSource, 'xhs.ssr_initial_state_with_runtime_stats');
+  live.user = {userId:'different'};
+  const wrong = await collect();
+  assert.equal(wrong.likes, null);
+  assert.equal(wrong.dataSource,'xhs.ssr_initial_state_partial');
+  live.user = user;
+  live.noteId = '69b1081c000000003402c1c5';
+  assert.equal((await collect()).comments, null);
+});

@@ -227,11 +227,20 @@ pub fn publication_input_issues() -> String {
 pub const OPS_FIELD_EVIDENCE: &str = "
     LEFT JOIN LATERAL (
         SELECT max(f.value_instant) FILTER (WHERE f.field_name='published_at') AS platform_at,
+               max(d.published_at_source_text) FILTER (
+                   WHERE p.platform='douyin' AND f.field_name='published_at' AND f.value_instant IS NULL
+                     AND d.published_at_source_kind='visible_text' AND d.published_at_source_field='发布时间'
+                     AND d.published_at_source_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'
+                     AND pg_input_is_valid(d.published_at_source_text, 'timestamp')
+               ) AS publication_time_text,
                max(f.value_count) FILTER (WHERE f.field_name='like_count') AS platform_likes,
                max(f.value_count) FILTER (WHERE f.field_name='collect_count') AS platform_collects,
                max(f.value_count) FILTER (WHERE f.field_name='comment_count') AS platform_comments,
                max(f.observed_at::timestamptz) AS observed_at
           FROM linggan_ops_publication_field_adoption f
+          LEFT JOIN linggan_material_content_detail d
+            ON p.platform='douyin' AND f.field_name='published_at'
+           AND d.package_ref=f.source_package_ref AND d.record_ordinal=f.source_record_ordinal
          WHERE f.projection_ref=observation.projection_ref AND f.source_kind='receipt_detail'
     ) evidence ON true";
 

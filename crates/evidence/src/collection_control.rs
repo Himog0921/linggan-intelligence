@@ -872,6 +872,13 @@ struct CapacityCandidateScope {
     current_lease_ref: Option<Uuid>,
 }
 
+/// The browser permission only proves access to the origin. The operator selects
+/// the station with the signed-in Douyin browser independently of the post author.
+pub(crate) fn douyin_station_ref() -> Option<String> {
+    std::env::var_os("LINGGAN_OPS_DOUYIN_STATION_REF")
+        .map(|value| value.to_string_lossy().trim().to_ascii_lowercase())
+}
+
 /// One loader supplies every capacity path. Keeping the candidate snapshot in a named model
 /// prevents normal admission, claimant revalidation and batch backpressure from drifting into
 /// subtly different account/binding policies. Its eligibility subquery selects only conclusive
@@ -927,7 +934,8 @@ async fn load_capacity_candidates_in(
                AND observation.eligibility_state IN ('usable','cooling','needs_login','restricted') \
              ORDER BY observation.observation_sequence DESC LIMIT 1) eligibility ON true \
          WHERE s.retired_at IS NULL \
-           AND ($5<>'douyin' OR i.capabilities ? 'douyin.detail.v1') \
+           AND ($5<>'douyin' OR (i.capabilities ? 'douyin.detail.v1'
+                AND ($6::text IS NULL OR s.station_ref::text=$6))) \
            AND ($2::uuid IS NULL OR s.station_ref=$2) \
            AND ($3::uuid IS NULL OR i.installation_ref=$3) \
          ORDER BY s.registered_at,s.station_ref",
@@ -937,6 +945,7 @@ async fn load_capacity_candidates_in(
     .bind(scope.installation_ref)
     .bind(scope.current_lease_ref)
     .bind(platform)
+    .bind(douyin_station_ref())
     .fetch_all(&mut **transaction)
     .await
 }
@@ -1066,6 +1075,11 @@ fn station_dispatch_block_reason(
     candidate: Option<&CapacityCandidate>,
     required_capabilities: &[&str],
 ) -> Option<CapacityReasonCode> {
+    if platform == "douyin"
+        && douyin_station_ref().is_some_and(|id| id != station.station_ref.to_string())
+    {
+        return Some(CapacityReasonCode::AccountUnbound);
+    }
     let Some(candidate) = candidate else {
         return Some(if station.active_plugin_version.is_none() {
             CapacityReasonCode::StationUnavailable

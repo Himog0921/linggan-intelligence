@@ -116,13 +116,13 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
             {authorMismatch && !issue ? <div className={c('ops-link-correction')}>
               <p>登记账号为「{detail.account?.name ?? '未知'}」。
                 {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
-                请核对发布链接。</p>
+                请核对登记账号和发布链接，改正后重新同步。</p>
               {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
             </div> : null}
             {missingAuthor && !issue ? <div className={c('ops-link-correction')}>
               <p>{authorAction?.label === '重试这条发布'
                 ? '账号主页已补齐，可以重新提交这条发布。'
-                : `请补全「${detail.account?.name ?? '登记账号'}」的小红书主页，再同步这条发布。`}</p>
+                : `请补全「${detail.account?.name ?? '登记账号'}」的${f.platformLabel[detail.platform]}主页，再同步这条发布。`}</p>
               {authorAction ? <ActionButton onClick={authorAction.run}>{authorAction.label}</ActionButton> : null}
             </div> : null}
             {expiredAuthorization && <p>{f.expiredSyncAuthorizationDetail}</p>}
@@ -133,6 +133,7 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
               上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
             </p> : null}
             <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
+            {detail.sync.publicationTimeText && <p className={c('ops-note')}>抖音页面显示的发布时间 · {detail.sync.publicationTimeText}（仅核对日期）</p>}
             {detail.cover.previous && <p className={c('ops-note')}>上次预览 · 当前图片来自上一次成功同步</p>}
             {differences.length > 0 && <div className={c('ops-field-comparison')}>
               <table aria-label="台账与平台差异">
@@ -147,7 +148,7 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
             </div>}
             {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
             <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>
-            <FieldAdoptionNotice adoption={detail.fieldAdoption} />
+            <FieldAdoptionNotice adoption={detail.fieldAdoption} hasTimeText={!!detail.sync.publicationTimeText} />
             {detail.duplicates.length ? <p className={c('ops-note')}>合并的重复登记日期：{detail.duplicates.map(row => row.businessDate).join('、')}</p> : null}
           </details>
         </>}
@@ -300,6 +301,9 @@ function comparedFields(detail: api.Publication) {
   if (sync.platformAt && humanMoment(sync.platformAt).slice(0, 10) !== detail.businessDate) {
     rows.push({ name: "发布时间", current: detail.businessDate, observed: humanMoment(sync.platformAt) });
   }
+  if (!sync.platformAt && sync.publicationTimeText && sync.publicationTimeText.slice(0, 10) !== detail.businessDate) {
+    rows.push({ name: "发布日期", current: detail.businessDate, observed: sync.publicationTimeText.slice(0, 10) });
+  }
   for (const [key, value] of [
     ["likes", sync.platformLikes], ["collects", sync.platformCollects], ["comments", sync.platformComments],
   ] as const) {
@@ -319,11 +323,11 @@ export function FieldAdoptionTag({ adoption, publication }: { adoption: api.Publ
   if (!conflicts.length) return null;
   return <StatusIndicator tone="warning" label="字段待核实" title={`采集观察与原生登记不一致：${conflicts.join("、")}。当前保留冲突，尚未自动覆盖。`} />;
 }
-function FieldAdoptionNotice({ adoption }: { adoption: api.Publication["fieldAdoption"] }) {
+function FieldAdoptionNotice({ adoption, hasTimeText }: { adoption: api.Publication["fieldAdoption"]; hasTimeText: boolean }) {
   const conflicts = conflictingFields(adoption);
   if (conflicts.length) return <p className={c("ops-note")}>字段采用：{conflicts.join("、")}待核实；当前保留原登记，尚未自动覆盖。</p>;
   const missing = (Object.entries(adoption) as [keyof typeof adoption, typeof adoption.title][])
-    .filter(([, state]) => state === "not_provided")
+    .filter(([key, state]) => state === "not_provided" && !(key === "publishedAt" && hasTimeText))
     .map(([field]) => adoptionNames[field]);
   return missing.length ? <p className={c("ops-note")}>{missing.join("、")}未由当前来源提供。</p> : null;
 }

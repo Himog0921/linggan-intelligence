@@ -553,8 +553,9 @@ export async function collectNote(wd = window, options = {}) {
   const hasSsrCandidate = Boolean(candidate);
   let lastErr = null;
 
-  // 2. SSR 不可用时才注入读取运行态，全程最多三次。
-  for (let attempt = 0; !hasSsrCandidate && attempt < 3; attempt++) {
+  // 首屏缺少互动数时，只补读一次同页运行态。保留首屏的作者、正文和媒体。
+  const attempts = !hasSsrCandidate ? 3 : ssrCandidateState === 'partial_stats' ? 1 : 0;
+  for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       if (attempt > 0) {
         await new Promise(r => setTimeout(r, 1500 * attempt));
@@ -563,6 +564,16 @@ export async function collectNote(wd = window, options = {}) {
       if (noteMap && Object.keys(noteMap).length > 0) {
         const resolved = resolveExpectedNoteFromMap(noteMap, expectedNoteId, currentUrl);
         const resolvedState = classifyXhsNoteDetail(resolved.note || {}, expectedNoteId);
+        if (hasSsrCandidate) {
+          const authorId = String(candidate.user?.userId || '').trim();
+          if (resolvedState === 'complete'
+            && ssrResolved.actualNoteId && ssrResolved.actualNoteId === resolved.actualNoteId
+            && authorId && authorId === String(resolved.note.user?.userId || '').trim()) {
+            candidate = { ...candidate, interactInfo: { ...candidate.interactInfo, ...resolved.note.interactInfo } };
+            candidateSource = 'xhs.ssr_initial_state_with_runtime_stats';
+          }
+          break;
+        }
         if (resolvedState !== 'unusable') {
           candidate = resolved.note;
           candidateState = resolvedState;
@@ -670,6 +681,7 @@ export async function collectNote(wd = window, options = {}) {
     triggerSource: options.taskSpec?.source === 'scheduled' || options.monitorMeta ? 'scheduled' : 'manual',
     ...options.manualSelection,
     ...(detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.ssr_initial_state'
+      || detailSource === 'xhs.ssr_initial_state_with_runtime_stats'
       ? {}
       : (detailSource === 'xhs.initial_state_partial' || detailSource === 'xhs.ssr_initial_state_partial'
         ? { dataQuality: 'partial', qualityReason: 'interaction_stats_partial', sourceTier: 'initial_state' }
@@ -686,7 +698,9 @@ export async function collectNote(wd = window, options = {}) {
         (note.tagList || []).map((item) => item?.name || '').filter(Boolean).join(' '),
       ]),
       rawUrl: safeUrl(wd.location?.href || window.location.href),
-      rawSource: detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.initial_state_partial'
+      rawSource: detailSource === 'xhs.ssr_initial_state_with_runtime_stats'
+        ? 'document.ssr.__INITIAL_STATE__.note.noteDetailMap+__INITIAL_STATE__.noteMap.interactInfo'
+        : detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.initial_state_partial'
         ? '__INITIAL_STATE__.noteMap'
         : (detailSource === 'xhs.ssr_initial_state' || detailSource === 'xhs.ssr_initial_state_partial'
           ? 'document.ssr.__INITIAL_STATE__.note.noteDetailMap'

@@ -12,7 +12,7 @@ import { useOpsLeave } from "./useOpsLeave";
 type PublicationDialogProps = {
   publication: api.Publication;
   close: () => void;
-  saved: (message: string, correctedUrl?: string) => void;
+  saved: (message: string, identityChanged?: boolean) => void;
 };
 
 function usePublicationCommand({ publication, close, saved }: PublicationDialogProps) {
@@ -41,9 +41,11 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
       if (receipt.outcome === "accepted") {
         await Promise.all(["publications", "daily", "summary", "overview", "trend"].map(key =>
           client.invalidateQueries({ queryKey: ["ops", key] })));
+        const identityChanged = submitted.action === "edit" && !!(submitted.changes.accountRef || submitted.changes.publicationUrl);
         saved(action === "delete" ? "已删除发布登记。可在「已删除」中恢复。" :
-          action === "restore" ? "已恢复发布登记。" : "已保存发布记录。",
-          submitted.action === "edit" ? submitted.changes.publicationUrl : undefined);
+          action === "restore" ? "已恢复发布登记。" : identityChanged
+            ? "已保存发布记录。当前账号或链接已变更，请重新同步。" : "已保存发布记录。",
+          identityChanged);
         close();
       } else if (receipt.outcome === "stale" || receipt.code === "ops_native_publication_account_changed") {
         setStale(true);
@@ -205,6 +207,8 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & {
               </div>}
               <label>发布日期<input required type="date" value={draft.date} onChange={event => change("date", event.target.value)} /></label>
             </div>
+            {draft.account !== initial.account || draft.url.trim() !== initial.url
+              ? <p className={c("ops-note")}>更换账号或链接后，需要重新同步以核对作者。只交接负责人时，请到账号管理中操作。</p> : null}
             <label>发布链接<input type="url" required maxLength={4096} value={draft.url}
               autoFocus={props.focusLink} onChange={event => change("url", event.target.value)} /></label>
             <label>标题<input maxLength={1000} value={draft.title} onChange={event => change("title", event.target.value)} /></label>
