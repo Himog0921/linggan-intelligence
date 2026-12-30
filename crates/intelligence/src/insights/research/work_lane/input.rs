@@ -11,7 +11,7 @@ use super::{METHOD, SourceSpec, observation_version};
 const MAX_BODY_CHARS: usize = 12_000;
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Basis {
+pub(in crate::insights::research) struct Basis {
     pub kind: String,
     pub source_ref: Uuid,
     pub source_table: String,

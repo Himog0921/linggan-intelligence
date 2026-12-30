@@ -22,6 +22,7 @@ pub(super) struct Question {
     visual: bool,
 }
 
+#[cfg_attr(test, derive(Default))]
 pub(super) struct Plan {
     pub questions: Vec<Question>,
     waits: BTreeMap<String, &'static str>,
@@ -131,6 +132,13 @@ impl Plan {
                     _ => true,
                 }
         });
+    }
+
+    pub(super) fn settle_direct_text(&mut self, slot: &str) {
+        self.questions.retain(|question| question.visual);
+        if slot == "conclusion" {
+            self.missing_text = false;
+        }
     }
 
     pub fn needs_core(&self) -> bool {

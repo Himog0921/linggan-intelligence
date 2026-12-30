@@ -1,7 +1,8 @@
 //! Resolve one P13 component from current, authorized research. Production resolution is non-paying.
 mod publish;
-pub(super) use publish::satisfies;
+pub(super) use publish::{remember_work_withdrawals, satisfies};
 mod asset;
+pub mod direct;
 mod native_body;
 mod preview;
 mod recipe;

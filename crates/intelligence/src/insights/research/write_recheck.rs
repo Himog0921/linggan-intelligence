@@ -449,6 +449,9 @@ fn next_revision(old: &Revision, kind: &str, keys: &BTreeSet<&str>, complete: bo
     };
     if complete {
         clear_unverified_metadata(&mut next.payload);
+        if kind == "block" {
+            super::super::supply::remember_work_withdrawals(&old.payload, &mut next.payload);
+        }
         next.reason = Some("source_withdrawn".to_owned());
         return next;
     }
@@ -510,6 +513,9 @@ fn next_revision(old: &Revision, kind: &str, keys: &BTreeSet<&str>, complete: bo
     // A withdrawn source cannot survive in derived text, counts, gaps or an old cited ID.
     payload["fragments"] = json!(fragments);
     clear_unverified_metadata(&mut payload);
+    if kind == "block" {
+        super::super::supply::remember_work_withdrawals(&old.payload, &mut payload);
+    }
     next.state = if keys.is_empty() { "stale" } else { "partial" }.to_owned();
     next.reason = Some("source_withdrawn".to_owned());
     next.payload = payload;

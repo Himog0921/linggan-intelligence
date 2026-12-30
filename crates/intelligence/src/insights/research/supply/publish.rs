@@ -12,27 +12,35 @@ use crate::{
     research_text::content_hash,
 };
 use linggan_storage_postgres::Database;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-type Fragments = BTreeMap<String, Value>;
+pub(super) type Fragments = BTreeMap<String, Value>;
 const METHOD: &str = "insights-p13.projection.v1";
 
 #[derive(Default)]
 pub(super) struct Previous {
-    reference: Option<Uuid>,
-    object: Option<Uuid>,
-    fragments: Fragments,
-    attributed: BTreeSet<String>,
-    dependencies: Vec<Dependency>,
-    payload: Value,
+    pub(super) reference: Option<Uuid>,
+    pub(super) object: Option<Uuid>,
+    pub(super) fragments: Fragments,
+    pub(super) attributed: BTreeSet<String>,
+    pub(super) dependencies: Vec<Dependency>,
+    pub(super) payload: Value,
+    unpreserved_dependencies: bool,
+    pub(super) withdrawals: Option<Withdrawals>,
 }
 
 impl Previous {
     pub fn revision(&self) -> Option<Uuid> {
         self.reference
+    }
+
+    pub(super) fn fully_preservable(&self) -> bool {
+        self.payload["fragments"].as_array().map_or(0, Vec::len) == self.fragments.len()
+            && !self.unpreserved_dependencies
     }
 
     pub fn admitted_fragments(&self) -> usize {
@@ -187,14 +195,109 @@ pub(super) async fn current(
                 }),
         );
     }
-    Ok(Previous {
+    let mut previous = Previous {
         reference: Some(row.reference),
         object: Some(row.object_ref),
         fragments,
         attributed,
+        unpreserved_dependencies: dependencies.len() != row.edges.len(),
         dependencies,
         payload: row.payload.clone(),
-    })
+        withdrawals: None,
+    };
+    if previous.fully_preservable() && matches!(need.slot, "conclusion" | "construction") {
+        previous.withdrawals =
+            Withdrawals::current(&previous.payload, row.previous_payload.as_ref());
+    }
+    Ok(previous)
+}
+
+// The existing block payload carries the remaining keys across partial repairs.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Withdrawals {
+    keys: BTreeSet<String>,
+    exact: bool,
+}
+
+const WITHDRAWAL_KEYS: &str = "withdrawn_fragment_keys";
+
+impl Withdrawals {
+    fn current(payload: &Value, prior: Option<&Value>) -> Option<Self> {
+        if !has_withdrawal_gap(payload) {
+            return None;
+        }
+        Self::stored(payload).or_else(|| {
+            let prior = prior?;
+            let keys = &fragment_keys(prior) - &fragment_keys(payload);
+            (!keys.is_empty()).then_some(Self {
+                keys,
+                exact: !has_withdrawal_gap(prior),
+            })
+        })
+    }
+
+    fn stored(payload: &Value) -> Option<Self> {
+        serde_json::from_value(payload["gaps"][WITHDRAWAL_KEYS].clone()).ok()
+    }
+
+    pub(super) fn after_research<'a>(
+        mut self,
+        newly_attributed: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Self> {
+        let mut newly_attributed = newly_attributed.into_iter().peekable();
+        newly_attributed.peek()?;
+        for key in newly_attributed {
+            self.keys.remove(key);
+        }
+        Some(self)
+    }
+
+    fn settled(&self) -> bool {
+        self.exact && self.keys.is_empty()
+    }
+
+    fn store(&self, fields: &mut serde_json::Map<String, Value>) {
+        let gaps = fields.entry("gaps").or_insert_with(|| json!({}));
+        if let Some(gaps) = gaps.as_object_mut() {
+            gaps.insert(WITHDRAWAL_KEYS.into(), json!(self));
+        }
+    }
+}
+
+fn fragment_keys(payload: &Value) -> BTreeSet<String> {
+    payload["fragments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|fragment| fragment["fragment_key"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn has_withdrawal_gap(payload: &Value) -> bool {
+    payload["gap_codes"]
+        .as_array()
+        .is_some_and(|gaps| gaps.iter().any(|gap| gap == "source_withdrawn"))
+}
+
+pub(in crate::insights::research) fn remember_work_withdrawals(prior: &Value, next: &mut Value) {
+    if !matches!(next["slot"].as_str(), Some("conclusion" | "construction")) {
+        return;
+    }
+    let lost = &fragment_keys(prior) - &fragment_keys(next);
+    let Some(fields) = next.as_object_mut() else {
+        return;
+    };
+    if let Some(mut pending) = Withdrawals::stored(prior) {
+        pending.keys.extend(lost);
+        pending.store(fields);
+    } else if !lost.is_empty() {
+        Withdrawals {
+            keys: lost,
+            exact: !has_withdrawal_gap(prior),
+        }
+        .store(fields);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -241,8 +344,17 @@ pub(super) async fn apply(
     if !changed {
         return Ok(disposition);
     }
-    let (payload, ready) =
-        projection_payload(&previous.payload, &fragments, need.slot, plan, satisfied);
+    let withdrawals = previous
+        .withdrawals
+        .and_then(|pending| pending.after_research(links.keys().map(String::as_str)));
+    let (payload, ready) = projection_payload(
+        &previous.payload,
+        &fragments,
+        need.slot,
+        plan,
+        satisfied,
+        withdrawals,
+    );
     dependencies.sort();
     let revision = write_revision(
         db,
@@ -261,12 +373,13 @@ pub(super) async fn apply(
     Ok(disposition)
 }
 
-fn projection_payload(
+pub(super) fn projection_payload(
     previous: &Value,
     fragments: &Fragments,
     slot: &str,
     plan: &Plan,
     satisfied: bool,
+    withdrawals: Option<Withdrawals>,
 ) -> (Value, bool) {
     let mut payload = previous.as_object().cloned().unwrap_or_default();
     let mut gaps: BTreeSet<String> = payload
@@ -283,6 +396,24 @@ fn projection_payload(
         })
         .map(str::to_owned)
         .collect();
+    if let Some(pending) = withdrawals {
+        if pending.settled()
+            && satisfied
+            && !plan.missing_image
+            && !plan.missing_text
+            && !plan.visual_pending()
+        {
+            gaps.remove("source_withdrawn");
+            if let Some(tracked) = payload.get_mut("gaps").and_then(Value::as_object_mut) {
+                tracked.remove(WITHDRAWAL_KEYS);
+                if tracked.is_empty() {
+                    payload.remove("gaps");
+                }
+            }
+        } else {
+            pending.store(&mut payload);
+        }
+    }
     if plan.missing_image {
         gaps.insert("missing_image".into());
     }
@@ -473,7 +604,7 @@ fn a_cover_comparison_or_legacy_fragment_does_not_settle_a_text_commitment() {
     assert!(satisfies(["deep:creation_method:Q1:F1"], "expression"));
 }
 
-fn accepted(outcome: WriteOutcome) -> Option<Uuid> {
+pub(super) fn accepted(outcome: WriteOutcome) -> Option<Uuid> {
     match outcome {
         WriteOutcome::Accepted(reference)
         | WriteOutcome::Unchanged(reference)
@@ -507,36 +638,154 @@ async fn record_provenance(
         let retained: Vec<_> = fragments
             .keys()
             .filter(|key| !links.contains_key(*key))
+            .map(String::as_str)
             .collect();
-        sqlx::query(
-            "INSERT INTO insights_research_provenance
-               (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
-             SELECT $1,fragment_key,binding_ref,result_ref,invocation_ref,relation
-             FROM insights_research_provenance WHERE revision_ref=$2 AND fragment_key=ANY($3)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(revision)
-        .bind(previous)
-        .bind(&retained)
-        .execute(&mut *tx)
-        .await?;
+        copy_provenance(&mut tx, previous, revision, &retained).await?;
     }
     for (key, link) in links {
-        sqlx::query(
-            "INSERT INTO insights_research_provenance
-               (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
-             SELECT $1,$2,$3,$4,$5,'supports'
-             WHERE EXISTS (SELECT FROM insights_research_dependency
-                           WHERE revision_ref=$1 AND fragment_key=$2)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(revision)
-        .bind(key)
-        .bind(link.binding)
-        .bind(link.result)
-        .bind(link.invocation)
-        .execute(&mut *tx)
-        .await?;
+        add_provenance(&mut tx, revision, key, link).await?;
     }
     tx.commit().await
+}
+
+pub(super) async fn copy_provenance(
+    conn: &mut PgConnection,
+    previous: Uuid,
+    revision: Uuid,
+    retained: &[&str],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO insights_research_provenance
+           (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
+         SELECT $1,fragment_key,binding_ref,result_ref,invocation_ref,relation
+         FROM insights_research_provenance WHERE revision_ref=$2 AND fragment_key=ANY($3)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(revision)
+    .bind(previous)
+    .bind(retained)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn add_provenance(
+    conn: &mut PgConnection,
+    revision: Uuid,
+    key: &str,
+    link: &Link,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO insights_research_provenance
+           (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
+         SELECT $1,$2,$3,$4,$5,'supports'
+         WHERE EXISTS (SELECT FROM insights_research_dependency
+                       WHERE revision_ref=$1 AND fragment_key=$2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(revision)
+    .bind(key)
+    .bind(link.binding)
+    .bind(link.result)
+    .bind(link.invocation)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod withdrawal_tests {
+    use super::*;
+
+    fn statements(keys: &[&str]) -> Fragments {
+        keys.iter()
+            .map(|key| (key.to_string(), json!({"fragment_key":key})))
+            .collect()
+    }
+
+    #[test]
+    fn two_research_revisions_restore_two_withdrawn_fragments() {
+        let prior = json!({"slot":"conclusion","fragments":statements(&["core_subject","core_delivery"]).values().collect::<Vec<_>>()});
+        let mut withdrawn =
+            json!({"slot":"conclusion","fragments":[],"gap_codes":["source_withdrawn"]});
+        remember_work_withdrawals(&prior, &mut withdrawn);
+        let first = Withdrawals::current(&withdrawn, Some(&prior))
+            .unwrap()
+            .after_research(["core_subject"]);
+        let (partial, ready) = projection_payload(
+            &withdrawn,
+            &statements(&["core_subject"]),
+            "conclusion",
+            &Plan::default(),
+            false,
+            first,
+        );
+        assert!(!ready);
+        assert_eq!(
+            partial["gaps"][WITHDRAWAL_KEYS]["keys"],
+            json!(["core_delivery"])
+        );
+        let second = Withdrawals::current(&partial, Some(&withdrawn))
+            .unwrap()
+            .after_research(["core_delivery"]);
+        let (ready_payload, ready) = projection_payload(
+            &partial,
+            &statements(&["core_subject", "core_delivery"]),
+            "conclusion",
+            &Plan::default(),
+            true,
+            second,
+        );
+        assert!(ready);
+        assert_eq!(ready_payload["gap_codes"], json!([]));
+        assert!(ready_payload.get("gaps").is_none());
+    }
+
+    #[test]
+    fn unknown_or_additional_withdrawals_and_visual_gaps_remain_visible() {
+        let prior = json!({"slot":"construction","fragments":statements(&["core_construction","deep:content_design:cover_title:F1"]).values().collect::<Vec<_>>()});
+        let mut withdrawn = json!({"slot":"construction","fragments":[{"fragment_key":"core_construction"}],"gap_codes":["source_withdrawn"]});
+        remember_work_withdrawals(&prior, &mut withdrawn);
+        let mut second =
+            json!({"slot":"construction","fragments":[],"gap_codes":["source_withdrawn"]});
+        remember_work_withdrawals(&withdrawn, &mut second);
+        assert_eq!(
+            second["gaps"][WITHDRAWAL_KEYS]["keys"],
+            json!(["core_construction", "deep:content_design:cover_title:F1"])
+        );
+        let remaining = Withdrawals::current(&second, Some(&withdrawn))
+            .unwrap()
+            .after_research(["core_construction"]);
+        let (partial, ready) = projection_payload(
+            &second,
+            &statements(&["core_construction"]),
+            "construction",
+            &Plan::default(),
+            true,
+            remaining,
+        );
+        assert!(!ready);
+        assert_eq!(partial["gap_codes"], json!(["source_withdrawn"]));
+        let mut plan = Plan::default();
+        plan.questions.push(super::super::recipe::cover_question());
+        let keys = ["core_construction", "deep:content_design:cover_title:F1"];
+        let resolved = Withdrawals::current(&partial, Some(&second))
+            .unwrap()
+            .after_research([keys[1]]);
+        let (visual, ready) = projection_payload(
+            &partial,
+            &statements(&keys),
+            "construction",
+            &plan,
+            true,
+            resolved,
+        );
+        assert!(!ready);
+        assert_eq!(
+            visual["gap_codes"],
+            json!(["insufficient_evidence", "source_withdrawn"])
+        );
+        let unknown = json!({"slot":"construction","fragments":[{"fragment_key":"core_construction"}],"gap_codes":["source_withdrawn"]});
+        assert!(Withdrawals::current(&unknown, None).is_none());
+    }
 }
