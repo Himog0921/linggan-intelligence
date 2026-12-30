@@ -101,3 +101,14 @@ dialog:has(.comparison) { width: min(94vw, calc(10 * var(--lgi-space-24))); }
 .studio[data-compact=true] .swatch { display:flex; gap:var(--lgi-space-2); background:var(--lgi-canvas); padding:var(--lgi-space-2); align-items:center; }
 .studio[data-compact=true] .swatch svg { width:var(--lgi-space-5); }
 .studio[data-compact=true] .copy { display:none; }
+@media (min-width:851px) {
+  .studio[data-compact=true] .visual { position:sticky; top:0; z-index:1; background:var(--lgi-canvas-low); max-height:50dvh; overflow:auto; }
+  .studio[data-compact=true] .visual .preview { max-width:min(100%,24dvh); }
+  .studio[data-compact=true] .strip { gap:var(--lgi-space-1); }
+}
+@container (min-width:520px) {
+  .studio[data-compact=true][data-inner=true] .layout { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
+  .studio[data-compact=true][data-inner=true] .visual { max-height:calc(100dvh - var(--lgi-space-24)); }
+  .studio[data-compact=true][data-inner=true] .visual .preview { max-width:100%; }
+  .studio[data-compact=true][data-inner=true] .swatch { padding:var(--lgi-space-1); gap:var(--lgi-space-1); }
+}

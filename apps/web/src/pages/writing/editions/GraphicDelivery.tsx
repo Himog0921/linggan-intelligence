@@ -90,7 +90,7 @@ export function GraphicDelivery({ plan, save, recheck, compact, onAdjust }: Edit
           {message && <p role="status">{message}</p>}
         </div>
   );
-  return <section aria-label="图文卡片工作室" data-compact={compact} className={styles.studio}>
+  return <section aria-label="图文卡片工作室" data-compact={compact} data-inner={current > 0} className={styles.studio}>
     <div className={styles.layout}>
       <div className={styles.visual}>
         <div className={styles.row} role="group" aria-label="效果预览">
