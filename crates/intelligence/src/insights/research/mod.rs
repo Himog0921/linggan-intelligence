@@ -16,6 +16,7 @@ pub mod schedule;
 mod scope;
 mod source;
 mod supply;
+pub use supply::direct as direct_research;
 pub mod topics;
 mod work_lane;
 pub mod write;

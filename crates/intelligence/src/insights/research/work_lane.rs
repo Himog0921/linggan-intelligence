@@ -21,7 +21,8 @@ use super::{
     source::{SourceSpec, observation_version},
 };
 use context::{Insight, Topic};
-use input::{Basis, Input};
+pub(super) use input::Basis;
+use input::Input;
 
 pub(super) const METHOD: &str = "insights-work-reader-tasks.v1";
 const SYSTEM: &str = include_str!("work_lane/method.txt");
@@ -69,6 +70,15 @@ pub(super) async fn preview_input(
 ) -> sqlx::Result<&'static str> {
     let input = Input::current(conn, domain, work).await?;
     Ok(input_gap(&input).map_or("current_source_ready", |(_, reason)| reason))
+}
+
+pub(super) async fn direct_basis(
+    conn: &mut PgConnection,
+    domain: Uuid,
+    work: Uuid,
+) -> sqlx::Result<Option<Vec<Basis>>> {
+    let input = Input::current(conn, domain, work).await?;
+    Ok(input_gap(&input).is_none().then(|| input.basis()))
 }
 
 fn input_gap(input: &Input) -> Option<(&'static str, &'static str)> {

@@ -342,6 +342,14 @@ async fn register_evidence_from(
     Ok(result)
 }
 
+pub(super) async fn evidence_matches(
+    conn: &mut PgConnection,
+    evidence: Uuid,
+    expected: &SourceSpec,
+) -> Result<bool> {
+    Ok(check::evidence_spec(conn, evidence).await?.as_ref() == Some(expected))
+}
+
 pub(super) async fn accept_evidence(
     conn: &mut PgConnection,
     command: &EvidenceCommand,

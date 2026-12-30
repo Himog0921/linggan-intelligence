@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::scope;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceSpec {
     pub source_domain_ref: Uuid,
     pub content_public_ref: Uuid,
