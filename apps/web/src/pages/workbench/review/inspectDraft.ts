@@ -11,6 +11,20 @@ export interface ReviewFinding {
   question: string;
   hint: string;
 }
+// Count one continuous sequence. An outline repeated on a slide isn't another step.
+function sequenceLength(body: string) {
+  let current = 0;
+  let longest = 0;
+  for (const part of body.split(/[，,。；;：:！？\n]+/u)) {
+    const clause = part.trim();
+    if (/^(?:首先|先(?!生|前|天)).{2}/u.test(clause)) current = 1;
+    else if (current && /^(?:再(?!也)|然后|接着|其次|最后(?!一[节页天次周])).{2}/u.test(clause)) {
+      longest = Math.max(longest, ++current);
+      if (clause.startsWith('最后')) current = 0;
+    } else current = 0;
+  }
+  return longest;
+}
 export function inspectDraft(lines: readonly DraftLine[]): ReviewFinding[] {
   const tasks: ReviewFinding[] = [];
   const visible = lines.filter(line => line.text.trim());
@@ -32,7 +46,8 @@ export function inspectDraft(lines: readonly DraftLine[]): ReviewFinding[] {
   const listed = choose(list, headings);
   const unit = listed?.text.match(list)?.[1]?.replace('两','二');
   const total = unit ? Number(unit) || '零一二三四五六七八九'.indexOf(unit) : 0;
-  const steps = Math.max(main.filter(line => line.kind === 'page').length, body.match(/(?:^|\n|[。；])\s*(?:[①-⑩]|[1-9]️⃣|第[一二三四五六七八九1-9][步点个条]|[一二三四五六七八九1-9][、.．）)｜：]|[✅🔸✔🔹])/gu)?.length ?? 0);
+  const sequence = listed && /[2-9二两三四五六七八九]\s*步/u.test(listed.text) ? sequenceLength(body) : 0;
+  const steps = Math.max(sequence, main.filter(line => line.kind === 'page').length, body.match(/(?:^|\n|[。；])\s*(?:[①-⑩]|[1-9]️⃣|第[一二三四五六七八九1-9][步点个条]|[一二三四五六七八九1-9][、.．）)｜：]|[✅🔸✔🔹])/gu)?.length ?? 0);
   if (total >= 2 && steps < total && !/见图|看图|图中|划图|左滑|下滑|视频里/u.test(all)) {
     add(output,'count',listed,list,'承诺的 '+total+' 项，读者能逐项找到吗？','文字里识别到 '+steps+' 处列项。对照正文和配图，补齐遗漏或调整标题数字。');
   }
