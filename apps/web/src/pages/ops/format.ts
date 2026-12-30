@@ -187,6 +187,8 @@ export const expiredSyncAuthorizationCode = "authorization_expired_or_revoked";
 export const expiredSyncAuthorizationLabel = "授权已过期或撤销";
 export const expiredSyncAuthorizationDetail = "本次同步的采集授权已过期或撤销，请联系管理员补齐授权后重新提交。";
 
+export const visibilityGuidance = "工位未能打开原作品，本次未回写。若运营已将作品设为私密，无需重试。若作品应当公开，请检查作品权限、链接和工位登录状态，确认能打开后再同步。";
+
 export const syncLabels: Record<Publication["sync"]["state"], string> = {
   not_requested: "未提交同步",
   not_submitted: "未进入采集链",
@@ -200,7 +202,7 @@ export const syncLabels: Record<Publication["sync"]["state"], string> = {
   receipt_accepted: "回执已接受",
   material_projected: "已关联材料",
   author_mismatch: "作者不匹配",
-  detail_page_unavailable: "本次未能读取详情页",
+  detail_page_unavailable: "详情未能打开，请核对可见性",
   no_qualified_result: "未得到合格结果",
   stopped: "执行已停止",
   chain_unavailable: "状态暂不可读",

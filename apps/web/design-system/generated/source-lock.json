@@ -1,5 +1,5 @@
 {
-  "fingerprint": "92c03e576b6533a840c9a00399a7617fcd382524824fd59bfb0388499dad5193",
+  "fingerprint": "8a1e6dbb925fc9318fc44d31345c6f1963f9cad62b0f48cf8fdbc4413028776d",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -387,7 +387,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "9a5e13c88f514013c81727156ec8784c713ac488ab0586f024b7cd4cfbb2b0e6"
+      "sha256": "d77990925f390b7b448c9ce31d588788c6428cde782b086e6cefba98cf86f069"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",

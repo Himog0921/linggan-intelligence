@@ -4,7 +4,7 @@ import { formatCountBoundary } from "../../shared/formatting";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
-import { expiredSyncAuthorizationCode, expiredSyncAuthorizationDetail, syncLabels } from "./format";
+import { expiredSyncAuthorizationCode, expiredSyncAuthorizationDetail, syncLabels, visibilityGuidance } from "./format";
 import styles from "./PublicationBatchDialog.module.css";
 import { PublicationBatchDialog } from "./PublicationBatchDialog";
 import type { PublicationAuthorAction } from "./PublicationDetail";
@@ -207,7 +207,7 @@ function SyncResult({ receipt, publications, authorAction, admitted, repairLink 
             {item.needsReview && <Tag tone="warning">数据待核对</Tag>}
           </div>
           {item.execution.state === "detail_page_unavailable" ? <small>
-            本次未回写。请在执行工位确认原作品能否正常打开。
+            {visibilityGuidance}
           </small> : null}
           {item.execution.state === "author_mismatch" ? <small>
             {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。

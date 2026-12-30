@@ -132,7 +132,8 @@ export function PublicationDetail({ review, datePending, detail, isAdmin, snapsh
             {detail.sync.lastProjectedAt ? <p className={c('ops-note')}>
               上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
             </p> : null}
-            <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
+            <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'detail_page_unavailable'
+              ? f.visibilityGuidance : detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
             {detail.sync.publicationTimeText && <p className={c('ops-note')}>抖音页面显示的发布时间 · {detail.sync.publicationTimeText}（仅核对日期）</p>}
             {detail.cover.previous && <p className={c('ops-note')}>上次预览 · 当前图片来自上一次成功同步</p>}
             {differences.length > 0 && <div className={c('ops-field-comparison')}>

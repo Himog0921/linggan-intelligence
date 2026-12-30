@@ -24,16 +24,17 @@ export function imageProgress(item: Item) {
 }
 
 export function syncProgress(receipt: PublicationSyncReceipt) {
-  let details = 0, images = 0, processing = 0, admitted = 0, review = 0, stopped = 0;
+  let details = 0, images = 0, processing = 0, admitted = 0, review = 0, stopped = 0, unavailable = 0;
   for (const item of receipt.items) {
     if (item.decision !== "accepted" && item.decision !== "existing") continue;
     admitted++;
     if (item.needsReview) review++;
     if (item.execution.state === "stopped") stopped++;
+    if (item.execution.state === "detail_page_unavailable") unavailable++;
     const media = imageProgress(item);
     if (media) details++;
     if (media?.complete) images++;
     if (media?.active || isDetailActive(item.execution.state)) processing++;
   }
-  return { details, images, processing, admitted, review, stopped, total: receipt.selectedCount };
+  return { details, images, processing, admitted, review, stopped, unavailable, total: receipt.selectedCount };
 }

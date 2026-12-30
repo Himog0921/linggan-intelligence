@@ -494,13 +494,27 @@ it('keeps the previous writeback separate when the newly dispatched detail page 
   priorWriteback = true;
   unavailableDetail = true;
   show();
-  fireEvent.click(await screen.findByRole('button', { name: '最新同步 本次未能读取详情页 · 上次回写 2026-10-18 09:00' }));
+  fireEvent.click(await screen.findByRole('button', { name: '最新同步 详情未能打开，请核对可见性 · 上次回写 2026-10-18 09:00' }));
   const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
-  await dialog.findByText('本次未能读取详情页');
-  expect(dialog.getByText(/本次未回写/)).toBeInTheDocument();
+  await dialog.findByText('详情未能打开，请核对可见性');
+  expect(dialog.getByText(/本次未回写/)).toHaveTextContent('若运营已将作品设为私密，无需重试');
+  expect(dialog.getByText('1 篇需核对可见性')).toBeInTheDocument();
   for (const name of ['详情已回写', '本次首图可预览']) {
     expect(dialog.getByRole('progressbar', { name })).toHaveAttribute('aria-valuenow', '0');
   }
+  expect(requestBodies).toHaveLength(0);
+});
+
+it('opens visibility guidance from the ledger without access to another operator’s receipt', async () => {
+  persistedSync = true;
+  unavailableDetail = true;
+  foreignSync = true;
+  sessionRole = 'operator';
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '详情未能打开，请核对可见性' }));
+  const detail = within(screen.getByRole('dialog', { name: '发布记录详情' }));
+  expect(detail.getByText(/若运营已将作品设为私密/)).toHaveTextContent('检查作品权限、链接和工位登录状态');
+  expect(detail.queryByText('已私密')).not.toBeInTheDocument();
   expect(requestBodies).toHaveLength(0);
 });
 
