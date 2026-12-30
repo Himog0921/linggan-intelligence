@@ -732,18 +732,18 @@ export function LedgerPage({
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
-        close={() => setEditedPublication(null)} saved={async (message, url) => {
+        close={() => setEditedPublication(null)} saved={async (message, identityChanged) => {
           const original = editedPublication.item;
           if (original.platform === "xhs") {
             for (const scope of ["work-summaries", "feed", "detail"]) {
               void client.invalidateQueries({ queryKey: ["insights", scope] });
             }
           }
-          if (editedPublication.returnToDetail) setDetail(original);
+          if (editedPublication.returnToDetail && !identityChanged) setDetail(original);
           checked.toggle([choice(original)], false);
           setCorrectedPublication(null);
           setPublicationNotice(message);
-          if (!url || original.platform !== "xhs") return;
+          if (!identityChanged) return;
           try {
             const latest = await currentPublication(original.ref);
             if (!latest || !latest.accountRef || !syncAccounts.has(latest.accountRef)) return;
@@ -751,7 +751,7 @@ export function LedgerPage({
             if (problem) setPublicationNotice(message + problem + "，请修改原笔记链接后再同步。");
             else setCorrectedPublication(latest);
           } catch {
-            setPublicationNotice(message + "暂时无法核对新链接，请刷新后再同步。");
+            setPublicationNotice(message + "暂时无法核对新账号或链接，请刷新后再同步。");
           }
         }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
@@ -941,7 +941,7 @@ const compactSyncLabels: Partial<typeof f.syncLabels> = {
   not_submitted: "未受理",
   waiting_execution: "等待工位",
   awaiting_collection: "等待采集",
-  package_pending_receipt: "待核验",
+  package_pending_receipt: "回包核验中",
   receipt_accepted_projection_pending: "等待关联",
   receipt_lost_authority: "授权失效",
   receipt_accepted: "已收回执",
@@ -978,7 +978,7 @@ function SyncTag({ item, openSync, openDetail, authorKnown }: {
     </button>;
   }
   if (sync.state === "not_requested" && item.source === "native" && !item.deleted) {
-    return <Tag tone="warning" title="同步后核验笔记作者">待核验</Tag>;
+    return <Tag title="请在「同步数据」中提交当前版本，提交后才会核对作者">未提交同步</Tag>;
   }
   const expiredAuthorization = sync.decisionCode === f.expiredSyncAuthorizationCode;
   const label = expiredAuthorization ? f.expiredSyncAuthorizationLabel : f.syncLabels[sync.state];

@@ -23,8 +23,13 @@ export function AccountProfileField({ platform, value, saved, change, locked, na
   change: (value: string) => void; locked: boolean; name: string;
 }) {
   const hint = useId();
-  if (platform !== "xhs") return <label>主页链接<input type={saved === undefined ? "url" : "text"} inputMode="url" maxLength={4096}
-    value={value} onChange={e => change(e.target.value)} disabled={locked}/></label>;
+  const accountHint = saved && value.trim() !== saved.trim()
+    ? <span>请确认仍是同一账号。换用其他账号发布时，请新增或选择对应账号，保留原账号的主页和历史记录。</span>
+    : null;
+  if (platform !== "xhs") return <div className={c("ops-profile-field")}><label>主页链接<input aria-describedby={hint} type={saved === undefined ? "url" : "text"} inputMode="url" maxLength={4096}
+    value={value} onChange={e => change(e.target.value)} disabled={locked}/></label>
+    <div id={hint} className={c("ops-note")} aria-live="polite">{accountHint}</div>
+  </div>;
   const kind = profileKind(value);
   // Existing imported links must not prevent a device-only edit.
   const invalid = (kind === "invalid" || kind === "note") && value !== saved;
@@ -42,6 +47,7 @@ export function AccountProfileField({ platform, value, saved, change, locked, na
       }}
       onChange={e => change(sharedLink(e.target.value))} /></label>
     <div id={hint} className={c("ops-note")} aria-live="polite">
+      {accountHint}
       {kind === "note" && <span>这是笔记链接，请先点作者头像进入个人主页。</span>}
       {invalid && <span role="alert">{error}</span>}
       {kind === "profile" ? <>

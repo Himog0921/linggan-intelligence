@@ -84,10 +84,11 @@ it("accepts only the durable native receipt for its own request identity", () =>
 it("keeps batch receipts positionally bound to their submitted request identities", () => {
   const result = {
     items: [
-      { ordinal: 1, status: 201, receipt: { requestRef: "one", outcome: "accepted", code: "accepted", replayed: false } },
+      { ordinal: 1, status: 201, receipt: { requestRef: "one", recordRef: "new-publication", outcome: "accepted", code: "accepted", replayed: false } },
       { ordinal: 2, status: 422, receipt: { requestRef: "two", outcome: "rejected", code: "ops_native_view_count_invalid", replayed: false } },
     ],
   };
+  expect(api.nativeBatchReceipts(result, ["one", "two"]).items[0]?.recordRef).toBe("new-publication");
   expect(api.nativeBatchReceipts(result, ["one", "two"]).items[1]).toMatchObject({ status: 422, outcome: "rejected" });
   expect(() => api.nativeBatchReceipts({ ...result, items: [{ ...result.items[0], ordinal: 2 }, result.items[1]] }, ["one", "two"])).toThrow();
   expect(() => api.nativeBatchReceipts({ ...result, items: [result.items[1], result.items[0]] }, ["one", "two"])).toThrow();

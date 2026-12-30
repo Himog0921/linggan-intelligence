@@ -27,6 +27,7 @@ proof_scope="${WEB_APP_PROOF_SCOPE:-all}"
 # missing phase remains fail-closed for every other invocation.
 if [[ "$proof_scope" == "ops-native" ]]; then
   export LINGGAN_COLLECTION_UPGRADE_PHASE=governance
+  export LINGGAN_OPS_DOUYIN_STATION_REF=00000000-0000-4000-8000-000000000033
 fi
 # These focused scopes exercise Axum + isolated PostgreSQL only.  Do not make
 # their security/model proofs fail on unrelated generated frontend drift.

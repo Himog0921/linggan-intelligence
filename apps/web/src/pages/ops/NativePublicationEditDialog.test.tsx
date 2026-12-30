@@ -56,7 +56,9 @@ it("retries the same edit after a lost response and an expired session", async (
   expect(submit.mock.calls[2]).toEqual(submit.mock.calls[0]);
 });
 
-it("lists only the viewer's usable accounts in the publication's business and platform", () => {
+it("lists only the viewer's usable accounts in the publication's business and platform", async () => {
+  const saved = vi.fn();
+  vi.mocked(api.changeNativePublication).mockResolvedValue({ requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "publication", resultingVersion: 2, replayed: false });
   const own: api.Account = {
     ref: "own", source: "native", platform: "xhs", name: "本人账号", domainRef: "business",
     profileUrl: null, syncIdentity: "homepage_required", deviceCode: null, deviceCodeVersion: 1, followerCount: null, ipLocation: null,
@@ -73,11 +75,15 @@ it("lists only the viewer's usable accounts in the publication's business and pl
   ];
   render(<QueryClientProvider client={new QueryClient()}>
     <NativePublicationEditDialog publication={{ ...publication, accountRef: "peer", registrationDomainRef: "business" }}
-      accounts={candidates} viewerRef="operator" close={vi.fn()} saved={vi.fn()} />
+      accounts={candidates} viewerRef="operator" close={vi.fn()} saved={saved} />
   </QueryClientProvider>);
   const options = within(screen.getByRole("combobox", { name: "账号" })).getAllByRole("option");
   expect(options.map(option => option.textContent)).toEqual(["保持当前账号", "本人账号"]);
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  fireEvent.change(screen.getByRole("combobox", { name: "账号" }), { target: { value: "own" } });
+  expect(screen.getByText(/更换账号或链接后/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.stringContaining("请重新同步"), true));
 });
 
 it("explains the author mismatch and offers the link correction action", () => {
@@ -92,4 +98,15 @@ it("explains the author mismatch and offers the link correction action", () => {
   expect(screen.getByText("作者不匹配，图片未采用")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "修改链接" }));
   expect(correctLink).toHaveBeenCalledOnce();
+});
+
+it("compares the visible Douyin calendar date while keeping the platform instant unknown", () => {
+  render(<PublicationDetail detail={{
+    ...publication, platform: "douyin", fieldAdoption: { ...publication.fieldAdoption, publishedAt: "not_provided" },
+    sync: { ...publication.sync, state: "material_projected", publicationTimeText: "2026-10-19 23:56:00" },
+  }} isAdmin={false} close={vi.fn()} />);
+  expect(screen.getByText(/抖音页面显示的发布时间.*2026-10-19 23:56:00/)).toBeVisible();
+  const comparison = within(screen.getByRole("table", { name: "台账与平台差异" }));
+  expect(comparison.getByText("2026-10-19")).toBeVisible();
+  expect(comparison.getByText("2026-10-20")).toBeVisible();
 });

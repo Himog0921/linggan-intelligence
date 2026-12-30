@@ -137,6 +137,7 @@ function publication(r: R) {
       state: syncState(sync, "state"),
       decisionCode: d.optStr(sync, "decisionCode"),
       ...(sync.issue === undefined ? {} : { issue: d.optStr(sync, "issue") }),
+      ...(sync.publicationTimeText === undefined ? {} : { publicationTimeText: d.optStr(sync, "publicationTimeText") }),
       ...(sync.platformAt === undefined ? {} : { platformAt: d.optStr(sync, "platformAt") }),
       ...(sync.platformLikes === undefined ? {} : { platformLikes: d.optNum(sync, "platformLikes") }),
       ...(sync.platformCollects === undefined ? {} : { platformCollects: d.optNum(sync, "platformCollects") }),
@@ -244,7 +245,7 @@ function syncReceipt(value: unknown) {
     }),
   }));
 }
-export async function createPublicationSync(publicationRefs: readonly string[], idempotencyKey = crypto.randomUUID()) {
+export async function createPublicationSync(publicationRefs: readonly string[], idempotencyKey: string = crypto.randomUUID()) {
   return syncReceipt(await requestJson("/api/local/ops/publication-syncs", {
     method: "POST", body: { idempotencyKey, publicationRefs },
   }));
@@ -510,6 +511,7 @@ export function nativeBatchReceipts(value: unknown, requestIds: readonly string[
       return {
         ordinal: n(item, "ordinal"), status: n(item, "status"),
         requestRef: s(receipt, "requestRef"),
+        ...(receipt.recordRef === undefined ? {} : { recordRef: sn(receipt, "recordRef") }),
         outcome: enumeration(receipt, "outcome", ["accepted", "unchanged", "rejected", "stale"]),
         code: s(receipt, "code"), replayed: b(receipt, "replayed"),
       };

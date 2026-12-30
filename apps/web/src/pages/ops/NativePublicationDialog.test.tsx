@@ -9,6 +9,7 @@ import { NativePublicationBatchDialog } from "./NativePublicationBatchDialog";
 vi.mock("./api", async () => ({
   ...(await vi.importActual<typeof import("./api")>("./api")),
   createNativePublicationBatch: vi.fn(),
+  createPublicationSync: vi.fn(),
   createNativePublication: vi.fn(),
   checkPublicationLinks: vi.fn().mockResolvedValue([]),
 }));
@@ -33,6 +34,8 @@ it("submits independently editable accounts, dates and titles, then retries only
     { ordinal: 1, status: 201, requestRef: "three", outcome: "accepted" as const, code: "accepted", replayed: false },
   ] });
   render(<QueryClientProvider client={new QueryClient()}><NativePublicationBatchDialog accounts={[account, alternate]} close={vi.fn()} /></QueryClientProvider>);
+  expect(screen.getByLabelText("第 1 行账号")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("批量账号"), { target: { value: account.ref } });
   fireEvent.change(screen.getByLabelText("批量日期"), { target: { value: "2026-10-23" } });
   fireEvent.click(screen.getByRole("button", { name: "应用到待登记行" }));
   fireEvent.click(screen.getByRole("button", { name: "粘贴链接" }));
@@ -54,6 +57,7 @@ it("submits independently editable accounts, dates and titles, then retries only
   fireEvent.click(screen.getByRole("button", { name: "登记 1 条" }));
   await screen.findByRole("button", { name: "完成" });
   expect(submit.mock.calls[1]?.[0]).toMatchObject([{ accountRef: "alternate", publishedOn: "2026-10-25", title: "第二篇" }]);
+  expect(api.createPublicationSync).not.toHaveBeenCalled();
   expect(submit.mock.calls[1]?.[0][0]?.requestId).not.toEqual(submit.mock.calls[0]?.[0][1]?.requestId);
 });
 
@@ -108,4 +112,27 @@ it("shows a server link conflict on the exact row before registration", async ()
   expect(api.createNativePublicationBatch).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b" } });
   expect(field).toHaveAttribute("aria-invalid", "false");
+});
+
+it("offers sync only for new registrations and keeps them saved if the sync reply is lost", async () => {
+  const register = vi.mocked(api.createNativePublicationBatch).mockResolvedValueOnce({ items: [
+    { ordinal: 1, status: 201, requestRef: "one", recordRef: "new", outcome: "accepted", code: "accepted", replayed: false },
+    { ordinal: 2, status: 200, requestRef: "two", recordRef: "old", outcome: "unchanged", code: "unchanged", replayed: false },
+    { ordinal: 3, status: 422, requestRef: "three", outcome: "rejected", code: "ops_native_publication_date_invalid", replayed: false },
+  ] });
+  const sync = vi.mocked(api.createPublicationSync).mockRejectedValueOnce(new ApiError({ kind: "network" }));
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationBatchDialog accounts={[account]} close={vi.fn()} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "粘贴链接" }));
+  fireEvent.change(screen.getByLabelText("发布链接，每行一条"), { target: { value: "https://example.test/a\nhttps://example.test/b\nhttps://example.test/c" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加链接" }));
+  fireEvent.change(screen.getByLabelText("批量日期"), { target: { value: "2026-10-23" } });
+  fireEvent.click(screen.getByRole("button", { name: "应用到待登记行" }));
+  fireEvent.click(screen.getByLabelText("登记后同步新增作品"));
+  fireEvent.click(screen.getByRole("button", { name: "登记并同步 3 条" }));
+  expect(await screen.findByText(/同步回执未确认/)).toBeVisible();
+  expect(sync).toHaveBeenCalledWith(["new"], register.mock.calls[0]?.[0][0]?.requestId);
+  expect(register).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("第 1 行发布链接")).toBeDisabled();
+  expect(screen.getByLabelText("第 2 行发布链接")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "登记并同步 1 条" })).toBeEnabled();
 });
