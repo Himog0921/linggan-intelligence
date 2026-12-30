@@ -1913,6 +1913,17 @@ fn write_media_chunk(path: &FsPath, offset: i64, bytes: &[u8]) -> Result<(), std
                 Err(error)
             }
         })?;
+    // The file can be durable while the request was interrupted before the
+    // database offset advanced. Only replay an exact match of that one chunk.
+    if existing_size.checked_sub(offset) == Some(bytes.len() as u64) && !bytes.is_empty() {
+        let mut file = std::fs::File::open(path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut stored = vec![0; bytes.len()];
+        file.read_exact(&mut stored)?;
+        if stored == bytes {
+            return Ok(());
+        }
+    }
     if existing_size != offset {
         return Err(Error::new(
             ErrorKind::InvalidData,
