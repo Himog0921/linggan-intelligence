@@ -1,4 +1,5 @@
 //! Member-owned working documents with live, separately authorized source projections.
+pub mod assets;
 mod document;
 mod pins;
 mod sources;

@@ -472,3 +472,5 @@ async fn writing_handoffs_are_atomic_private_and_replayable() {
         StatusCode::FORBIDDEN,
     );
 }
+
+mod writing_assets;

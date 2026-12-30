@@ -51,7 +51,7 @@ export function AssetsLibrary({ domainRef, memberRef, role = 'admin', initialKin
             aria-pressed={kind === value} onClick={() => choose(value)}>{label}</button>)}
         </div>}
         {kind === 'collection' && memberRef && <PersonalCollection domain={domainRef} memberRef={memberRef} role={role} hideExperiences={admin} />}
-        {kind === 'methods' && memberRef && <WritingMethods memberRef={memberRef} domain={domainRef} role={role} onDirty={pass.onDirtyChange} />}
+        {kind === 'methods' && memberRef && <WritingMethods memberRef={memberRef} domain={domainRef} role={role} onDirty={pass.onDirtyChange} onPending={pass.onPendingChange} />}
         {admin && <>
           {kind === 'identity' && <AccountIdentity domainRef={domainRef} />}
           {kind === 'experience' && <ExperienceLibrary domainRef={domainRef} {...pass} />}

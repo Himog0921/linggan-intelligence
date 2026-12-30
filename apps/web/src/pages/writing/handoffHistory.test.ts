@@ -4,7 +4,6 @@ import { createElement } from 'react';
 import { renderHook } from '@testing-library/react';
 import { rememberHandoff, useHandoffs } from './handoffHistory';
 import { originQuery } from '../workbench/planOrigin';
-import { guideKey, guides, saveGuides } from './methods/guides';
 import { originalReference, recordUse, rememberOriginal, usageLinks } from './library/lastUse';
 import { decodeReceipts, writingUrl } from './api';
 
@@ -35,12 +34,7 @@ it('同一交接稿多端读取去重，以服务端版本为准，独立保留�
   expect(result.current.receipts).toEqual([{...row,work:'legacy'},row]);
 });
 
-it('写法和上次使用只归当前成员与领域，结构提示与写案分别保存', () => {
-  const key = guideKey(owner,domain);
-  expect(saveGuides(key,[{name:'写法', steps:['scene','ending']}])).toBe(true);
-  expect(guides(key)[0]?.steps).toEqual(['scene','ending']);
-  expect(guides(guideKey(owner,domain,plan))).toEqual([]);
-  expect(guides(guideKey('other',domain))).toEqual([]);
+it('上次使用的定位只归当前成员与领域', () => {
   const draft = {plan_ref:plan,domain_ref:domain,title:'第一稿',revision:1,updated_at:'today'};
   recordUse(owner,draft,['segment']);
   recordUse(owner,{...draft,title:'第二稿'},['segment']);

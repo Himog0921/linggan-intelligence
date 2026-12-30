@@ -8,8 +8,10 @@ import { create as createMemberWork } from '../workbench/memberWorkbenchApi';
 import { deskCardPositions, deskPositions, saveDeskCardPosition } from '../workbench/workbenchApi';
 import { newDocument } from '../workbench/workbenchModel';
 import { createPlan, getPlan, listPlans, savePlan, writingUrl, type Material, type Plan, type Resolved } from './api';
+import { getWritingAssets, changeWritingAssets, type Asset } from './assetsApi';
 import { WritingPage } from './WritingPage';
 
+vi.mock('./assetsApi', () => ({getWritingAssets:vi.fn(),changeWritingAssets:vi.fn()}));
 vi.mock('./api', async original => ({ ...(await original<typeof import('./api')>()),
   createPlan: vi.fn(), getPlan: vi.fn(), listPlans: vi.fn(), savePlan: vi.fn(),
 }));
@@ -51,6 +53,9 @@ function open(id: string | undefined = planId, role = 'operator', material?: str
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(getWritingAssets).mockResolvedValue([]);
+  vi.mocked(changeWritingAssets).mockImplementation(async (_domain, action, items) =>
+    action === 'remove' ? [] : items.filter((item):item is Asset => 'value' in item));
   vi.mocked(domains).mockResolvedValue({ selected: domain, admin: false, domains: [{ ref: domain, name: '创作领域甲', tier: null, role: 'operator' }] });
   vi.mocked(getPlan).mockResolvedValue(plan);
   vi.mocked(listPlans).mockResolvedValue({ items: [plan], next_cursor: null });
@@ -575,9 +580,12 @@ it('选区只允许收下自写内容，挂有原话的段落保留来源', asyn
   const borrowed = screen.getByDisplayValue(fromA.text!) as HTMLTextAreaElement;
   fireEvent.select(borrowed, {target:{selectionStart:0,selectionEnd:4}});
   expect(screen.queryByRole('button',{name:'存到积累'})).not.toBeInTheDocument();
+  await screen.findByText('存整段');
   fireEvent.select(self, {target:{selectionStart:1,selectionEnd:5}});
   fireEvent.click(screen.getByRole('button',{name:'存到积累'}));
-  expect(await screen.findByText(/已存到本机/)).toBeInTheDocument();
+  expect(await screen.findByText(/已存入「我的积累」/)).toBeInTheDocument();
+  expect(changeWritingAssets).toHaveBeenCalledWith(domain,'put',[{kind:'note',key:expect.stringMatching(/^note:/),
+    value:{text:'自己写下',date:expect.any(String)}}]);
   expect(self.value).toEqual('我自己写下的正文。');
   expect(savePlan).not.toHaveBeenCalled();
 });
@@ -586,7 +594,8 @@ it('应用写法后离开纸面，交付不含写法提示', async () => {
   open();
   fireEvent.click(await screen.findByRole('button',{name:'写法'}));
   fireEvent.click(await screen.findByRole('button',{name:'用于本篇'}));
-  expect(screen.getByText('从场景到做法')).toBeInTheDocument();
+  await screen.findByRole('button',{name:'收起写法提示'});
+  expect(changeWritingAssets).toHaveBeenCalledWith(domain,'put',[expect.objectContaining({kind:'guide',key:planId})]);
   fireEvent.click(screen.getByRole('button',{name:'交付 →'}));
   expect(await screen.findByLabelText('写案内容')).not.toHaveTextContent('从场景到做法');
   expect(savePlan).not.toHaveBeenCalled();

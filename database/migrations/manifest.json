@@ -1232,6 +1232,10 @@
     {
       "id": "0313_insights_writing_handoffs",
       "sha256": "20a9f01b28479690e9861228378b21fb42df7bfb763a8a9d59a112504b172ef8"
+    },
+    {
+      "id": "0314_insights_writing_assets",
+      "sha256": "6bde349ab065095877ee9d9ee2005c34e32c3f447d99304e45aab788172c8c7a"
     }
   ],
   "fixtures": {
@@ -1525,7 +1529,8 @@
         "0310_insights_continuous_research",
         "0311_insights_single_dispatch",
         "0312_ai_equal_input_and_cache_write_quote",
-        "0313_insights_writing_handoffs"
+        "0313_insights_writing_handoffs",
+        "0314_insights_writing_assets"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1785,7 +1790,8 @@
         "0310_insights_continuous_research",
         "0311_insights_single_dispatch",
         "0312_ai_equal_input_and_cache_write_quote",
-        "0313_insights_writing_handoffs"
+        "0313_insights_writing_handoffs",
+        "0314_insights_writing_assets"
       ]
     },
     "crates/evidence/tests/support/material_fixture.rs": {

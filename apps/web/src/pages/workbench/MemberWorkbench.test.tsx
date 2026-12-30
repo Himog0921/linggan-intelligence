@@ -1,13 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { expect, it, vi } from 'vitest';
+import { changeWritingAssets } from '../writing/assetsApi';
+import { fakeAccount } from '../writing/library/testAssets';
 import * as operations from '../ops/api';
 import { ApiError } from '../../shared/api';
 import { MemberDraft, MemberWorkbench } from './MemberWorkbench';
 import { newDocument, type SaveReceipt } from './workbenchModel';
 import * as creation from './memberWorkbenchApi';
 
+vi.mock('../writing/assetsApi', async original => ({
+  ...(await original<typeof import('../writing/assetsApi')>()), getWritingAssets: vi.fn(), changeWritingAssets: vi.fn(),
+}));
 vi.mock('../ops/api', async original => ({
   ...(await original<typeof import('../ops/api')>()),
   createNativePublication: vi.fn(),
@@ -214,6 +219,7 @@ it.each([{ editable: false }, { restricted: true }, { sourceWithdrawn: true }])(
 });
 
 function openMemberFocus(value: creation.Draft) {
+  fakeAccount();
   vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
   vi.mocked(creation.readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: [account] });
   vi.mocked(creation.readDraft).mockResolvedValue(value);
@@ -259,8 +265,18 @@ it('专注写作收藏本人选段，跨段回退只合并自由文本', async (
   openMemberFocus({ ...draft, editable: true, document: { ...draft.document, paragraphs: [{ id: 'first', text: '今天慢一步' }] } });
   const first = await screen.findByLabelText('正文第 1 段');
   fireEvent.select(first, { target: { selectionStart: 2, selectionEnd: 5 } });
+  const save = screen.getByRole('button', { name: '存到积累' });
+  await waitFor(() => expect(save).toBeEnabled());
+  vi.mocked(changeWritingAssets).mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(save);
+  expect(await screen.findByText(/积累变更未确认/)).toBeVisible();
+  expect(screen.queryByText('已存到我的手记')).toBeNull();
+  expect(first).toHaveValue('今天慢一步');
   fireEvent.click(screen.getByRole('button', { name: '存到积累' }));
-  expect(screen.getByText('已存到本机手记')).toBeVisible();
+  expect(await screen.findByText('已存到我的手记')).toBeVisible();
+  expect(changeWritingAssets).toHaveBeenCalledWith('domain', 'put', [{
+    kind: 'note', key: expect.stringMatching(/^note:/), value: { text: '慢一步', date: expect.any(String) },
+  }]);
   fireEvent.select(first, { target: { selectionStart: 2, selectionEnd: 2 } });
   fireEvent.keyDown(first, { key: 'Enter' });
   const second = screen.getByLabelText('正文第 2 段');

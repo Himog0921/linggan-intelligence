@@ -11,9 +11,3 @@ export function guides(key: string): Guide[] {
       Array.isArray(item.steps) && item.steps.length && item.steps.every((step: string) => Object.hasOwn(stepNames, step))) : [];
   } catch { return []; }
 }
-export function saveGuides(key: string, rows: Guide[]) {
-  try {
-    localStorage.setItem(key, JSON.stringify(rows));
-    return true;
-  } catch { return false; }
-}

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { readMaterialPage } from '../../insights/materialsApi';
@@ -8,9 +8,14 @@ import { readWork } from '../../workbench/workbenchApi';
 import { getPlan, listPlans, type Plan } from '../api';
 import { rankEvidence } from '../evidence/model';
 import { draftItems, publicationItems } from './history';
-import { addWritingNote, HistoryPicker, PersonalCollection, useLibrary, WritingLibrary } from './index';
+import { changeWritingAssets, getWritingAssets } from '../assetsApi';
+import { fakeAccount } from './testAssets';
+import { HistoryPicker, PersonalCollection, useLibrary, WritingLibrary } from './index';
 import { readPublication, readPublications, type Publication } from './publications';
 
+vi.mock('../assetsApi', async load => ({
+  ...await load<typeof import('../assetsApi')>(), getWritingAssets: vi.fn(), changeWritingAssets: vi.fn(),
+}));
 vi.mock('../../insights/materialsApi', () => ({ readMaterialPage: vi.fn(), bookmarkMaterial: vi.fn() }));
 vi.mock('../../workbench/memberWorkbenchApi', () => ({ readWorkspace: vi.fn(), readDraft: vi.fn() }));
 vi.mock('../../workbench/workbenchApi', () => ({ readWork: vi.fn(), listWorks: vi.fn() }));
@@ -40,6 +45,7 @@ const before = () => new AbortController().signal;
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
+  fakeAccount();
   vi.mocked(readMaterialPage).mockResolvedValue({ items: [], next: null, coverage: null });
   vi.mocked(readWorkspace).mockResolvedValue({
     works: [{ workId: 'draft', title: '修改版', ownership: 'mine', sourceWithdrawn: false,
@@ -71,19 +77,57 @@ it('不将当前稿冒充发布原文，接受没有关联稿件的历史导入�
   expect(await draftItems('domain', 'draft', true, before())).toEqual([]);
 });
 
-it('同页收到手记更新，跨篇可见，按成员和领域隔离，可移除', async () => {
-  addWritingNote('other', 'domain', '其他作者');
-  addWritingNote('member', 'other', '其他领域');
+it('手记保存至账号，在新会话跨篇可见，按领域隔离并支持移除', async () => {
   const page = mount(<PersonalCollection {...member} role="admin" />);
-  act(() => { expect(addWritingNote('member', 'domain', '周一收书包')).toBe(true); });
-  expect(await screen.findByText('周一收书包')).toBeVisible();
-  expect(screen.queryByText('其他作者')).toBeNull();
-  expect(screen.queryByText('其他领域')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '记一条' }));
+  fireEvent.change(screen.getByLabelText('新手记'), { target: { value: '  周一收书包  ' } });
+  const save = screen.getByRole('button', { name: '保存手记' });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText('周一收书包', { selector: 'article span' })).toBeVisible();
+  expect(changeWritingAssets).toHaveBeenCalledWith('domain', 'put', [{
+    kind: 'note', key: expect.stringMatching(/^note:/), value: { text: '周一收书包', date: expect.any(String) },
+  }]);
   expect(readWorkspace).not.toHaveBeenCalled();
+  expect(JSON.stringify(localStorage)).not.toContain('周一收书包');
   page.unmount();
+  const other = mount(<PersonalCollection {...member} domain="other" />);
+  await screen.findByText('暂无可用积累。');
+  expect(screen.queryByText('周一收书包')).toBeNull();
+  other.unmount();
+  const picker = mount(<HistoryPicker {...member} workId="current" title="收拾书包" context="周一" onInsert={vi.fn()} />);
+  expect(await screen.findByText('周一收书包', { selector: 'article span' })).toBeVisible();
+  picker.unmount();
   mount(<PersonalCollection {...member} />);
+  await screen.findByText('周一收书包', { selector: 'article span' });
   fireEvent.click(card('周一收书包').getByRole('button', { name: '移除' }));
   await waitFor(() => expect(screen.queryByText('周一收书包')).toBeNull());
+  expect(changeWritingAssets).toHaveBeenLastCalledWith('domain', 'remove', [
+    expect.objectContaining({ kind: 'note', key: expect.stringMatching(/^note:/) }),
+  ]);
+});
+
+it('读取失败可重试，写入失败保留手记和输入，移除失败保留原卡片', async () => {
+  vi.mocked(getWritingAssets).mockRejectedValueOnce(new Error('offline'));
+  mount(<PersonalCollection {...member} />);
+  const retry = await screen.findByRole('button', { name: '重新读取积累' });
+  expect(screen.queryByText('暂无可用积累。')).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByText('暂无可用积累。')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '记一条' }));
+  fireEvent.change(screen.getByLabelText('新手记'), { target: { value: '没存成功的句子' } });
+  vi.mocked(changeWritingAssets).mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: '保存手记' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('积累变更未确认');
+  expect(screen.getByLabelText('新手记')).toHaveValue('没存成功的句子');
+  fireEvent.click(screen.getByRole('button', { name: '保存手记' }));
+  await screen.findByRole('article');
+  vi.mocked(changeWritingAssets).mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: '移除' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('积累变更未确认');
+  expect(screen.getByText('没存成功的句子')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '移除' }));
+  await waitFor(() => expect(screen.queryByText('没存成功的句子')).toBeNull());
 });
 
 it('旧稿编辑器仅能插入自写段落，其余收藏只存版本号和位置，源版本更新后摘录失效', async () => {
@@ -95,6 +139,10 @@ it('旧稿编辑器仅能插入自写段落，其余收藏只存版本号和位�
   await screen.findByText('改稿里新增的句子。');
   expect(card('改稿里新增的句子。').queryByRole('button', { name: '插入' })).toBeNull();
   fireEvent.click(card('当天的读书感受。').getByRole('button', { name: '加入积累' }));
+  await waitFor(() => expect(card('当天的读书感受。').getByRole('button', { name: '移除' })).toBeEnabled());
+  expect(changeWritingAssets).toHaveBeenCalledWith('domain', 'put', [{
+    kind: 'extract', key: 'published:release:3:1', value: {},
+  }]);
   expect(JSON.stringify(localStorage)).not.toContain('当天的读书感受');
   page.unmount();
   const second = mount(<PersonalCollection {...member} />);
@@ -104,6 +152,11 @@ it('旧稿编辑器仅能插入自写段落，其余收藏只存版本号和位�
   mount(<PersonalCollection {...member} />);
   expect(await screen.findByText(/摘录暂不可用/)).toBeVisible();
   expect(screen.queryByText('替换后的内容')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '移除摘录' }));
+  await waitFor(() => expect(screen.queryByText(/摘录暂不可用/)).toBeNull());
+  expect(changeWritingAssets).toHaveBeenLastCalledWith('domain', 'remove', [
+    { kind: 'extract', key: 'published:release:3:1' },
+  ]);
 });
 
 it('改写时将指定原作置顶，按正文搜索，支持只挂证不插入和定位来源', async () => {
@@ -173,6 +226,7 @@ it('全文误作标题时搜「桌」只显示一个命中片段，展开、收�
   fireEvent.click(screen.getByRole('button', { name: '挂到本段' }));
   expect(attach).toHaveBeenCalledWith(expect.objectContaining({ text: target, id: 'published:release:3:3' }));
   fireEvent.click(screen.getByRole('button', { name: '加入积累' }));
+  await screen.findByRole('button', { name: '移除' });
   first.unmount();
   mount(<PersonalCollection {...member} />);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '桌' } });
@@ -198,4 +252,22 @@ it('只浏览运营稿时，其他来源不出现额外分页或检索控件', a
   expect(screen.getAllByRole('article')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '已发布' }));
   expect(screen.getByRole('button', { name: '检索全部已发布正文' })).toBeVisible();
+});
+
+it('旧积累导入失败保留账号手记，重试成功后可同时查看两份手记', async () => {
+  const key = 'writing-collection:v1:' + JSON.stringify(['member', 'domain']);
+  const date = '2026-12-27T08:00:00Z';
+  localStorage.setItem(key, JSON.stringify({ notes: [{ id: 'note:previous', text: '旧手记', date }], refs: [] }));
+  fakeAccount().set('domain', [{ kind: 'note', key: 'note:current', value: { text: '账号手记', date } }]);
+  vi.mocked(changeWritingAssets).mockRejectedValueOnce(new Error('offline'));
+  mount(<PersonalCollection {...member} />);
+  const retry = await screen.findByRole('button', { name: '重试导入' });
+  expect(screen.getByText(/旧积累导入未完成/)).toBeVisible();
+  expect(screen.getByText('账号手记')).toBeVisible();
+  expect(localStorage.getItem(key)).toContain('旧手记');
+  fireEvent.click(retry);
+  expect(await screen.findByText('旧手记')).toBeVisible();
+  expect(screen.getByText('账号手记')).toBeVisible();
+  expect(screen.queryByText(/旧积累导入未完成/)).toBeNull();
+  expect(localStorage.getItem(key)).toBeNull();
 });

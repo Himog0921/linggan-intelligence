@@ -17,9 +17,10 @@ import { WritingCanvas } from './WritingCanvas';
 import { FocusDesk } from '../../shared/FocusDesk';
 import { EditionMenu, GraphicDelivery, MemoAction } from './editions';
 import { WritingMethods } from './methods/WritingMethods';
-import { describe, guideKey, guides, saveGuides, type Guide } from './methods/guides';
+import { useWritingAssets } from './useWritingAssets';
+import { describe, type Guide } from './methods/guides';
 import methodCss from './methods/Methods.module.css';
-import { addWritingNote, useLibrary, WritingLibrary, type LibraryItem } from './library';
+import { useLibrary, WritingLibrary, type LibraryItem } from './library';
 import { EvidenceCount, EvidenceProvider, EvidenceToolbar, rankEvidence, useEvidence } from './evidence';
 import { sceneTerms } from './library/model';
 import { FlowPaper } from './FlowPaper';
@@ -148,16 +149,18 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     if (forkDestination && !pendingEdits) void navigate(forkDestination, { state: routeState });
   }, [forkDestination, navigate, pendingEdits, routeState]);
   const { plan_ref: planId, domain_ref: domain, document: doc } = draft;
-  const methodKey = guideKey(memberRef, domain, planId);
-  const [method, setMethod] = useState<Guide | undefined>(() => guides(methodKey)[0]);
+  const assets = useWritingAssets(memberRef, domain);
+  const guide = assets.items.find(item => item.kind === 'guide' && item.key === planId);
+  const method = guide?.kind === 'guide' ? guide.value : undefined;
   const [methodsOpen, setMethodsOpen] = useState(false);
-  function applyMethod(next?: Guide) {
-    setMethod(next);
+  async function applyMethod(next?: Guide) {
+    const ok = next ? await assets.put({kind:'guide',key:planId,value:next}) : await assets.remove('guide',planId);
     setMethodsOpen(false);
-    if (!saveGuides(methodKey,next ? [next] : [])) setNotice('写法提示仅本次有效，本机保存失败。');
+    if (!ok) setNotice('本篇写法未能同步，请重新打开写法库后重试。');
   }
-  function collect(text: string) {
-    setNotice(addWritingNote(memberRef,domain,text) ? '已存到本机「我的积累」，输入 @ 可找回。' : '未能保存手记，请检查本机存储。');
+  async function collect(text: string) {
+    const ok = await library.remember(text);
+    setNotice(ok ? '已存入「我的积累」，输入 @ 可找回。' : '手记未能同步，请检查网络后重试。');
   }
   const sources = new Map(draft.sources.map(source => [source.material_id, source]));
   const ranked = organize(draft);
@@ -509,6 +512,10 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     {editor.sourceFailed && <InlineNotice tone="warning" action={<ActionButton onClick={() => void editor.recheck()}>重新核对</ActionButton>}>
       未能核对来源，关联内容暂时隐藏。
     </InlineNotice>}
+      {assets.importFailed && <div role="alert" className={css.notice}>
+        部分旧积累未能同步，已保留在本机。
+        <button type="button" className={css.small} onClick={assets.retry}>重新导入</button>
+      </div>}
       {notice && <div className={css.notice} role="status">{notice}<button className={css.small} aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
     </>}>
       <div ref={panel} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
@@ -543,9 +550,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           {shortView && <div className={css.lead}><b>前三行预览</b><p>{visibleRows.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
           {method && <div className={methodCss.guide}>
             <strong>{method.name}</strong><span>{describe(method)}</span>
-            <button className={css.small} aria-label="收起写法提示" onClick={() => applyMethod()}>×</button>
+            <button className={css.small} disabled={assets.busy} aria-label="收起写法提示" onClick={() => applyMethod()}>×</button>
           </div>}
-          <FlowPaper onCollect={collect} draft={draft} cursor={cursor} onActive={setActiveParagraph} onEdit={editRows} checking={editor.checking}
+          <FlowPaper onCollect={library.pocket.loading || assets.busy ? undefined : collect} draft={draft} cursor={cursor} onActive={setActiveParagraph} onEdit={editRows} checking={editor.checking}
             onCompose={editor.compose} onInsert={insert} onNotice={setNotice} onSource={material => source(material.id)}
             onRemove={removeParagraph} onMove={(id, direction) => editRows(afterParagraph(doc.paragraphs, id, direction))} />
           <button className={doc.paragraphs.length ? css.add : css.begin} disabled={doc.paragraphs.length >= 256}
@@ -609,7 +616,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           </>}
       </div>
     </FocusDesk>
-    {methodsOpen && <WritingDialog title="写法库" onClose={() => setMethodsOpen(false)}>
+    {methodsOpen && <WritingDialog busy={assets.busy} title="写法库" onClose={() => setMethodsOpen(false)}>
       <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
     </WritingDialog>}
     {heading && <WritingDialog title="备选标题" onClose={() => setHeading(false)}>

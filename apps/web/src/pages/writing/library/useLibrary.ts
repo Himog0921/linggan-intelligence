@@ -151,8 +151,8 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   });
   const readerLoading = readers.isLoading || restored.some(row => row.isLoading) || !!found.current?.isLoading;
   const readerError = issue(readers.error || found.current?.error);
-  const personalLoading = workspace.isLoading || assets.isLoading || bookmarks.isLoading || history.loading;
-  const personalError = issue(workspace.error || assets.error || bookmarks.error || history.error);
+  const personalLoading = pocket.loading || workspace.isLoading || assets.isLoading || bookmarks.isLoading || history.loading;
+  const personalError = pocket.error ? '手记和摘录读取失败，请重新读取。' : issue(workspace.error || assets.error || bookmarks.error || history.error);
   return {
     items, readerLoading, readerError, personalLoading, personalError, loading: readerLoading || personalLoading,
     error: readerError || personalError, accounts, account, setAccount, workspace, assets,
@@ -162,7 +162,7 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
     pocket,
     save(item: LibraryItem) {
       if (item.reader) bookmark.mutate(item.reader);
-      else pocket.toggle(item.id);
+      else void pocket.toggle(item.id);
     },
     remember: pocket.remember,
   };

@@ -76,7 +76,7 @@ function Spread({ library, onInsert, onAttach, onPick }: Actions) {
         <Handle item={item} insert={() => onInsert(item)} />
         {item.label === '对标标题' ? <small>标题</small> : item.text}
         <div className={styles.actions}>
-          <button type="button" onClick={() => library.save(item)}>{item.saved ? '移除摘录' : '加入积累'}</button>
+          <button type="button" disabled={library.pocket.disabled} onClick={() => library.save(item)}>{item.saved ? '移除摘录' : '加入积累'}</button>
           <button type="button" onClick={() => onAttach(item)}>挂到本段</button>
         </div>
       </div>)}

@@ -1,6 +1,8 @@
 import { Link } from 'react-router';
 import { displayLimits } from '../presentation';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { ActionButton } from '../../../shared/ActionButton';
+import { InlineNotice } from '../../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { SelectField } from '../../../shared/SelectField';
 import { Moment } from '../../insights/Notes';
@@ -51,14 +53,14 @@ function Personal({ library, reset }: { library: Library; reset: () => void }) {
     {editing && <div className={styles.editor}>
       <textarea rows={3} aria-label="新手记" placeholder="记下一个场景、句式或写作想法…" value={text}
         onChange={event => setText(event.target.value)} />
-      <button type="button" disabled={!text.trim()} onClick={() => {
-        if (!library.remember(text)) return;
+      <button type="button" disabled={!text.trim() || library.pocket.disabled} onClick={async () => {
+        if (!await library.remember(text)) return;
         reset();
         setText('');
         setEditing(false);
       }}>保存手记</button>
     </div>}
-    <small>原话收藏随账号同步。手记和摘录在本机跨篇可用。</small>
+    <small>手记、摘录和原话收藏随账号同步，同一领域的稿件都能用。</small>
     <Progress query={library.workspace} label="账号" />
     {library.account && <Progress query={library.assets} label="本人经历" />}
     {library.account && library.assets.isSuccess && !library.items.some(item => item.label === '本人经历') &&
@@ -111,7 +113,7 @@ function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standal
     <div className={styles.actions}>
       {onPick && item.candidate && !item.held && <button type="button" disabled={library.full}
         onClick={() => onPick(item.candidate!)}>{library.full ? '画布素材已满' : '加入画布'}</button>}
-      {canSave && <button type="button" disabled={!!item.reader && library.bookmark.isPending}
+      {canSave && <button type="button" disabled={item.reader ? library.bookmark.isPending : library.pocket.disabled}
         onClick={() => library.save(item)}>{item.saved ? item.reader ? '移除收藏' : '移除' : item.reader ? '收藏原话材料' : '加入积累'}</button>}
       {!standalone && <button type="button" onClick={() => onAttach(item)}>挂到本段</button>}
       {insertable && <button type="button" onClick={() => onInsert(item)}>插入</button>}
@@ -221,7 +223,15 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
         </button>)}
       <button type="button" aria-label="关闭参考" onClick={onClose}><IntelligenceIcon name="close" /></button>
     </nav>}
-    {library.pocket.failed && <p role="alert">未能保存更改，请检查浏览器存储空间。</p>}
+    {standalone && library.pocket.importFailed && !library.pocket.error && <InlineNotice tone="warning"
+      action={<ActionButton size="compact" disabled={library.pocket.disabled} onClick={library.pocket.retry}>重试导入</ActionButton>}>
+      旧积累导入未完成，原内容仍保留在本机。
+    </InlineNotice>}
+    {library.pocket.error ? <InlineNotice tone="error"
+      action={<ActionButton size="compact" onClick={library.pocket.retry}>重新读取积累</ActionButton>}>
+      手记和摘录读取失败。
+    </InlineNotice> : library.pocket.failed ? <InlineNotice tone="error">积累变更未确认，请重试刚才的操作。</InlineNotice> :
+      library.pocket.loading && tab === 'personal' && <InlineNotice>正在读取手记和摘录…</InlineNotice>}
     {tab === 'feed' ? <Feed {...props} /> : <>
       {showSearch && <div className={styles.search}>
         <div className={styles.row}>
@@ -272,7 +282,7 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
         {tab === 'personal' && !library.personalLoading && library.pocket.refs
           .filter(id => !library.items.some(item => item.id === id)).map(id =>
             <div className={styles.between} key={id}><small>摘录暂不可用，原记录可能已变更或受限。</small>
-              <button type="button" onClick={() => library.pocket.toggle(id)}>移除摘录</button></div>)}
+              <button type="button" disabled={library.pocket.disabled} onClick={() => void library.pocket.toggle(id)}>移除摘录</button></div>)}
         {library.bookmark.isError && <p role="status">收藏变更未确认，请重新核对本人收藏。</p>}
         {!loading && !error && rows.length === 0 && <p role="status">
           {tab === 'held' ? '本篇还没有可用素材。' : tab === 'personal' ? '暂无可用积累。' :

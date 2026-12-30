@@ -139,9 +139,8 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["semantic", "summary"]
             | ["discovery", "notes"],
         ) => true,
-        (&Method::GET | &Method::POST, ["writing-plans"]) | (&Method::POST, ["work-summaries"]) => {
-            true
-        }
+        (&Method::GET | &Method::POST, ["writing-plans" | "writing-assets"])
+        | (&Method::POST, ["work-summaries"]) => true,
         (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])

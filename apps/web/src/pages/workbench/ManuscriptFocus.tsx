@@ -99,11 +99,13 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
     cursor.current = { id, start: input.selectionStart, end: input.selectionEnd };
     setActive(id);
   }
-  function collect(text: string, ref: string) {
+  async function collect(text: string, ref: string) {
+    setNotice('');
     if (ownText) {
-      if (pocket.remember(text)) setNotice('已存到本机手记');
+      if (!await pocket.remember(text)) return;
+      setNotice('已存到我的手记');
     } else {
-      pocket.toggle(ref);
+      if (!await pocket.toggle(ref)) return;
       setNotice(pocket.refs.includes(ref) ? '已移除段落引用' : '已收藏本版整段引用，更新稿件后请重新核对');
     }
     setSelection(undefined);
@@ -156,7 +158,13 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
         <div className={css.group}>
           <span>{Array.from(visible.map(p => p.text).join('')).length} 字 · {paragraphs.length} 段</span>
           {historyControls}
-          {pocket.failed ? <span role="alert">写入失败，请检查本机存储。</span> : notice && <span role="status">{notice}</span>}
+          {pocket.importFailed && !pocket.error && !history && <span role="alert">
+            旧积累导入未完成。<button type="button" className={css.small} onClick={pocket.retry}>重试导入</button>
+          </span>}
+          {pocket.error && !history ? <span role="alert">
+            积累读取失败。<button type="button" className={css.small} onClick={pocket.retry}>重新读取积累</button>
+          </span> : pocket.failed ? <span role="alert">积累变更未确认，请重试刚才的操作。</span> :
+            notice && <span role="status">{notice}</span>}
         </div>
         <div className={css.group}>
           {saved && <OriginalWritingLink memberRef={memberRef} work={work} domain={domain} />}
@@ -185,7 +193,7 @@ export function ManuscriptFocus({ domain, work, role, memberRef, revisionId, own
           const ref = `draft:${work}:${revisionId}:${p.id}`;
           return <div key={p.id} className={css.paragraph}>
             {memberRef && selection?.id === p.id && !linked && (ownText || saved) && <button type="button"
-              className={css.collect} onMouseDown={e => e.preventDefault()} onClick={() => collect(selection.text, ref)}>
+              className={css.collect} disabled={pocket.disabled} onMouseDown={e => e.preventDefault()} onClick={() => void collect(selection.text, ref)}>
               {ownText ? '存到积累' : pocket.refs.includes(ref) ? '移除段落引用' : '收藏整段引用'}
             </button>}
             <textarea rows={1} aria-label={`正文第 ${index + 1} 段`} className={css.prose} data-paragraph={p.id}

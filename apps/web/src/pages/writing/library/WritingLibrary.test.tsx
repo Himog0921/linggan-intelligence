@@ -7,8 +7,15 @@ import { detail, page, type Detail, type Note } from '../../insights/api';
 import { bookmarkMaterial, readMaterialPage, type ReaderMaterial } from '../../insights/materialsApi';
 import { readAccountAssets, readWorkspace } from '../../workbench/memberWorkbenchApi';
 import { getPlan, listPlans, type Plan } from '../api';
+import { fakeAccount } from './testAssets';
 import { LIBRARY_MIME, useLibrary, WritingLibrary } from './index';
 
+vi.mock('../assetsApi', async load => ({
+  ...await load<typeof import('../assetsApi')>(), getWritingAssets: vi.fn(), changeWritingAssets: vi.fn(),
+}));
+vi.mock('./publications', async load => ({
+  ...await load<typeof import('./publications')>(), readPublications: vi.fn(async () => ({ items: [], page: 1, totalPages: 1 })),
+}));
 vi.mock('../../insights/api', async load => ({ ...await load<typeof import('../../insights/api')>(), page: vi.fn(), detail: vi.fn() }));
 vi.mock('../../insights/materialsApi', () => ({ readMaterialPage: vi.fn(), bookmarkMaterial: vi.fn() }));
 vi.mock('../../workbench/memberWorkbenchApi', () => ({ readWorkspace: vi.fn(), readAccountAssets: vi.fn() }));
@@ -26,10 +33,10 @@ const readPage = (items: ReaderMaterial[]) => ({ items, next: null, coverage: nu
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 
-function open(mode: 'feed' | 'search' = 'search') {
+function open(mode: 'feed' | 'search' = 'search', owner?: string) {
   const actions = { onInsert: vi.fn(), onAttach: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
   function Harness() {
-    const library = useLibrary(draft);
+    const library = useLibrary(draft, true, owner);
     return <WritingLibrary library={library} initialMode={mode} {...actions} />;
   }
   render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
@@ -38,6 +45,8 @@ function open(mode: 'feed' | 'search' = 'search') {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  fakeAccount();
+  vi.mocked(listPlans).mockResolvedValue({ items: [], next_cursor: null });
   vi.mocked(readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: [] });
   vi.mocked(readMaterialPage).mockImplementation(async (_, filters) => readPage(filters.bookmarked ? [] : [reader]));
 });
@@ -95,7 +104,7 @@ it('本人经历随授权账号切换，移除手记和取消原话收藏均不�
     experiences: ['confirmed', 'withdrawn'].map(state => ({ accountRef, id: 'one', revision: 1, currentPerson: true, state,
       body: state === 'confirmed' ? accountRef + '的经历' : '已撤回' })),
   } as unknown as Awaited<ReturnType<typeof readAccountAssets>>));
-  const actions = open();
+  const actions = open('search', 'member');
   click('积累');
   await screen.findByRole('combobox', { name: '查看账号经历' });
   chooseOption('查看账号经历', '甲');
@@ -107,9 +116,9 @@ it('本人经历随授权账号切换，移除手记和取消原话收藏均不�
   click('记一条');
   fireEvent.change(screen.getByLabelText('新手记'), { target: { value: '我的手记' } });
   click('保存手记');
-  expect(screen.getByText('我的手记')).toBeVisible();
+  expect(await screen.findByText('我的手记', { selector: 'article span' })).toBeVisible();
   click('移除');
-  expect(screen.queryByText('我的手记')).toBeNull();
+  await waitFor(() => expect(screen.queryByText('我的手记')).toBeNull());
   click('移除收藏');
   await waitFor(() => expect(screen.queryByText('周一没有带课本。')).toBeNull());
   expect(bookmarkMaterial).toHaveBeenCalledTimes(1);
