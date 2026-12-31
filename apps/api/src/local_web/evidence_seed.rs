@@ -496,7 +496,7 @@ async fn seed_authorization(db: &Database, domain: Uuid, content_public_ref: Uui
 }
 
 /// 研究底稿的「按当前模型预览完整请求」要有模型配置；连接指向本机回环端口，不会有任何外发调用。
-async fn seed_model_config(db: &Database, domain: Uuid) {
+async fn seed_model_config(db: &Database, _domain: Uuid) {
     let (connection, version, model, config) = (
         Uuid::new_v4(),
         Uuid::new_v4(),

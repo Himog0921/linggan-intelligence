@@ -1263,7 +1263,7 @@ fn model_draft_keeps_canonical_source_and_requires_direct_book_title_support() {
 
 #[test]
 fn model_draft_keeps_image_reads_distinct_from_literal_transcriptions() {
-    let (mut draft, mut snapshot, generation) = fixture();
+    let (mut draft, snapshot, generation) = fixture();
     draft["evidenceCandidates"]["text"] = json!([
         {"id":"ev1","inputCitationId":"s1","quote":"合成材料"}
     ]);

@@ -546,21 +546,6 @@ async fn load_topic_material_scope_in(
     Ok(data)
 }
 
-/// Read one creator work with the same complete projection as the worker, without scheduling.
-pub async fn load_creator_material_for_work(
-    database: &Database,
-    scope: &CreatorScope,
-    work: Uuid,
-) -> Result<DiscoveryData, DiscoveryError> {
-    let mut tx = database.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    let result = load_materials_in(&mut tx, scope, Some(&[work]), None).await?;
-    tx.commit().await?;
-    Ok(result)
-}
-
 pub(crate) async fn load_in(
     tx: &mut Transaction<'_, Postgres>,
     q: &CreatorScope,

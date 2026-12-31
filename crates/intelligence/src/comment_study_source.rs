@@ -512,22 +512,6 @@ pub async fn preview_sources_for_role(
     })
 }
 
-pub async fn preview_sources_for_roles(
-    database: &Database,
-    domain: Uuid,
-    as_of: &str,
-    observation_roles: &[StudySourceRole],
-) -> Result<BTreeMap<StudySourceRole, StudySourcePreview>, StudySourceError> {
-    let mut previews = BTreeMap::new();
-    for role in observation_roles.iter().copied() {
-        previews.insert(
-            role,
-            preview_sources_for_role(database, domain, as_of, role).await?,
-        );
-    }
-    Ok(previews)
-}
-
 fn increment_exclusion(counts: &mut StudySourceExcludedCounts, reason: &str) {
     match reason {
         "sourceRestricted" => counts.source_restricted += 1,

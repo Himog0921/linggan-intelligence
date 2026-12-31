@@ -1,5 +1,5 @@
 {
-  "fingerprint": "bdd416a28a7968563fc25dc999b81216f3c65c282a0164ce8b96cdc7cea95da7",
+  "fingerprint": "b8f0093afcc1cf57c6b2e9b159ca0348b202a776bdda4967dea0ce96113814d3",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -391,7 +391,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "0c37f38ff5f11181ae8a4992d227056c4d75be65ad49626614ee1b7a64d2a7db"
+      "sha256": "195fb0c7256bfdbbd499ce5126436dda02c72284f7c420fc9e6c5785cb2e4560"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -479,7 +479,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "feb3be4ad4437c3f3a7e6b98c6b704b4497bbcfcab83e87b35466675e5f9a203"
+      "sha256": "4bc69101449418b152d5c25799a7c99f1ace720a6fc1b1dff73c306c1bea9235"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",
@@ -491,15 +491,15 @@
     },
     {
       "path": "apps/web/src/pages/topics/WorkspacePage.tsx",
-      "sha256": "5bf87230832d252a977cb43a38cbf27b204071ea86f8a2295895c48b26f77d83"
+      "sha256": "955d19b55892b1ce7b7de14767ef178263bad0515fdee0dfb41394088fd8eb95"
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "dc229323d267bbf54a26fc9f74b9bb205d50af36eea24ce2fdc74e5d0ec4500f"
+      "sha256": "f40d7e51a606a46f3833b72b5662782dc3448369f8ac27a0b39d0525fb8c82e1"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "87f21202ea7e1366866a09c2f966549de95660c47a93c21b3a69821b7fb69875"
+      "sha256": "6602423856d1d050501da7beb0e33b208983392e387655a60b6bd2434d58b3ae"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -519,7 +519,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
-      "sha256": "dbe85cdaec41c1c8cc11e03cdb88322575e50852662f91d2db97413870168eb2"
+      "sha256": "1c9337835610eb624fe7f02ef5c3bfbdd3f994cb352df056a41d0a97fdae1444"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",

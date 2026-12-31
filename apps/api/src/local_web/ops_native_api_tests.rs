@@ -29,18 +29,22 @@ use uuid::Uuid;
 #[path = "../../../../crates/intelligence/tests/support/ops_export_fixture.rs"]
 mod ops_export;
 
-#[tokio::test]
-#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
-async fn manual_cover_click_rate_is_audited_and_read_back_without_changing_views() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_cover_rate_{}", Uuid::new_v4().simple());
-    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+async fn ops_proof_db(prefix: &str) -> linggan_storage_postgres::Database {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof database URL is supplied");
+    let schema = format!("{prefix}_{}", Uuid::new_v4().simple());
+    linggan_storage_postgres::testing::isolated_proof_schema(
         &url,
         &schema,
         full_schema_fixture::FULL_MIGRATIONS,
     )
     .await
-    .unwrap();
+    .expect("isolated ops proof schema migrates cleanly")
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn manual_cover_click_rate_is_audited_and_read_back_without_changing_views() {
+    let db = ops_proof_db("ops_cover_rate").await;
     let mut export = ops_export::first_export();
     export
         .publications
@@ -158,15 +162,7 @@ async fn manual_cover_click_rate_is_audited_and_read_back_without_changing_views
 #[tokio::test]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_link_checks_block_other_account_and_allow_correction() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_link_{}", Uuid::new_v4().simple());
-    let db = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let db = ops_proof_db("ops_link").await;
     let admin = member(db.pool(), "link-admin@example.test", "合成管理员", "admin").await;
     let cookie = session(db.pool(), admin).await;
     let app = app_with_database(db.clone());
@@ -287,15 +283,7 @@ async fn publication_link_checks_block_other_account_and_allow_correction() {
 #[tokio::test]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_edit_{}", Uuid::new_v4().simple());
-    let db = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let db = ops_proof_db("ops_edit").await;
     let domain = ops_export::ADHD_DOMAIN;
     let admin = member(
         db.pool(),
@@ -497,15 +485,7 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
 async fn draft_registration_is_atomic_and_later_views_use_the_same_record() {
     use linggan_intelligence::content_workbench::{CreateRequest, WorkDocument, create_work_as_in};
 
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_draft_link_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_draft_link").await;
     let domain = Uuid::new_v4();
     sqlx::query("INSERT INTO observation_domain (domain_ref,name) VALUES($1,'合成登记领域')")
         .bind(domain)
@@ -687,15 +667,7 @@ async fn draft_registration_is_atomic_and_later_views_use_the_same_record() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn operator_reads_own_records_and_lead_reads_only_current_group() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_scope_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_scope").await;
     let domain = Uuid::new_v4();
     sqlx::query("INSERT INTO observation_domain (domain_ref,name) VALUES($1,'合成团队范围领域')")
         .bind(domain)
@@ -1003,15 +975,7 @@ async fn operator_reads_own_records_and_lead_reads_only_current_group() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn native_only_summary_is_available_without_forging_an_import_batch() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_nsum_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_nsum").await;
     let owner = member(
         database.pool(),
         "native-summary@example.test",
@@ -1152,15 +1116,7 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn member_deactivation_revokes_sessions_and_leaves_current_accounts_pending() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_member_stop_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_member_stop").await;
     let admin = member(
         database.pool(),
         "stop-admin@example.test",
@@ -1277,15 +1233,7 @@ async fn member_deactivation_revokes_sessions_and_leaves_current_accounts_pendin
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn planned_offboarding_requires_all_recipients_and_commits_once() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_plan_stop_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_plan_stop").await;
     let admin = member(database.pool(), "planner@example.test", "管理员", "admin").await;
     let departing = member(database.pool(), "outgoing@example.test", "离职组长", "lead").await;
     let first = member(database.pool(), "first@example.test", "接任甲", "operator").await;
@@ -1418,15 +1366,7 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn native_commands_are_session_bound_idempotent_and_versioned() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_native_http_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_native_http").await;
     let owner = member(
         database.pool(),
         "owner@example.test",
@@ -2008,15 +1948,7 @@ async fn native_commands_are_session_bound_idempotent_and_versioned() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn native_account_lifecycle_is_versioned_idempotent_and_never_edits_imported_rows() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_al_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_al").await;
     let owner = member(
         database.pool(),
         "account-lifecycle-owner@example.test",
@@ -2292,15 +2224,7 @@ async fn native_account_lifecycle_is_versioned_idempotent_and_never_edits_import
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_resp_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_resp").await;
     let admin = member(
         database.pool(),
         "responsibility-admin@example.test",
@@ -2675,11 +2599,7 @@ async fn publication_sync_target_migration_preserves_manually_updated_domains() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_reuses_a_registered_signed_link_without_granting_access() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_signed_sync_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url, &schema, full_schema_fixture::FULL_MIGRATIONS,
-    ).await.unwrap();
+    let database = ops_proof_db("ops_signed_sync").await;
     let owner = member(database.pool(), "signed-sync@example.test", "同步测试", "operator").await;
     let domain = Uuid::new_v4();
     sqlx::query("INSERT INTO observation_domain (domain_ref,name) VALUES($1,'同步测试业务')")
@@ -2859,15 +2779,7 @@ async fn ops_test_installation(database: &Database, name: &str, station_ref: Uui
 async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     let platform = if douyin { "douyin" } else { "xhs" };
     let author = if douyin { "MS4wLjABAAAAExample" } else { "0123456789abcdef01234567" };
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_sync_http_{}", Uuid::new_v4().simple());
-    let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .unwrap();
+    let database = ops_proof_db("ops_sync_http").await;
     let owner = member(
         database.pool(),
         "sync-owner@example.test",
@@ -4110,11 +4022,7 @@ fn uuid(value: &Value) -> Uuid {
 #[tokio::test]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn operations_rollout_preserves_history_and_enforces_current_writes() {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_rollout_{}", Uuid::new_v4().simple());
-    let db = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url, &schema, full_schema_fixture::FULL_MIGRATIONS,
-    ).await.unwrap();
+    let db = ops_proof_db("ops_rollout").await;
     let operator = member(db.pool(), "rollout-self@example.test", "运营甲", "operator").await;
     let assistant = member(db.pool(), "rollout-helper@example.test", "合成助理", "operator").await;
     let admin = member(db.pool(), "rollout-admin@example.test", "合成管理员", "admin").await;

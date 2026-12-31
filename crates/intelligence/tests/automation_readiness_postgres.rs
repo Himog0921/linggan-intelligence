@@ -386,18 +386,21 @@ async fn scans_over_large_tables_can_use_the_new_indexes() {
         .execute(&mut *connection)
         .await
         .unwrap();
-    for (sql, index) in [
+    for (sql, index, column) in [
         (
-            "EXPLAIN SELECT count(*) FROM linggan_runtime_capture_package WHERE accepted_at>=clock_timestamp()-interval '24 hours'",
+            "EXPLAIN SELECT count(*) FROM linggan_runtime_capture_package WHERE accepted_at>=statement_timestamp()-make_interval(hours=>24)",
             "linggan_runtime_capture_package_accepted_at",
+            "accepted_at",
         ),
         (
-            "EXPLAIN SELECT count(*) FROM linggan_ai_batch_item_control c WHERE c.failure_code=ANY(ARRAY['ai_input_limit_before_dispatch','comment_catalog_too_large']) AND c.finished_at>=clock_timestamp()-interval '24 hours'",
+            "EXPLAIN SELECT count(*) FROM linggan_ai_batch_item_control c WHERE c.failure_code=ANY(ARRAY['ai_input_limit_before_dispatch','comment_catalog_too_large']) AND c.finished_at>=statement_timestamp()-make_interval(hours=>24)",
             "linggan_ai_batch_item_control_failure_finished",
+            "finished_at",
         ),
         (
             "EXPLAIN SELECT count(*) FROM linggan_ai_batch_item_control c WHERE c.failure_code='ai_dispatch_unknown'",
             "linggan_ai_batch_item_control_failure_finished",
+            "failure_code",
         ),
     ] {
         let plan: Vec<String> = sqlx::query_scalar(sql)
@@ -407,6 +410,11 @@ async fn scans_over_large_tables_can_use_the_new_indexes() {
         let plan = plan.join("\n");
         eprintln!("{plan}");
         assert!(plan.contains(index), "{sql}\n{plan}");
+        assert!(
+            plan.lines()
+                .any(|line| line.contains("Index Cond:") && line.contains(column)),
+            "{sql}\n{plan}"
+        );
     }
 }
 

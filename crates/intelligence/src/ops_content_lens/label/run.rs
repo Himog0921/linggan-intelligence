@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 pub(super) struct Settings {
     pub taxonomy: Uuid,
-    pub metric: Uuid,
     pub config: Uuid,
     pub prompt: Uuid,
     pub definition: MetricDefinition,
@@ -23,8 +22,8 @@ impl Settings {
     pub(super) async fn current(
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<Self, FoundationError> {
-        let (taxonomy,taxonomy_body,metric,config,prompt,sqlx::types::Json(definition))=sqlx::query_as(
-            "SELECT t.definition_ref,td.body,m.definition_ref,c.task_config_ref,c.prompt_version_ref,d.body
+        let (taxonomy,taxonomy_body,config,prompt,sqlx::types::Json(definition))=sqlx::query_as(
+            "SELECT t.definition_ref,td.body,c.task_config_ref,c.prompt_version_ref,d.body
              FROM linggan_ops_lens_definition_current t JOIN linggan_ops_lens_definition td ON td.definition_ref=t.definition_ref CROSS JOIN linggan_ops_lens_definition_current m
              JOIN linggan_ops_lens_definition d ON d.definition_ref=m.definition_ref
              CROSS JOIN linggan_ai_task_setting s JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref
@@ -33,7 +32,6 @@ impl Settings {
         super::advance::example_keys(&taxonomy_body)?;
         Ok(Self {
             taxonomy,
-            metric,
             config,
             prompt,
             definition,

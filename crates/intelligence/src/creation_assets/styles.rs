@@ -1,7 +1,7 @@
 //! Writing styles: how an account writes, named once and reused across manuscripts. Revisions are
 //! immutable; the account's current style is the newest revision of its newest style.
 use super::requests::{Claim, claim, command_hash, lock, sql};
-use super::{AssetsError, types::*};
+use super::AssetsError;
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};

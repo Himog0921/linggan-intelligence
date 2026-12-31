@@ -1600,6 +1600,26 @@ async fn legacy_grouping_keeps_archive_rounds_supplements_and_unknown_history_se
     assert_eq!(active["total"], 4);
     assert_eq!(active["items"].as_array().unwrap().len(), 4);
 
+    // A second request merged into the same domain still owns just one order and lease.
+    sqlx::query(
+        "WITH merged AS (
+            INSERT INTO collection_acquisition_request
+                (request_ref,target_ref,domain_ref,observation_role,lane,purpose,requested_by)
+            VALUES ($1,$2,$3,'primary','deep_archive','合成同域合并','person')
+            RETURNING request_ref,domain_ref
+         )
+         INSERT INTO collection_work_order_domain_usage
+             (work_order_ref,request_ref,domain_ref,role,basis_kind)
+         SELECT $4,request_ref,domain_ref,'primary','merged' FROM merged",
+    )
+    .bind(Uuid::new_v4())
+    .bind(target)
+    .bind(d)
+    .bind(child)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
     let station_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO execution_station(station_ref,display_name) VALUES($1,'合成历史工位')",
@@ -1620,6 +1640,17 @@ async fn legacy_grouping_keeps_archive_rounds_supplements_and_unknown_history_se
         .execute(db.pool())
         .await
         .unwrap();
+    let child_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM collection_user_order
+         WHERE run_ref=$1 AND domain_ref=$2 AND work_order_ref=$3 AND legacy",
+    )
+    .bind(archive)
+    .bind(d)
+    .bind(child)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(child_rows, 1);
     assert_eq!(read_run(&db, archive, d).await.unwrap()["live_leases"], 1);
     sqlx::query("UPDATE collection_work_order_lease SET released_at=scope_001_now(),release_reason='completed' WHERE work_order_ref=$1")
         .bind(child)

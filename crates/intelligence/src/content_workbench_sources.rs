@@ -376,33 +376,6 @@ pub async fn validate_citation(
         issues: i.issues,
     })
 }
-pub async fn qualify_citations(
-    tx: &mut Transaction<'_, Postgres>,
-    citations: &[Citation],
-) -> Result<Vec<CitationQualification>, SourceError> {
-    let mut statuses = Vec::with_capacity(citations.len());
-    for c in citations {
-        let result = validate_citation(tx, c).await;
-        let (state, code) = match result {
-            Ok(_) => ("readable", "source_readable"),
-            Err(SourceError::Database(e)) => return Err(SourceError::Database(e)),
-            Err(e) => (
-                match e {
-                    SourceError::Changed => "changed",
-                    SourceError::Restricted => "restricted",
-                    _ => "unavailable",
-                },
-                e.code(),
-            ),
-        };
-        statuses.push(CitationQualification {
-            source_ref: c.source_ref,
-            state: state.into(),
-            code: code.into(),
-        });
-    }
-    Ok(statuses)
-}
 // Work-level reference permission permits expression study, not the reuse of
 // reader testimony. Both direct anchors and the batch reader use the request domain.
 async fn comment_in_domain(

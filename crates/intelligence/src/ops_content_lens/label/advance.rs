@@ -66,8 +66,8 @@ async fn start_audit(db: &Database, primary: Uuid) -> Result<(), FoundationError
         &json!({"primaryRunRef":primary}),
     )
     .await?;
-    let (taxonomy,metric,config,prompt,frozen,sqlx::types::Json(definition))=sqlx::query_as::<_,(Uuid,Uuid,Uuid,Uuid,Value,sqlx::types::Json<MetricDefinition>)>(
-        "SELECT r.taxonomy_ref,r.metric_ref,r.task_config_ref,r.prompt_version_ref,r.frozen_input,m.body
+    let (taxonomy,config,prompt,frozen,sqlx::types::Json(definition))=sqlx::query_as::<_,(Uuid,Uuid,Uuid,Value,sqlx::types::Json<MetricDefinition>)>(
+        "SELECT r.taxonomy_ref,r.task_config_ref,r.prompt_version_ref,r.frozen_input,m.body
          FROM linggan_ops_lens_label_run r JOIN linggan_ops_lens_definition m ON m.definition_ref=r.metric_ref
          WHERE r.run_ref=$1 FOR UPDATE OF r").bind(primary).fetch_one(&mut *command.tx).await?;
     let exists: bool = sqlx::query_scalar(
@@ -88,7 +88,6 @@ async fn start_audit(db: &Database, primary: Uuid) -> Result<(), FoundationError
     titles.truncate(definition.audit_sample_size as usize);
     let settings = Settings {
         taxonomy,
-        metric,
         config,
         prompt,
         definition,

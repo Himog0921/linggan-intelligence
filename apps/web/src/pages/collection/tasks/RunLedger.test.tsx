@@ -22,6 +22,8 @@ describe('采集单行账本的数据与操作边界', () => {
     const {container}=render(<RunLedger runs={[run]} message="空" onOpen={()=>{}}/>);
     fireEvent.click(screen.getByText('字段'));
     const panel=await screen.findByRole('group',{name:'显示字段'});
+    expect(panel.style.right).toMatch(/^\d+(?:\.\d+)?px$/);
+    expect(panel.style.maxHeight).not.toContain('NaN');
     expect(within(panel).getByRole('checkbox',{name:'任务名称'})).toBeDisabled();
     fireEvent.click(within(panel).getByRole('checkbox',{name:'累计评论'}));
     expect(container.querySelector('[data-run-row] [data-field=cumulative]')).toBeNull();

@@ -11,8 +11,6 @@ required=(
   "docs/architecture/project-architecture-atlas.html"
   "docs/architecture/state-machines.md"
   "database/README.md"
-  "references/current-v2/plugin/source/manifest.json"
-  "references/current-v2/workbench/source/src/lib/evidence/ingress/evidence-ingress.ts"
 )
 
 for path in "${required[@]}"; do

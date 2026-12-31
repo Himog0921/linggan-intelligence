@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Domain 采集链路的共用夹具。
 //!
 //! Domain 用途靠一整条链（包 → 任务 → 租约 → WorkOrder → Domain relation），少任何一环，

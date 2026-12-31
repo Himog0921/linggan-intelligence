@@ -1,11 +1,5 @@
 # 历史参考资料
 
-这里保存原始战略稿、历史 V2 合同、交付报告和代码快照。
+`strategy-originals/` 保存原始战略稿，`discussion-attachments/` 保存讨论附件。历史 V2 合同、交付报告和代码快照可从 Git 历史中的 `references/current-v2/` 查阅。
 
-## 阅读警告
-
-- 资料的原始措辞被保留，不代表当前项目已接受其中所有技术选择。
-- handoff 是某一时刻的交付记录，不是目标系统规格。
-- TypeScript/Prisma 代码是验证过的参考实现，不会直接编译进 Rust 产品。
-- `SOURCE-MANIFEST.sha256` 用于证明文件在搬运过程中未变化。
-
+资料保留原始措辞，当前技术选择以项目架构文档和实现为准。使用 `bash scripts/verify-bootstrap.sh` 可按 `SOURCE-MANIFEST.sha256` 校验现存文件。

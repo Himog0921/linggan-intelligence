@@ -7,9 +7,7 @@ mod fixture;
 mod support;
 use linggan_evidence::*;
 use linggan_storage_postgres::Database;
-use serde_json::{Value, json};
-use sqlx::Row;
-use std::path::PathBuf;
+use serde_json::json;
 use uuid::Uuid;
 
 async fn database(schema: &str) -> Database {

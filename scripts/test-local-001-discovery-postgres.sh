@@ -69,6 +69,9 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 # the exact same migration ledger rather than silently skipping them.
 export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
+export SCOPE_001_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
+cargo test -p linggan-evidence --test session_timezone_postgres --locked -- --ignored
+cargo test -p linggan-evidence --test observation_record_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test local_discovery_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test local_producer_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test content_reobservation_postgres --locked -- --ignored
