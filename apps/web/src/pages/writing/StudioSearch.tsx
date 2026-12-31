@@ -58,17 +58,17 @@ export function StudioSearch({actions, library, domain, memberRef, text, choose,
     })));
   }
   if (!tab || tab === 3) {
-    const matches = list.filter(topic => [topic.decision,topic.scene,topic.reader,topic.scope].join(' ').toLowerCase().includes(q));
-    group('选题', matches.slice(0,tab ? undefined : 4).map(topic => ({
-      title:topic.decision, sub:topic.scene, tag:'选题', icon:'write', run:() => go('pool',topic.ref),
+    const drafts = (plans.data?.items ?? []).filter(p=>p.title.toLowerCase().includes(q));
+    group('我的草稿', drafts.slice(0,5).map(p=>({
+      title:p.title || '未命名写案',sub:'个人写案',tag:'草稿',icon:'write',run:()=>void navigate(writingUrl(domain,p.plan_ref)),
     })));
-    if (tab && topics.hasNextPage) rows.push({
-      title:'更多选题', sub:'在选题池查看完整列表', tag:'选题池', icon:'stack', run:() => go('pool'),
-    });
+    if(q || tab === 3) {
+      const matches = list.filter(topic => [topic.decision,topic.scene,topic.reader,topic.scope].join(' ').toLowerCase().includes(q));
+      group('选题研究', matches.slice(0,5).map(topic => ({
+        title:topic.decision, sub:topic.scene, tag:'选题', icon:'spark', run:() => go('pool',topic.ref),
+      })));
+    }
   }
-  if (!tab || tab === 3) group(tabs[3]!, (plans.data?.items ?? []).filter(p=>p.title.toLowerCase().includes(q)).map(p=>({
-    title:p.title || '未命名写案',sub:'个人写案',tag:'打开',icon:'note',run:()=>void navigate(writingUrl(domain,p.plan_ref)),
-  })));
   const current = Math.min(index,rows.length-1);
   function run(i: number, shift: boolean) {
     const row=rows[i];

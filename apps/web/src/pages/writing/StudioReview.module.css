@@ -67,4 +67,11 @@ button.quoted13:hover,.at13:hover{color:var(--lgi-v13-green);background:var(--lg
 .form .quote{margin-bottom:calc(10 * var(--lgi-v13-unit))}
 .form .quote p{font-size:calc(14.5 * var(--lgi-v13-unit));line-height:1.72;color:var(--lgi-v13-ink);margin:var(--lgi-space-1) 0}
 .form[data-trial=true] .trial{margin:0}
+.form[data-trial=true] .trial canvas{border-radius:calc(10 * var(--lgi-v13-unit))}
+dialog[data-variant=trial] .form[data-trial=true] textarea[aria-label]{
+  font:430 calc(13.5 * var(--lgi-v13-unit))/1.8 var(--lgi-v13-font);border:0;padding:calc(9 * var(--lgi-v13-unit)) var(--lgi-space-3);
+  background:var(--lgi-v13-rail);color:var(--lgi-v13-ink-strong);box-shadow:none
+}
+.form[data-trial=true] textarea+small{display:block;line-height:1.8;margin:var(--lgi-space-2) 0 calc(13 * var(--lgi-v13-unit))}
+.form[data-trial=true] .bar{padding:0}
 @media(max-width:650px){.form[data-trial=true]{grid-template-columns:1fr}}

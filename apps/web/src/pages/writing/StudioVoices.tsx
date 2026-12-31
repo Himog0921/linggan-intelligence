@@ -111,7 +111,7 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
       </article>;
     })}
     <div className={s.bar}><MemoAction plan={plan} label="置顶评论备忘"/><button onClick={lab}>查看真实回测</button></div>
-    {editing && related && <WritingDialog variant="revise" onClose={()=>edit(undefined)} title={editing.task==='补正文'||editing.task==='补条件'?'在原段修改':editing.task}>
+    {editing && related && <WritingDialog variant={trial?'trial':'revise'} onClose={()=>edit(undefined)} title={editing.task==='补正文'||editing.task==='补条件'?'在原段修改':editing.task}>
       <div className={s.form} data-trial={trial}>
         <div>
         {trial?<small>取自你的第 {related.i+1} 段 · 可编辑</small>:<><div className={s.quote}><small>读者原话</small><p>{related.item.text}</p><small>{related.item.title}</small></div><small>{editing.task==='结尾互动'?'编辑拟问 · 确认后追加到文末':'只更新此段 · 用自己的话补充'}</small></>}

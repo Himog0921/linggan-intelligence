@@ -18,7 +18,7 @@ import { displayLimits, hasStatus, writingError } from './presentation';
 import styles from './Writing.module.css';
 
 export function WritingDialog({ title, onClose, busy = false, variant, docked, children }: {
-  title: string; onClose: () => void; variant?: 'v13' | 'versions' | 'revise'; docked?: boolean; busy?: boolean; children: ReactNode;
+  title: string; onClose: () => void; variant?: 'v13' | 'versions' | 'revise' | 'trial'; docked?: boolean; busy?: boolean; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {

@@ -125,6 +125,8 @@
 .docked .dialogBody > article{border:none;background:var(--lgi-v13-paper);border-radius:var(--lgi-v13-radius-sm);padding:var(--lgi-space-4)}
 .docked textarea {width:100%;font:inherit;border:none;border-radius:var(--lgi-v13-radius-xs);padding:var(--lgi-space-2)}
 
-.dialog[data-variant="revise"]{width:min(94vw,calc(780 * var(--lgi-v13-unit)))}
+.dialog[data-variant="trial"] .dialogBody{margin-block-start:var(--lgi-space-6)}
+.dialog[data-variant="trial"] .dismiss{height:calc(29 * var(--lgi-v13-unit))}
+.dialog[data-variant="trial"],.dialog[data-variant="revise"]{width:min(94vw,calc(780 * var(--lgi-v13-unit)))}
 .dialog[data-variant]{padding:var(--lgi-space-4) calc(22 * var(--lgi-v13-unit)) var(--lgi-space-6);max-height:88dvh}
 .dialog[data-variant] h2{font-size:calc(17 * var(--lgi-v13-unit))}
