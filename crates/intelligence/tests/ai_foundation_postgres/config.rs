@@ -429,7 +429,7 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
     )
     .await
     .unwrap();
-    for task in [TaskKey::CreatorResearch, TaskKey::CreatorAccountResearch] {
+    for task in [TaskKey::WorkComparison] {
         let original = prompt::read(&db, task).await.unwrap();
         let original_ref: Uuid =
             serde_json::from_value(original["activeVersionRef"].clone()).unwrap();
@@ -514,14 +514,7 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
             stored,
             (
                 "active".into(),
-                Some(
-                    if task == TaskKey::CreatorResearch {
-                        "creator-work-research.v1"
-                    } else {
-                        "creator-account-research.v1"
-                    }
-                    .into()
-                ),
+                Some("work-comparison.v1".into()),
                 Some(original_ref),
                 Some(skill.version_ref),
                 false

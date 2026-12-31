@@ -1256,6 +1256,10 @@
     {
       "id": "0319_writing_plan_visibility",
       "sha256": "89823675a340a36ceb52686cd6ab131adc029eaada9e762591c6fae92196e24d"
+    },
+    {
+      "id": "0320_retire_creator_research",
+      "sha256": "4a92069b4b16df0683ec2a974bbf07ca44095d61ecaf95ddb96efe5b37340222"
     }
   ],
   "fixtures": {
@@ -1555,7 +1559,8 @@
         "0316_hot_table_read_indexes",
         "0317_optimize_collection_summary_views",
         "0318_fix_collection_user_order_dedup",
-        "0319_writing_plan_visibility"
+        "0319_writing_plan_visibility",
+        "0320_retire_creator_research"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1821,7 +1826,8 @@
         "0316_hot_table_read_indexes",
         "0317_optimize_collection_summary_views",
         "0318_fix_collection_user_order_dedup",
-        "0319_writing_plan_visibility"
+        "0319_writing_plan_visibility",
+        "0320_retire_creator_research"
       ]
     }
   }

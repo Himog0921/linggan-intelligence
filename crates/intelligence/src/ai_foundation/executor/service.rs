@@ -16,8 +16,6 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 use uuid::Uuid;
-mod creator_account_research;
-mod creator_research;
 mod insights_research;
 mod operating_direction;
 mod ops_title_label;
@@ -219,9 +217,6 @@ async fn fill_slots(
                 }
                 TaskKey::OpsTitleLabel => {
                     ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::CreatorAccountResearch | TaskKey::CreatorResearch => {
-                    creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 _ => Err(ExecutorError::Invalid),
             }

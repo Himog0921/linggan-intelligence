@@ -146,8 +146,6 @@
     "linggan-intelligence|crates/intelligence/src/ai_foundation/content_understanding/deep_v2.rs|clippy::too_many_lines|admit": 1,
     "linggan-intelligence|crates/intelligence/src/ai_foundation/content_understanding/generate_deep.rs|clippy::too_many_lines|generate_deep": 1,
     "linggan-intelligence|crates/intelligence/src/ai_foundation/content_understanding/source.rs|clippy::too_many_lines|from_dossier": 1,
-    "linggan-intelligence|crates/intelligence/src/ai_foundation/creator_account_input.rs|clippy::collapsible_if|prepare": 1,
-    "linggan-intelligence|crates/intelligence/src/ai_foundation/creator_account_input.rs|clippy::question_mark|validate": 1,
     "linggan-intelligence|crates/intelligence/src/ai_foundation/executor/ocr_recognition.rs|clippy::too_many_lines|prepare": 1,
     "linggan-intelligence|crates/intelligence/src/ai_foundation/executor/ocr_recognition.rs|clippy::too_many_lines|settle": 1,
     "linggan-intelligence|crates/intelligence/src/ai_foundation/executor/probe.rs|clippy::too_many_lines|prepare": 1,

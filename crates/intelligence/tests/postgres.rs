@@ -95,10 +95,6 @@ mod content_workbench_recovery_postgres;
 mod content_workbench_sources_postgres;
 #[path = "creation_assets_postgres.rs"]
 mod creation_assets_postgres;
-#[path = "creator_discovery_input_postgres.rs"]
-mod creator_discovery_input_postgres;
-#[path = "creator_research_executor_postgres.rs"]
-mod creator_research_executor_postgres;
 #[path = "insights_comments_postgres.rs"]
 mod insights_comments_postgres;
 #[path = "insights_direct_research_append_postgres.rs"]
@@ -123,8 +119,6 @@ mod ops_ledger_import_postgres;
 mod ops_ledger_read_postgres;
 #[path = "ops_overview_postgres.rs"]
 mod ops_overview_postgres;
-#[path = "research_transport_postgres.rs"]
-mod research_transport_postgres;
 #[path = "target_inspection_postgres.rs"]
 mod target_inspection_postgres;
 #[path = "topic_map_postgres.rs"]
@@ -135,5 +129,3 @@ mod topic_map_search_postgres;
 mod topic_research_executor_postgres;
 #[path = "topic_workspace_postgres.rs"]
 mod topic_workspace_postgres;
-#[path = "unified_research_real_notes.rs"]
-mod unified_research_real_notes;

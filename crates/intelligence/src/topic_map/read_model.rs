@@ -653,10 +653,6 @@ fn additive_facts(table: &str) -> bool {
             | "linggan_content_understanding_offline_recovery"
             | "linggan_comment_research_request"
             | "linggan_comment_research_result"
-            | "linggan_creator_account_research_request"
-            | "linggan_creator_account_research_result"
-            | "linggan_creator_research_request"
-            | "linggan_creator_research_result"
             | "linggan_historical_image_inventory"
             | "linggan_material_media_origin"
             | "linggan_material_media_candidate"
@@ -730,12 +726,8 @@ const SOURCE_TABLES: &[&str] = &[
     "collection_admission_decision",
     "plugin_installation",
     "linggan_ai_task_config",
-    "linggan_creator_account_research_request",
-    "linggan_creator_account_research_result",
     "linggan_creator_author_override",
     "linggan_creator_discovery_threshold",
-    "linggan_creator_research_request",
-    "linggan_creator_research_result",
     "linggan_creator_work_override",
     "linggan_model_workspace",
     "linggan_model_config",

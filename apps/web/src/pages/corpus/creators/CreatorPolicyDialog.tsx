@@ -2,7 +2,6 @@ import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { ModalDialog } from '../../../corpus/ModalDialog';
-import { AiBusinessStatus } from '../../settings/AiBusinessStatus';
 import { feedbackForError, type Feedback } from './creatorsFeedback';
 import type { CreatorPolicy } from './creatorsTypes';
 import { FeedbackLine } from './FeedbackLine';
@@ -81,7 +80,6 @@ export function CreatorPolicyDialog({ domain, policy, domainActive, onSaved, onC
             </label>
             <p className={styles.help}>仅重算已有材料的表现，不启动采集或模型。</p>
           </section>
-          <AiBusinessStatus taskKey="creator_research" /><AiBusinessStatus taskKey="creator_account_research" />
         </div>
         <footer className={styles.foot}>
           <div className={styles.footNote}>

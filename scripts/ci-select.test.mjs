@@ -423,7 +423,7 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const readonly = runner.split('if [[ "${1:-}" == "--ai-readonly" ]]; then')[1]?.split('\n  fi')[0];
   assert.ok(readonly, 'inspect the actual Delivery mode');
-  assert.match(readonly, /cargo_proof -p linggan-intelligence --test postgres --locked -- creator_discovery_input_postgres:: /);
+  assert.match(readonly, /cargo_proof -p linggan-intelligence --test postgres --locked -- topic_map_postgres:: /);
   assert.match(readonly, /cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: /);
   assert.match(readonly, /export CREATOR_PROOF_NODE=/);
   assert.match(runner, /source scripts\/cargo-proof\.sh/);

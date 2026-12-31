@@ -2,8 +2,6 @@ import { useState } from 'react';
 import { humanMoment } from '../../../shared/formatting';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { Cover } from './Media';
-import { CreatorWorkResearch } from './CreatorWorkResearch';
-import { CreatorAccountResearch } from './CreatorAccountResearch';
 import { ExpandableText, JudgmentBlock, Quote } from './JudgmentBlock';
 import {
   acquisitionText,
@@ -200,9 +198,6 @@ export function OverviewPanel({ ctx }: { ctx: PanelContext }) {
       <section aria-label="样本内倾向">
         <div className={styles.sectionHead}>
           <h3>样本内倾向</h3>
-          {item.authorExternalId ? (
-            <CreatorAccountResearch domain={data.domain.domainRef} platform={ctx.query.platform} author={item.authorExternalId} disabled={!ctx.writable} />
-          ) : null}
         </div>
         <LeadJudgment ctx={ctx} />
       </section>
@@ -394,7 +389,6 @@ export function EvidencePanel({
                 <a href={evidenceLink(link, item.creatorKey, work.workRef)} data-return-key={item.creatorKey}>
                   打开原作品 →
                 </a>
-                <CreatorWorkResearch domain={ctx.data.domain.domainRef} work={work.workRef} disabled={!ctx.writable} />
               </div>
               {statusVisible ? <AnalysisLine analysis={work.analysis} value={work.relevance} /> : null}
               <p className={styles.workProvenance}>{workAttention(work.analysis)}</p>

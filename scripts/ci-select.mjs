@@ -162,8 +162,6 @@ paths.web_real_chain = [
   'apps/web/src/pages/corpus/comments/CommentResearch.tsx',
   'apps/web/src/pages/corpus/comments/CommentResearchSelection.tsx',
   'apps/web/src/pages/corpus/comments/ResearchDashboard.tsx',
-  'apps/web/src/pages/corpus/creators/CreatorWorkResearch.tsx',
-  'apps/web/src/pages/corpus/creators/CreatorAccountResearch.tsx',
   'apps/web/src/pages/topics/TopicResearchFlow.tsx',
   'apps/web/src/pages/topics/OperatingDirections.tsx',
   'apps/web/src/pages/topics/DirectionGeneration.tsx',

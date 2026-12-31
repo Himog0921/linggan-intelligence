@@ -13,9 +13,6 @@ mod domain_fixture;
 #[allow(dead_code)]
 #[path = "support/collection_station.rs"]
 mod collection_station;
-#[allow(dead_code)]
-#[path = "support/creator_research_fixture.rs"]
-mod creator_research_fixture;
 
 #[path = "collection_control_postgres.rs"]
 mod collection_control_postgres;

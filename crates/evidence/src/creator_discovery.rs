@@ -632,12 +632,32 @@ async fn load_materials_scoped_in(
     let keyword_rows = if qualification_only || refs.is_empty() {
         Vec::new()
     } else {
-        sqlx::query("SELECT finding.content_public_ref,target.display_name AS keyword,(extract(epoch FROM min(package.accepted_at))*1000)::bigint AS discovered_ms,to_char(min(package.accepted_at) AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS discovered_date,linggan_human_moment(min(package.accepted_at)) AS discovered_display FROM collection_work_order work_order JOIN collection_work_order_lease lease USING(work_order_ref) JOIN collection_work_order_lease_task lease_task USING(lease_ref) JOIN linggan_runtime_capture_package package ON package.task_id=lease_task.task_id JOIN linggan_runtime_submission_receipt receipt USING(package_ref) JOIN linggan_material_discovery_finding finding USING(package_ref) JOIN collection_work_order_domain_usage work_usage USING(work_order_ref) JOIN collection_observation_target target ON target.target_ref=work_order.target_ref AND target.target_kind='keyword' AND target.purpose_kind='long_term' WHERE work_usage.domain_ref=$1 AND finding.content_public_ref=ANY($2) AND finding.discovery_kind='discovery_search' AND receipt.material_admission='ACCEPTED' AND package.accepted_at<=$3::timestamptz GROUP BY 1,2")
+        sqlx::query("SAVEPOINT creator_keyword_lookup")
+            .execute(&mut **tx)
+            .await?;
+        let kw_result = sqlx::query("SELECT finding.content_public_ref,target.display_name AS keyword,(extract(epoch FROM min(package.accepted_at))*1000)::bigint AS discovered_ms,to_char(min(package.accepted_at) AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS discovered_date,linggan_human_moment(min(package.accepted_at)) AS discovered_display FROM collection_work_order work_order JOIN collection_work_order_lease lease USING(work_order_ref) JOIN collection_work_order_lease_task lease_task USING(lease_ref) JOIN linggan_runtime_capture_package package ON package.task_id=lease_task.task_id JOIN linggan_runtime_submission_receipt receipt USING(package_ref) JOIN linggan_material_discovery_finding finding USING(package_ref) JOIN collection_work_order_domain_usage work_usage USING(work_order_ref) JOIN collection_observation_target target ON target.target_ref=work_order.target_ref AND target.target_kind='keyword' AND target.purpose_kind='long_term' WHERE work_usage.domain_ref=$1 AND finding.content_public_ref=ANY($2) AND finding.discovery_kind='discovery_search' AND receipt.material_admission='ACCEPTED' AND package.accepted_at<=$3::timestamptz GROUP BY 1,2")
             .bind(q.domain)
             .bind(&refs)
             .bind(&as_of)
             .fetch_all(&mut **tx)
-            .await?
+            .await;
+        match kw_result {
+            Ok(rows) => {
+                sqlx::query("RELEASE SAVEPOINT creator_keyword_lookup")
+                    .execute(&mut **tx)
+                    .await?;
+                rows
+            }
+            Err(_) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT creator_keyword_lookup")
+                    .execute(&mut **tx)
+                    .await?;
+                sqlx::query("RELEASE SAVEPOINT creator_keyword_lookup")
+                    .execute(&mut **tx)
+                    .await?;
+                Vec::new()
+            }
+        }
     };
     let mut work_discovery: HashMap<Uuid, WorkDiscovery> = rows
         .iter()
@@ -704,12 +724,6 @@ async fn load_materials_scoped_in(
         .into_iter()
         .map(|r| (r.get("work_public_ref"), r))
         .collect();
-    let research=sqlx::query("SELECT DISTINCT ON(r.work_ref) r.work_ref,r.input_fingerprint,c.state,c.failure_code,result.result,result.created_at::text AS result_at,linggan_human_moment(result.created_at) AS result_at_display FROM linggan_creator_research_request r JOIN linggan_ai_batch_item i USING(batch_ref) JOIN linggan_ai_batch_item_control c USING(item_ref) LEFT JOIN linggan_creator_research_result result ON result.request_ref=r.request_ref AND result.created_at<=$3::timestamptz WHERE r.domain_ref=$1 AND r.work_ref=ANY($2) AND r.created_at<=$3::timestamptz ORDER BY r.work_ref,r.created_at DESC,r.request_ref DESC")
-        .bind(q.domain).bind(&refs).bind(&as_of).fetch_all(&mut **tx).await?;
-    let research: HashMap<Uuid, _> = research
-        .into_iter()
-        .map(|r| (r.get("work_ref"), r))
-        .collect();
     // The complete latest profile still determines each work's follower count.
     // Apply the original cutoff and tie-breakers only to the requested authors.
     let authors = qualification_only.then(|| {
@@ -765,8 +779,8 @@ async fn load_materials_scoped_in(
         .into_iter()
         .map(|r| (r.get("identity_key"), r.get("observation")))
         .collect();
-    let focus_rows=sqlx::query("WITH latest AS (SELECT DISTINCT ON(author_external_id) * FROM linggan_creator_account_research_request WHERE domain_ref=$1 AND platform=$2 AND created_at<=$3::timestamptz ORDER BY author_external_id,created_at DESC,request_ref DESC), manual AS (SELECT author_external_id,manual_overrides FROM linggan_creator_author_override WHERE domain_ref=$1 AND platform=$2) SELECT COALESCE(r.author_external_id,m.author_external_id) AS author_external_id,result.result AS result_json,COALESCE(m.manual_overrides,'{}'::jsonb) AS manual_overrides,r.input_fingerprint AS result_fingerprint,COALESCE(c.state,'unattempted') AS job_state,result.created_at::text AS result_at,linggan_human_moment(result.created_at) AS result_at_display,c.failure_code AS last_error_code,COALESCE(r.work_refs,'{}'::uuid[]) AS work_refs FROM latest r FULL JOIN manual m USING(author_external_id) LEFT JOIN linggan_ai_batch_item item ON item.batch_ref=r.batch_ref LEFT JOIN linggan_ai_batch_item_control c USING(item_ref) LEFT JOIN linggan_creator_account_research_result result ON result.request_ref=r.request_ref AND result.created_at<=$3::timestamptz")
-        .bind(q.domain).bind(&q.platform).bind(&as_of).fetch_all(&mut **tx).await?;
+    let focus_rows=sqlx::query("SELECT author_external_id,COALESCE(manual_overrides,'{}'::jsonb) AS manual_overrides FROM linggan_creator_author_override WHERE domain_ref=$1 AND platform=$2")
+        .bind(q.domain).bind(&q.platform).fetch_all(&mut **tx).await?;
     let focus_rows: HashMap<
         String,
         (
@@ -785,15 +799,14 @@ async fn load_materials_scoped_in(
             (
                 r.get("author_external_id"),
                 (
-                    r.get::<Option<Value>, _>("result_json")
-                        .unwrap_or(Value::Null),
+                    Value::Null,
                     r.get("manual_overrides"),
-                    r.get("result_fingerprint"),
-                    r.get("job_state"),
-                    r.get("last_error_code"),
-                    r.get("result_at"),
-                    r.get("result_at_display"),
-                    r.get("work_refs"),
+                    None,
+                    "unattempted".to_string(),
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
                 ),
             )
         })
@@ -816,7 +829,6 @@ async fn load_materials_scoped_in(
                 deferred.is_none()
                     || (q.search_mode == "work" && q.query.is_some())
                     || analyses.contains_key(&current.public_ref)
-                    || research.contains_key(&current.public_ref)
                     || current
                         .author_external_id
                         .as_ref()
@@ -896,27 +908,15 @@ async fn load_materials_scoped_in(
                     &dossier_coverage,
                 )
             };
-            let mut result = json!({});
+            let result = json!({});
             let mut manual = json!({});
-            let mut state = "not_analyzed".to_string();
-            let mut analysis_origin: Option<&str> = None;
-            let mut error_code: Option<String> = None;
-            let mut result_at: Option<String> = None;
-            let mut result_at_display: Option<String> = None;
+            let state = "not_analyzed".to_string();
+            let analysis_origin: Option<&str> = None;
+            let error_code: Option<String> = None;
+            let result_at: Option<String> = None;
+            let result_at_display: Option<String> = None;
             if let Some(a) = analyses.get(&c.public_ref) {
                 manual = a.get("manual_overrides");
-            }
-            if let Some(a) = research.get(&c.public_ref)
-                && a.get::<String, _>("input_fingerprint") == fingerprint
-            {
-                analysis_origin = Some("creator_research");
-                state = a.get("state");
-                error_code = a.get("failure_code");
-                result = a
-                    .get::<Option<Value>, _>("result")
-                    .unwrap_or_else(|| json!({}));
-                result_at = a.get("result_at");
-                result_at_display = a.get("result_at_display");
             }
             let allowed: HashSet<String> =
                 fragments.iter().map(|f| f.fragment_id.clone()).collect();

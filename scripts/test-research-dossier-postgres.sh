@@ -113,8 +113,7 @@ if [[ "${1:-}" == "--comment-context" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "--creator-input" ]]; then
-  CREATOR_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- creator_discovery_input_postgres:: --ignored --nocapture
-  echo "Creator research canonical dossier input proof passed"
+  echo "creator_research has been retired in 0320_retire_creator_research"
   exit 0
 fi
 if [[ "${1:-}" == "--target-inspection" ]]; then
@@ -130,7 +129,6 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   export LINGGAN_PI_NODE="$(command -v node)"
   if [[ "${1:-}" == "--topic-executor" ]]; then
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- topic_research_executor_postgres:: --ignored --nocapture
-    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- research_transport_postgres:: --ignored --nocapture
     cargo_proof -p linggan-intelligence --lib --locked ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact --nocapture
     cargo_proof -p linggan-api --bin linggan-api --locked local_web::research_browser_tests::legacy_research_writes_are_unroutable -- --exact --nocapture
     echo "Topic research executor proof passed"
@@ -143,8 +141,7 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
     exit 0
   fi
   if [[ "${1:-}" == "--creator-executor" ]]; then
-    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- creator_research_executor_postgres:: --ignored --nocapture
-    echo "Creator research executor proof passed"
+    echo "creator_research has been retired in 0320_retire_creator_research"
     exit 0
   fi
   if [[ "${1:-}" == "--research-methods" ]]; then
@@ -161,7 +158,6 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   if [[ "${1:-}" == "--ai-readonly" ]]; then
     export CREATOR_PROOF_NODE="$(command -v node)"
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- topic_map_postgres:: --ignored --nocapture
-    cargo_proof -p linggan-intelligence --test postgres --locked -- creator_discovery_input_postgres:: --ignored --nocapture
     cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: --locked -- --ignored --nocapture
     cargo_proof -p linggan-intelligence --lib topic_map::page_snapshot::tests:: --locked -- --ignored --nocapture
     echo "Canonical creator input and frozen Topic Map source/read qualification proofs passed"
@@ -207,12 +203,12 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   fi
   if [[ "${1:-}" == "--ai-ledger" || "${1:-}" == "--ai-compatibility" ]]; then
     export CREATOR_PROOF_NODE="$(command -v node)"
-    ledger_consumers=(creator_discovery_input_postgres content_workbench_ai_postgres comment_study_start_postgres)
+    ledger_consumers=(content_workbench_ai_postgres comment_study_start_postgres)
     if [[ $# -gt 1 ]]; then
       ledger_consumers=()
       for ledger_selection in "${@:2}"; do
         case "$ledger_selection" in
-          creator_discovery_input_postgres|content_workbench_ai_postgres|comment_study_start_postgres) ledger_consumers+=("$ledger_selection") ;;
+          content_workbench_ai_postgres|comment_study_start_postgres) ledger_consumers+=("$ledger_selection") ;;
           *) echo "unsupported AI ledger consumer proof" >&2; exit 1 ;;
         esac
       done
@@ -272,7 +268,5 @@ fi
 cargo_proof -p linggan-evidence --test postgres --locked -- research_dossier_postgres:: --ignored --nocapture
 cargo_proof -p linggan-evidence --test postgres --locked -- creator_discovery_postgres:: --ignored --nocapture
 cargo_proof -p linggan-intelligence --test postgres --locked -- comment_study_start_postgres:: --ignored --nocapture
-export CREATOR_PROOF_NODE="$(command -v node)"
-cargo_proof -p linggan-intelligence --test postgres --locked -- creator_discovery_input_postgres:: --ignored --nocapture
 cargo_proof -p linggan-api --bin linggan-api dossier_http_ --locked -- --ignored --nocapture
 echo "RESEARCH-DOSSIER-V2 PostgreSQL proof passed"

@@ -21,8 +21,6 @@ WITH requested AS MATERIALIZED (
  UNION ALL SELECT u.content_public_ref,s.created_at FROM linggan_material_reading_selection s JOIN linggan_material_unit u USING(unit_ref)
  UNION ALL SELECT u.content_public_ref,r.created_at FROM linggan_material_reading r JOIN linggan_material_unit u USING(unit_ref)
  UNION ALL SELECT work_public_ref,created_at FROM linggan_topic_map_breakout
- UNION ALL SELECT work_ref,created_at FROM linggan_creator_research_request
- UNION ALL SELECT r.work_ref,s.created_at FROM linggan_creator_research_result s JOIN linggan_creator_research_request r USING(request_ref)
  UNION ALL SELECT work_ref,created_at FROM linggan_content_understanding_saved_core
  UNION ALL SELECT work_ref,CASE WHEN pg_input_is_valid(input_manifest#>>'{snapshot,materialAsOf}','timestamptz')
    THEN (input_manifest#>>'{snapshot,materialAsOf}')::timestamptz END FROM linggan_content_understanding_request
@@ -51,6 +49,5 @@ SELECT n,to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
  to_char(greatest(shared_floor,local_floor) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 FROM boundaries
 WHERE n IS NOT NULL AND at_time<=scope_001_now()
- AND NOT EXISTS(SELECT FROM linggan_creator_account_research_request WHERE domain_ref=ANY($4))
  AND NOT EXISTS(SELECT FROM linggan_creator_author_override WHERE domain_ref=ANY($4))
 ORDER BY n
