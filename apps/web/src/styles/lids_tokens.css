@@ -1,6 +1,5 @@
-/* 创作工作台作用域：只在 .gm-studio 内把焦点色与 info 色换成 demo 的墨黑，写稿区的警告圆点用更深的警告色；全站值不变。 */
+/* 创作工作台作用域：只在 .gm-studio 内把焦点色与 info 色换成 demo 的墨黑；全站值不变。 */
 .gm-studio{--lgi-focus:var(--lgi-studio-focus);--lgi-info:var(--lgi-studio-info)}
-.gm-studio .write{--lgi-warning-dot:var(--lgi-warning)}
 
 [data-theme="linggan-intelligence"] {
   /* 个人创作 V13，限定写作页面使用 */

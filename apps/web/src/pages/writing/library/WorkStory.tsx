@@ -12,6 +12,7 @@ import { selectedClip } from './workClips';
 import s from './Library.module.css';
 
 export function Handle({ item, insert }: { item: LibraryItem; insert: () => void }) {
+  if (item.referenceOnly) return null;
   return <button type="button" className={s.handle} draggable aria-label="拖入正文或点击插入"
     title="拖入正文或点击插入" onDragStart={event => {
       event.dataTransfer.setData(LIBRARY_MIME, item.id);

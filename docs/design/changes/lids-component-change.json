@@ -1,11 +1,11 @@
 {
   "kind": "implementation_fix",
-  "reason": "将已退役机会卡的组件使用方改为每日发现，并登记共享标题检索。",
-  "authorization": "洞察 V1.2 第一阶段 F16、F19",
+  "reason": "旧写稿页下线，登记新版创作页使用的共享操作、检索框与图标，统一运营导航。",
+  "authorization": "用户确认运营页头统一、历史编辑和发布登记迁入新版",
   "componentFingerprints": {
-    "C09": "df894bd4efee65e478751de35b89e1313a6b176d616b8d3bd1ecfc8ce9f28fe4",
-    "C16": "7a3bb74083e6139ede4844a5e6353e6636feda834933890facef4206b2986a26",
-    "ICON-B-001": "e2621374db121463c66610bbbdc5cd81f14f8856e2ecc95876b7d9495de9e1b4",
+    "C09": "80d3314ab9874be4a0213dc9951c6dfb386d53820915422d8282c2856de89a63",
+    "C16": "a5ddb7de1c539bc4daa821f7cac7e3d906dbe14671e2f40cc8568329b46200b7",
+    "ICON-B-001": "3559296c0f257a55dad6a3dacc634bfc4a76d50ce59fbf7027e7d952cc450c80",
     "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",
     "C17": "e5474b9398e3a9b816b4837e7c5c351f25c59569df3b33d61912b9b17fc28302",
     "C42": "59267d41aaf2b6adabfe34d78251e68ed269d956c822e080f17003e2449bedb1",

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "4e12768ef42fe5cdc5ce78f9151b31b2cdb17c92f6c9ac8b4bba1cc7c13fc933",
+  "fingerprint": "d23f6b6f1527f77ceea6be18f515aaab3e788116959862ff563d51a69aef8bcc",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -215,7 +215,7 @@
     },
     {
       "path": "apps/web/src/app/AppShell.tsx",
-      "sha256": "57c2e20d07e149c9ea2d89de89f7c759d06f3152fd6d407fc8ec8ce7d3298fe4"
+      "sha256": "5c85f4b6596fafd573fc0468ed671fac68a2c0a8be78785f27405ac47116c485"
     },
     {
       "path": "apps/web/src/app/ContextTexture.module.css",
@@ -395,7 +395,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "9a6de483b0b2d35677d6ce38957acd52bd41519e129323327b0cc1667002585f"
+      "sha256": "80a1195aa578c682551585abc172afa6ea5e35887b616bdb3fb7eca89f34244d"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
@@ -502,28 +502,68 @@
       "sha256": "87f21202ea7e1366866a09c2f966549de95660c47a93c21b3a69821b7fb69875"
     },
     {
-      "path": "apps/web/src/pages/workbench/ImagePages.module.css",
-      "sha256": "a7bf66e2d3fba95a2abee7cc955645fb570cf28481953a17da0721d13b378e3e"
+      "path": "apps/web/src/pages/writing/CreationList.tsx",
+      "sha256": "22b01d8a9c40103b44dec84bb834b5916b50dc1714d91388b2b98548fb501f05"
     },
     {
-      "path": "apps/web/src/pages/workbench/ImagePages.tsx",
-      "sha256": "27d62522c74c5cfbcd0301e042eec7bee8fdc116318f47e831985a368dd7bd62"
+      "path": "apps/web/src/pages/writing/HistoryDelivery.tsx",
+      "sha256": "d640a8c96d6aabb04a6fec70874cd465cca3fb51e86f2bb27acea8cf5ae3d6ac"
     },
     {
-      "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "6ca9b94fbcd4700524d420861f91caf7d5dbe1e592950c5dbfde4c7aa6ab2d23"
+      "path": "apps/web/src/pages/writing/HistoryEditor.tsx",
+      "sha256": "77b1e9d6fa97d357753418edbb9369666e4ac3d43ff12fb7691cd4d816aa726b"
     },
     {
-      "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "fc44a0dd744b2f980b77a438f18fec361fbc2f035828635aedb72e19fb9ed80a"
+      "path": "apps/web/src/pages/writing/HubDrafts.module.css",
+      "sha256": "6def6d0293ef45bca076372531165b40c5680baebdfceeea5a55c91183261790"
     },
     {
-      "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
-      "sha256": "dbe85cdaec41c1c8cc11e03cdb88322575e50852662f91d2db97413870168eb2"
+      "path": "apps/web/src/pages/writing/HubDrafts.tsx",
+      "sha256": "f3430736aebe4341925bd4bbab618a6c8a70a4ead2e3a86a04c2cfb40f94ab68"
     },
     {
-      "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "73ea8600525f02c0b677e134d0d9b4c1a8938107699fdfe76c96f2ca04a76f45"
+      "path": "apps/web/src/pages/writing/HubTopics.tsx",
+      "sha256": "afb116e0ed5ec7e0ab143c820681095fa7f62153facacafc5ae37c60a29394c6"
+    },
+    {
+      "path": "apps/web/src/pages/writing/StudioDesk.module.css",
+      "sha256": "34ba4c2dc8f8fe5b00530232a123110f505e5c2e2ec65024d62e7d3fd761e8dc"
+    },
+    {
+      "path": "apps/web/src/pages/writing/StudioDesk.tsx",
+      "sha256": "801e58cf51d89f083b67c92eb126a2fd486e5eb54c19f70e6bf1ecf3ade4658a"
+    },
+    {
+      "path": "apps/web/src/pages/writing/StudioTitles.tsx",
+      "sha256": "df610b1debf4c1139bf2fe9a8844a28e59e9fca2bd4be3433bc35658fb98fee9"
+    },
+    {
+      "path": "apps/web/src/pages/writing/WritingEditor.tsx",
+      "sha256": "0e0b26bfa83e84d447f0b6c200e6f72c430f1a21afe3430d8f52594cef36b73a"
+    },
+    {
+      "path": "apps/web/src/pages/writing/WritingHub.module.css",
+      "sha256": "08577e3750a2cb3f6bd6b4680e75c906d314cb8080adf1dcc6d8cfc39ad0dc94"
+    },
+    {
+      "path": "apps/web/src/pages/writing/WritingHub.tsx",
+      "sha256": "fa5a99b777a8b16fb59dea7c29da65032bb4124a9eac34fff9923437bcbb74fa"
+    },
+    {
+      "path": "apps/web/src/pages/writing/WritingPage.tsx",
+      "sha256": "cb2bef66bb93aa99667d3aee44d4a579effd327edde7d7f54fee7e042f456054"
+    },
+    {
+      "path": "apps/web/src/pages/writing/editions/Editions.module.css",
+      "sha256": "0ee7e76d1aa2cd3a35ec67be62ce83e9dfabae2fcfbe50c6369112d1f59db2a6"
+    },
+    {
+      "path": "apps/web/src/pages/writing/library/Feed.tsx",
+      "sha256": "5af413886809814a020ae016b7633ca7f5647d71b476a1a0d3e296df70162ba0"
+    },
+    {
+      "path": "apps/web/src/pages/writing/library/WritingLibrary.tsx",
+      "sha256": "0e75c9e97e5b02f79657039c5270eed30ce9374753b55eb981b771a23a15824a"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
@@ -659,7 +699,7 @@
     },
     {
       "path": "apps/web/src/styles/shell.css",
-      "sha256": "81c73150bb0507886bc5ccf9f8b5fadac94ea087a5055155d9f99ba48bdbaf66"
+      "sha256": "cedaeed1e42dc783fb5c90efebad79b3eb11182dc69e2d06dca561762b5c37cb"
     },
     {
       "path": "apps/web/src/styles/typography-controls.css",
@@ -671,11 +711,11 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "0241fa28db321bc9c42c594c9154a708eba8d10d96c7af7d834dc74398fdf677"
+      "sha256": "f84ccce72209ccddd8ac3699b2828390a78ee14548353b4b9de26a2afb46b957"
     },
     {
       "path": "docs/design/lids/catalog-source.json",
-      "sha256": "ef4993d4f40a439a8bccc936f0858577a2390e5e11af447d4a2650d8172086de"
+      "sha256": "aeea6d772e3f5b9d36865963059be7522723d95273912267cdfdb90b8b10cf8d"
     },
     {
       "path": "docs/design/lids/color.json",
@@ -683,7 +723,7 @@
     },
     {
       "path": "docs/design/lids/component-contracts.json",
-      "sha256": "68c1f367139f257f5274e85f803e4ccb4121edf04c1ff426389f4d736ed4fe51"
+      "sha256": "b0fe5da5ce5c3c4293f4c5947215aba9b51555547c511164ef8f516c417cb8bc"
     },
     {
       "path": "docs/design/lids/component-reuse.json",

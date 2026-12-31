@@ -212,6 +212,7 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
     error: readerError || personalError, accounts, account, setAccount, workspace, assets,
     bookmarks, readers, found, search: found.search,
     topic: draft && [draft.title, readableParagraphs(draft)[0]?.text].filter(Boolean).join(' '),
+    draftLines: draft ? [draft.title,...readableParagraphs(draft).map(p=>p.text)] : [],
     full: !!draft && draft.document.materials.length >= 64, feed, openFeed, history, openHistory, bookmark,
     pocket, openReaders,
     replacements: history.replacements,

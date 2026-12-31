@@ -8,6 +8,8 @@ import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { LoadingState } from '../../shared/LoadingState';
 import { WritingHub } from './WritingHub';
+import { HistoryEditor } from './HistoryEditor';
+import { nav, pages } from './hubData';
 import { CreationList } from './CreationList';
 import { rememberEditor } from './creationRows';
 import { domains } from '../insights/api';
@@ -20,6 +22,7 @@ import styles from './Writing.module.css';
 export function WritingPage({ memberRef, role }: { memberRef: string; role: string }) {
   const [params] = useSearchParams();
   const id = params.get('plan');
+  const work = params.get('work');
   const navigate = useNavigate();
   const scope = useQuery({ queryKey: ['writing', memberRef, 'domains'], queryFn: ({ signal }) => domains(signal), gcTime: 0 });
   const domain = params.get('domain') || scope.data?.selected || '';
@@ -28,19 +31,24 @@ export function WritingPage({ memberRef, role }: { memberRef: string; role: stri
   const history = params.get('hub') === 'history';
   useEffect(() => {
     if (id) document.title = '个人写案 · 灵感';
+    else if (work) document.title = '历史稿件编辑 · 灵感';
     else if (history) document.title = '历史稿件与已发布 · 灵感';
     else if (!allowed) document.title = '我的创作 · 灵感';
-  }, [id, history, allowed]);
-  if (scope.isPending) return <LoadingState phase="initial" subject="可见领域" />;
+  }, [id, work, history, allowed]);
+  if ((id || work) && scope.isPending) return <LoadingState phase="initial" subject="可见领域" />;
   if (id && allowed) return <main aria-label="个人写作">
     <PlanEntry key={`${memberRef}:${domain}:${id}`} memberRef={memberRef} role={role} domain={domain} id={id} />
   </main>;
-  if (allowed && !history) return <WritingHub key={domain} scope={{ memberRef, domain }} choices={choices} />;
-  return <OpsFrame section="creation" domain={domain} creationPageKey="writing" restricted={role !== 'admin'} page={id ? '写案' : undefined}
+  if (work && allowed) return <HistoryEditor key={memberRef+':'+domain+':'+work}
+    memberRef={memberRef} role={role} domain={domain} workId={work} />;
+  const tab = pages.find(page => page === params.get('hub'));
+  const subpage = history ? '历史稿件与已发布' : tab && tab !== 'home' && tab !== 'pool' ? nav[tab] : undefined;
+  return <OpsFrame section="creation" domain={domain} creationPageKey={tab === 'pool' ? 'pool' : 'writing'} restricted={role !== 'admin'} page={id ? '写案' : subpage}
     scope={<OpsScopePicker creation options={choices.map(({ ref, name }) => ({ domainRef: ref, name }))} value={domain}
       loading={scope.isPending} failed={scope.isError} onChange={next => { if (next !== domain) void navigate(writingUrl(next)); }} />}>
+    {allowed && !history ? <WritingHub key={domain} scope={{ memberRef, domain }} /> :
     <main className={styles.main} aria-label="个人写作">
-      {scope.isError ? <InlineNotice tone="error"
+      {scope.isPending ? <LoadingState phase="initial" subject="可见领域" /> : scope.isError ? <InlineNotice tone="error"
         action={hasStatus(scope.error, 401) ? <Link to="/login">重新登录</Link> : <ActionButton onClick={() => void scope.refetch()}>重试</ActionButton>}>
         {writingError(scope.error)}
       </InlineNotice> : !allowed ? <>
@@ -49,7 +57,7 @@ export function WritingPage({ memberRef, role }: { memberRef: string; role: stri
           <EmptyState title="暂无可见领域">请联系管理员核对可见范围。</EmptyState>}
       </> :
         <CreationHome role={role} key={`${memberRef}:${domain}`} memberRef={memberRef} domain={domain} />}
-    </main>
+    </main>}
   </OpsFrame>;
 }
 

@@ -121,7 +121,6 @@ footer:hover .keys,.keys:focus-within{opacity:1}
 .sideHeader .group{gap:calc(3 * var(--lgi-v13-unit))}
 .tray h2{font-size:calc(14 * var(--lgi-v13-unit));font-weight:650;margin:0}
 .tray p,.tray small{color:var(--lgi-v13-muted)}
-.canvas :global(.gm-studio .desk){height:calc(100dvh - calc(110 * var(--lgi-v13-unit)))}
 @media(max-width:1130px){
 .saved,.command span,.command kbd{display:none}
 .paragraph>[data-writing-evidence]{right:calc(-1 * var(--lgi-space-8))}

@@ -212,7 +212,7 @@ function Reader({ library, onClose, onImmerse, onVoices, ...actions }: Reading) 
                 <button type="button" aria-label="摘到本篇" title="摘到本篇" disabled={row.reader ? library.bookmark.isPending : library.pocket.disabled}
                   onClick={() => void library.clip({ ...row, saved: row.saved || library.pocket.refs.includes(row.id) })}>
                   <StudioIcon name={row.saved || library.pocket.refs.includes(row.id) ? 'check' : 'mini'}/></button>
-                {actions.onInsert && <button type="button" aria-label="插入正文" title="插入正文"
+                {actions.onInsert && !row.referenceOnly && <button type="button" aria-label="插入正文" title="插入正文"
                   onClick={() => { library.feed.select(row.id); actions.onInsert?.(row); }}><StudioIcon name="arrow"/></button>}
               </div>}
             </section>)}

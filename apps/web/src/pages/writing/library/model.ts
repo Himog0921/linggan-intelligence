@@ -21,16 +21,23 @@ export type LibraryItem = EvidenceItem & {
 };
 
 export function readerItems(reader: ReaderMaterial): LibraryItem[] {
-  if (reader.counter) return [];
-  return reader.quotes.map(quote => {
+  return reader.quotes.flatMap<LibraryItem>(quote => {
+    const citation = quote.citation;
+    const counter = reader.counter || citation?.role === 'counter';
+    if (!quote.text.trim()) return [];
+    // A material can mix several voices. Only expose an explicitly cited counterexample,
+    // and only as a read-only comparison, never as a supporting quotation.
+    if (counter && (!citation || citation.role !== 'counter' || citation.ref !== quote.ref ||
+        citation.profile !== reader.profile || citation.quote !== quote.text)) return [];
     const candidate = fromQuote(reader, quote);
-    return {
-      id: sourceKey(candidate.material.source), kind: 'reader', label: '读者原话', text: quote.text,
+    return [{
+      id: sourceKey(candidate.material.source), kind: 'reader', label: counter ? '反例' : '读者原话', text: quote.text,
       title: reader.workTitle || '作品标题待补', context: quote.context ?? undefined,
       research: [reader.scene, reader.action, reader.trigger, reader.condition, reader.outcome, reader.statement]
         .filter(Boolean).join(' '),
       date: quote.occurredAt || reader.observedAt, candidate, reader, saved: reader.bookmarked,
-    };
+      ...(counter ? {referenceOnly:true} : {}),
+    }];
   });
 }
 

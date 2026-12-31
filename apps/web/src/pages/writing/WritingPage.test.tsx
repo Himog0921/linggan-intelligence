@@ -63,6 +63,29 @@ beforeEach(() => {
   vi.mocked(savePlan).mockImplementation(async next => ({ ...next, revision: next.revision + 1 }));
 });
 
+it('我的创作沿用运营页头和领域选择器，选题池侧栏与面包屑同步，进入正文后恢复沉浸模式', async () => {
+  const router = open('');
+  const bar = await screen.findByRole('navigation', { name: '创作导航' });
+  const primary = screen.getByRole('navigation', { name: '一级导航' });
+  expect(within(primary).getByRole('link', { name: '运营' })).toHaveAttribute('aria-current', 'page');
+  expect(within(primary).queryByRole('link', { name: '采集' })).not.toBeInTheDocument();
+  const sidebar = within(screen.getByLabelText('运营导航'));
+  expect(sidebar.getByRole('link', { name: '我的创作' })).toHaveAttribute('aria-current', 'page');
+  const crumb = screen.getByRole('navigation', { name: '当前位置' });
+  expect(crumb).toHaveTextContent('创作领域甲');
+  expect(crumb).toHaveTextContent('我的创作');
+  expect(screen.getAllByText('LI')).toHaveLength(1);
+  expect(screen.getByRole('link', {name:'历史稿件与已发布'})).toHaveAttribute('href', writingUrl(domain) + '&hub=history');
+  fireEvent.click(within(bar).getByRole('button', {name:'选题池'}));
+  await waitFor(() => expect(sidebar.getByRole('link', { name: '选题池' })).toHaveAttribute('aria-current','page'));
+  expect(crumb).toHaveTextContent('选题池');
+  expect(crumb).not.toHaveTextContent('我的创作');
+  await act(async () => { await router.navigate(writingUrl(domain, planId)); });
+  expect(await screen.findByRole('button',{name:'切换稿件与选题'})).toHaveTextContent('我的创作');
+  expect(screen.queryByRole('navigation', {name: '一级导航'})).not.toBeInTheDocument();
+  expect(screen.queryByText('LI')).not.toBeInTheDocument();
+});
+
 it('从选题材料进入正文后刷新仍停留在写作，保留原写案标识', async () => {
   const router = open(planId, 'operator', sourceA.id);
   expect(await screen.findByText('这篇的素材')).toBeInTheDocument();
@@ -240,7 +263,7 @@ it('另存成稿经显式确认，且只带选中的自写正文', async () => {
   expect(createMemberWork).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole('checkbox', { name: '带入自写正文' }));
   fireEvent.click(dialog.getByRole('button', { name: '确认另存成稿' }));
-  expect(await dialog.findByRole('link', { name: '打开运营稿件' })).toHaveAttribute('href', `/ops/creation?domain=${domain}&work=${uuid(14)}&view=body`);
+  expect(await dialog.findByRole('link', { name: '打开运营稿件' })).toHaveAttribute('href', `/ops/creation?domain=${domain}&work=${uuid(14)}&view=writing`);
   expect(vi.mocked(createMemberWork).mock.calls[0]?.[1]).toEqual({ plan: planId, revision: plan.revision });
   const submitted = vi.mocked(createMemberWork).mock.calls[0]?.[0];
   expect(submitted?.document.paragraphs).toEqual([{ id: expect.any(String), text: '我自己写下的正文。' }]);
@@ -248,7 +271,7 @@ it('另存成稿经显式确认，且只带选中的自写正文', async () => {
   expect(submitted?.document.excerpts).toEqual([]);
   fireEvent.click(dialog.getByRole('button',{ name:'回原写案' }));
   expect(screen.getByRole('button',{ name:'再交付一份副本' })).toBeInTheDocument();
-  expect(screen.getByRole('link',{ name:/打开交付稿/ })).toHaveAttribute('href', '/ops/creation?domain=' + domain + '&work=' + uuid(14) + '&view=body');
+  expect(screen.getByRole('link',{ name:/打开交付稿/ })).toHaveAttribute('href', '/ops/creation?domain=' + domain + '&work=' + uuid(14) + '&view=writing');
 });
 
 it('自行起题会创建空的私有写案，而不是运营稿件', async () => {

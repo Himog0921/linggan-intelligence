@@ -50,7 +50,7 @@ export function QuickSwitch({ plan, memberRef }: { plan: Plan; memberRef: string
   return <>
     <button className={s.mark} aria-label="切换稿件与选题" title="切换稿件与选题" aria-haspopup="dialog"
       aria-expanded={menu === 'docs'} onClick={() => setMenu('docs')}>
-      <i aria-hidden>LI</i><span>我的创作</span><StudioIcon name="right" size={12} />
+      <span>我的创作</span><StudioIcon name="right" size={12} />
     </button>
     <span className={s.sep} />
     <button className={s.topicSwitch} aria-label="换题或新建" title="换题或新建" aria-haspopup="dialog"

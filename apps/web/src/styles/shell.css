@@ -99,10 +99,6 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled,
 .v7-domain-picker nav>button[aria-current="page"]{color:var(--lgi-signal-ink);font-weight:var(--lgi-weight-semibold)}
 .v7-domain-picker summary[aria-disabled="true"]{cursor:default;color:var(--lgi-muted)}
 
-.ops-immersive{grid-template-rows:minmax(0,1fr)}
-.ops-immersive>.v7-global-header,.ops-immersive>.v7-shell>.v7-side{display:none}
-.ops-immersive>.v7-shell{grid-template-columns:minmax(0,1fr)}
-
 /* Current page: one quiet hand-drawn annotation under the last breadcrumb item. */
 .v7-annotated-current{position:relative;isolation:isolate}
 .v7-annotated-current svg{position:absolute;pointer-events:none;left:0;bottom:calc(var(--lgi-space-1) * -1);width:100%;height:var(--lgi-space-2);overflow:visible;fill:none;stroke:var(--lgi-signal-mark);stroke-width:1.7;stroke-linecap:round;transform-origin:left;transition:transform var(--lgi-duration-state) var(--lgi-ease-ui)}

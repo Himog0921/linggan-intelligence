@@ -19,7 +19,7 @@ function TopicRow({ topic, info, scope, children, active, select }: {
   const original = useProfile(scope, profile ?? null);
   const voices = info?.evidence.filter(e => e.quote && e.materialRef);
   const profiles = new Set([...(info?.evidence ?? []), ...(info?.angles ?? [])].map(e => e.profile).filter(Boolean));
-  return <button className={s.topic + (active ? ' ' + s.chosen : '')} aria-pressed={active} onClick={select}>
+  return <button className={s.topic + (active ? ' ' + s.chosen : '')} aria-pressed={active} aria-busy={original.isFetching} onClick={select}>
     <Thumb src={original.data?.cover || original.data?.images[0]} />
     <span><small title={topic.scene}>{topic.scene || topic.reader}{topic.bookmarked && ' ★'}</small><strong>{topic.decision}</strong>
       {active !== undefined && <small>{voices?.length ? formatCountBoundary(voices.length).exact + ' 条原话　·　' : ''}
@@ -42,12 +42,12 @@ function Recommendations({ scope, quick }: { scope: Scope; quick?: boolean }) {
         client.fetchQuery({ queryKey: ['insights','selections',scope.memberRef,scope.domain,ref], queryFn: ({ signal }) => readSelection(ref,signal), gcTime: 0 }),
       ]);
       if (!topicCanStart(topic)) throw new Error('topic');
-      const picks = angleEntries(topic,selection.options[0]).slice(0,2).map(e => e.item);
+      const picks = angleEntries(topic,selection.options.find(option => option.state === 'ready')).slice(0,2).map(e => e.item);
       write.launch({ title: topic.decision, picks });
     },
   });
   return <>
-    <div className={quick ? s.newQs : s.shelf + ' ' + s.home}>
+    <div className={quick ? s.newQs : s.shelf + ' ' + s.home} aria-busy={query.isFetching || details.some(d => d.isFetching)}>
       {subjects.map((row,i) => <TopicRow key={row.ref} scope={scope} topic={row} info={details[i]?.data}
         select={() => {
           if (!quick) go('pool',row.ref);
@@ -104,6 +104,9 @@ export function HubTopics({ scope }: { scope: Scope }) {
         active={row.ref === active} select={() => select(row.ref)} />)}
       {query.isPending ? <p className={s.empty}>正在读取选题…</p> : query.isError ?
         <button className={s.text} onClick={() => void query.refetch()}>重新读取选题</button> :
+        !visible.length && term && details.some(row => row.isFetching) ? <p role="status" className={s.empty}>正在核对读者原话…</p> :
+        !visible.length && term && details.some(row => row.isError) ?
+          <button className={s.text} onClick={() => details.filter(row => row.isError).forEach(row => void row.refetch())}>重新读取选题原话</button> :
         !visible.length && <p className={s.empty}>暂无匹配选题</p>}
       {query.hasNextPage && <button className={s.btn + ' ' + s.full} disabled={query.isFetchingNextPage}
         onClick={() => void query.fetchNextPage()}>更多选题</button>}
@@ -136,7 +139,9 @@ function TopicBrief({ scope, topic, back, removed }: { scope: Scope; topic: Topi
     },
   });
   const write = useWriteFrom(scope);
-  const options = selection.data?.options ?? [];
+  const options = (selection.data?.options ?? [])
+    .filter(option => option.state !== 'pending_verification' && option.fragments.some(f => f.text.trim()))
+    .sort((a,b) => Number(b.state === 'ready') - Number(a.state === 'ready'));
   const current = options[which];
   const cards = angleEntries(topic,current);
   const source = sourceIndex == null ? null : cards[sourceIndex];
@@ -167,7 +172,7 @@ function TopicBrief({ scope, topic, back, removed }: { scope: Scope; topic: Topi
               value?.trim() && value.trim() !== option.angle.trim() && value.trim() !== topic.scope.trim());
             return <button key={option.ref} aria-pressed={which === i} className={s.angle + (which === i ? ' ' + s.selected : '')}
               onClick={() => { if (which !== i) { angle(i); choose(undefined); } }}>
-              <span className={s.radio} /><span><strong>{option.angle}</strong>{intro && <small title={intro}>{intro}</small>}</span>
+              <span className={s.radio} /><span><strong>{option.angle}</strong>{option.state === 'partial' && <small>部分可用</small>}{intro && <small title={intro}>{intro}</small>}</span>
             </button>;
           })}
         </div> : <p className={s.hint}>还没有可用讲法，可从选题原话开始写。</p>}
@@ -191,7 +196,8 @@ function TopicBrief({ scope, topic, back, removed }: { scope: Scope; topic: Topi
     </div>
     <footer className={s.actions}><span>已选 <b>{formatCountBoundary(marked.length).exact}</b> 份素材</span>
       <button className={s.primary} disabled={!canStart || !selection.isSuccess || write.busy || marked.length > 64}
-        onClick={() => write.launch({ title: current?.fragments.find(f => f.slot === 'title')?.text || current?.angle || topic.decision,
+        onClick={() => write.launch({ title: current?.state === 'ready'
+          ? current.fragments.find(f => f.slot === 'title')?.text || current.angle || topic.decision : topic.decision,
           picks: cards.filter((_,i) => marked.includes(i)).map(e => e.item) })}>
         {!canStart ? '选题暂不可用' : marked.length > 64 ? '最多选择 64 份' : write.busy ? '正在带入…' : '用这个选题写一篇'} <StudioIcon name="arrow" />
       </button></footer>

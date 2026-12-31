@@ -17,6 +17,7 @@ export function splitLines(paragraph: Paragraph, start: number, end: number, val
 // A sourced extract owns its own paragraph. A handoff of self-authored text must
 // preserve both sides of the cursor without carrying the quotation with them.
 export function insertExtract(plan: Plan, cursor: Cursor | undefined, item: LibraryItem) {
+  if (item.referenceOnly) return null;
   const doc = plan.document;
   const available = readableParagraphs(plan);
   const target = cursor && available.find(p => p.id === cursor.id);

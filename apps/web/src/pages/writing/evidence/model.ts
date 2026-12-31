@@ -67,6 +67,10 @@ export function matchesPurpose(text: string, purpose: keyof typeof signals | '�
   return signals[purpose].test(text);
 }
 
+export function matchesRole(item: EvidenceItem, purpose: keyof typeof signals) {
+  return item.kind === 'reader' && item.referenceOnly ? item.label === purpose : matchesPurpose(item.text, purpose);
+}
+
 export function intent(text: string): Command {
   if (/追问|提问|互动|反问|为什么|问问/.test(text)) return '追问';
   if (/反例|转折|反常识|但是|避坑|相反/.test(text)) return '反例';
@@ -124,7 +128,7 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
     const threshold = command === '相似' || archive || command === '积累' ? .48 : .63;
     const semantic = similarity !== undefined && similarity >= threshold;
     if (search && !match && !partial && !semantic) continue;
-    if (command in signals && !matchesPurpose(body, command as keyof typeof signals)) continue;
+    if (command in signals && !matchesRole(item, command as keyof typeof signals)) continue;
     const research = [item.context, item.research].filter(Boolean).join(' ').toLowerCase();
     const related = words.reduce((sum, word) =>
       sum + (body.includes(word) ? 4 : research.includes(word) ? 2 : title.includes(word) ? 1 : 0), 0);
@@ -135,7 +139,7 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
     const relevance = similarity === undefined ? lexical :
       100 * similarity + Math.min(10, lexical) + (research && semantic ? 2 : 0);
     const score = (item.saved && (related || semantic) ? 3 : 0) + (match ? 100 : 0) + relevance +
-      (command === '下一段' && signals[next].test(body) ? 12 : 0);
+      (command === '下一段' && matchesRole(item, next) ? 12 : 0);
     ranked.push({ item, score });
   }
   const sorted = ranked.sort((a, b) => b.score - a.score).flatMap(({ item }) => {
@@ -152,7 +156,7 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
     row.text.includes(item.text) || item.text.includes(row.text));
   const roles = [next, '反例', '边界', '做法', '追问', '现场'] as const;
   for (const role of new Set(roles)) {
-    const item = sorted.find(row => signals[role].test(row.text) && different(row));
+    const item = sorted.find(row => matchesRole(row, role) && different(row));
     if (item) lead.push(item);
     if (lead.length === 3) break;
   }

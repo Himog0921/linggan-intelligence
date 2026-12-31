@@ -35,7 +35,6 @@
 }
 .layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--lgi-space-6); margin-block-start: var(--lgi-space-4); }
 .canvas { min-width: 0; align-self: start; position: sticky; top: 0; }
-.canvas :global(.gm-studio .desk) { height: 74dvh; min-height: 42dvh; }
 .canvas p { margin: 0; }
 .workspace { min-width: 0; }
 .canvasOnly { display: flex; flex-direction: column; gap: var(--lgi-space-3); }
@@ -95,7 +94,6 @@
   .workspace { order: 0; width: 100%; }
   .canvas { display: none; position: static; }
   .showCanvas { display: block; order: 1; width: 100%; }
-  .canvas :global(.gm-studio .desk) { height: 60dvh; min-height: 48dvh; }
   .tabs { gap: var(--lgi-space-1); }
   .status { margin-inline-start: auto; }
 }

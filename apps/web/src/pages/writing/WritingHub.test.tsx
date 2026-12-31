@@ -51,7 +51,7 @@ const reader: ReaderMaterial = {
 function open(tab: string) {
   const editor = tab === 'edit';
   const element = editor ? <QuickSwitch plan={draft} memberRef="me" /> :
-    <WritingHub choices={[{ name:'教育',ref:domain }]} scope={{domain, memberRef:'me'}} />;
+    <WritingHub scope={{domain, memberRef:'me'}} />;
   const router = createMemoryRouter([{ path:'/ops/creation',element }], {
     initialEntries:[editor ? writingUrl(domain,draft.plan_ref) : writingUrl(domain) + '&hub=' + tab],
   });
@@ -133,7 +133,7 @@ it('标题打磨只应用当前选题已就绪的标题，同行标题仅可溯�
     version:1, items:[], actions:[], gaps:[], changes:[],
     options:[{...option,fragments:[candidate]}, {...option,state:'pending_verification',fragments:[{...candidate,text:'待核实的标题'}]}],
   });
-  const peer = { title:'同行作品', ref:'ref', evaluation:'ref-eval', likes:'42', saves:'4' } as Note;
+  const peer = { title:'同行作品｜整理书包怎么少漏一项？', ref:'ref', evaluation:'ref-eval', likes:'42', saves:'4' } as Note;
   vi.mocked(page).mockResolvedValue({notes:[peer,peer], next:null,asOf:null,building:false,progress:null});
   const apply = vi.fn(), keep = vi.fn();
   render(<QueryClientProvider client={new QueryClient()}>
@@ -202,4 +202,39 @@ it('草稿搜索按当前可读正文计数、仅同修订显示已交付，选�
   expect((await screen.findByText('写作甲 · 4 字')).closest('button')).toHaveTextContent('已交付');
   expect((await screen.findByText('个人写案 · 4 字')).closest('button')).not.toHaveTextContent('已交付');
   expect(await screen.findByText('选题研究 · 支持 1 / 共 2 条原话')).toBeVisible();
+});
+
+it('选题原话尚未读取时不提前显示空结果', async () => {
+  let finish!: (value: TopicDetail) => void;
+  const waiting = new Promise<TopicDetail>(resolve => { finish = resolve; });
+  vi.mocked(readTopic).mockReturnValue(waiting);
+  open('pool');
+  await screen.findByRole('button',{name:/避免漏带/});
+  fireEvent.change(screen.getByRole('searchbox',{name:'搜索选题或读者原话'}),{target:{value:'校车'}});
+  expect(await screen.findByText('正在核对读者原话…')).toBeVisible();
+  expect(screen.queryByText('暂无匹配选题')).toBeNull();
+  finish({...topic,evidence:[{ref:'speech',quote:'校车到家了'} as TopicDetail['evidence'][number]]});
+  expect(await screen.findByRole('button',{name:/避免漏带/})).toBeVisible();
+});
+
+it.each(['pool','edit'])('%s 选题起稿仅携带已就绪的讲法和素材', async tab => {
+  vi.mocked(readSelection).mockResolvedValue({version:1,items:[],actions:[],gaps:[],changes:[],options:[
+    {...option,ref:'partial',state:'partial',angle:'只包含部分素材'},
+    {...option,ref:'pending',state:'pending_verification',angle:'待核实的讲法',
+      fragments:[{...option.fragments[0]!,slot:'title',text:'待核实的标题'}]},option,
+  ]});
+  open(tab);
+  if (tab === 'edit') {
+    fireEvent.click(screen.getByRole('button',{name:'换题或新建'}));
+    fireEvent.click(await screen.findByRole('button',{name:/避免漏带/}));
+  } else {
+    await screen.findByText(option.angle);
+    expect(screen.queryByText('待核实的讲法')).toBeNull();
+    expect(screen.getByText('部分可用')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:/用这个选题/}));
+  }
+  await waitFor(()=>expect(createPlan).toHaveBeenCalledTimes(1));
+  const [,title,document] = vi.mocked(createPlan).mock.calls[0]!;
+  expect(title).toBe(tab === 'edit' ? topic.decision : option.angle);
+  expect(document?.materials.map(row=>row.source.kind==='selection_fragment' && row.source.plan_ref)).toEqual([option.ref,option.ref]);
 });

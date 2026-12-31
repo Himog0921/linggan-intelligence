@@ -13,27 +13,40 @@ import { HomeTopics } from './HubTopics';
 import { StartPlanAction } from './StartPlanAction';
 import { StudioIcon } from './StudioIcon';
 import s from './WritingHub.module.css';
+import home from './HubDrafts.module.css';
 
+const recent = 3;
 const views = ['所有稿件','写作中','已交付'] as const;
 export function HubDrafts({ scope }: { scope: Scope }) {
   const plans = useHubPlans(scope);
   const go = useHubNavigation(scope.domain);
   const { receipts, unavailable, pending } = useHandoffs(scope.memberRef,scope.domain);
   const [filter,select] = useState<number>(0);
-  const [limit,expand] = useState(6);
+  const [limit,expand] = useState(recent);
   const rows = plans.data?.pages.flatMap(page => page.items) ?? [];
   const visible = rows.map(summary => ({
     summary, handed: receipts.some(r => r.plan === summary.plan_ref && r.revision === summary.revision),
   })).filter(row => !filter || row.handed === (filter === 2));
-  return <>
-    <div className={s.head}>
+  const expanded = limit > recent;
+  const more = visible.length > limit || plans.hasNextPage;
+  const older = more && <button className={s.quiet} disabled={plans.isFetchingNextPage}
+    onClick={() => { if (visible.length <= limit) void plans.fetchNextPage(); expand(limit + 6); }}>
+    更早的稿件 <StudioIcon name="down" size={13} />
+  </button>;
+  return <div className={home.recent}>
+    <div className={s.head + ' ' + home.head}>
       <h1>我的创作 {plans.isSuccess && <sup>{formatCountBoundary(rows.length).exact}{plans.hasNextPage && '+'}</sup>}</h1>
       <div className={s.row}><StartPlanAction domain={scope.domain} />
         <button className={s.primary} onClick={() => go('pool')}>去选题池 <StudioIcon name="arrow" /></button>
       </div>
     </div>
-    <div className={s.tabs}>{views.map((label,i) => <button key={label} aria-pressed={filter === i}
-      className={filter === i ? s.sel : ''} onClick={() => { select(i); expand(6); }}>{label}</button>)}</div>
+    <div className={s.between}>
+      <div className={s.tabs}>{views.map((label,i) => <button key={label} aria-pressed={filter === i}
+        className={filter === i ? s.sel : ''} onClick={() => { select(i); expand(recent); }}>{label}</button>)}</div>
+      {expanded ? <button className={s.quiet} onClick={() => expand(recent)}>
+        收起稿件 <StudioIcon name="up" size={13} />
+      </button> : older}
+    </div>
     {unavailable && <small>交付状态暂时无法完整核对，先显示本机记录。</small>}
     {(plans.isPending || pending) && <p className={s.hint} role="status">正在读取稿件…</p>}
     {plans.isError && <button className={s.text} onClick={() => void plans.refetch()}>重新读取写案</button>}
@@ -42,10 +55,9 @@ export function HubDrafts({ scope }: { scope: Scope }) {
     {plans.isSuccess && !pending && !visible.length && <div className={s.empty}>
       {plans.hasNextPage ? '当前已读稿件中没有匹配结果。' : filter ? '还没有这类稿件。' : '这里还没有稿件。选择一个题目，或直接写下第一句话。'}
     </div>}
-    {(visible.length > limit || plans.hasNextPage) && <button className={s.quiet} disabled={plans.isFetchingNextPage}
-      onClick={() => { if (visible.length <= limit) void plans.fetchNextPage(); expand(limit + 6); }}>更早的稿件</button>}
+    {expanded && older}
     <HomeTopics scope={scope} />
-  </>;
+  </div>;
 }
 
 function Draft({ summary, handed, member }: { summary: Summary; handed: boolean; member: string }) {
@@ -68,10 +80,10 @@ function Draft({ summary, handed, member }: { summary: Summary; handed: boolean;
       void navigate(writingUrl(domain,copy.plan_ref),{state});
     },
   });
-  return <div className={s.docrow}>
+  return <div className={s.docrow + ' ' + home.row}>
     <Link to={writingUrl(domain,id)} state={state} className={s.doc} aria-label={summary.title || '未命名写案'}>
       <span><small className={s.badge + ' ' + (handed ? s.green : s.red)}>{handed ? '已交付' : '写作中'}</small>
-        <strong>{summary.title || '未命名写案'}</strong>
+        <strong title={summary.title}>{summary.title || '未命名写案'}</strong>
         <small>{text == null ? pending ? '正在读取…' : '打开查看最新正文' : Array.from(text).slice(0,68).join('') || '尚未开始正文'}</small>
       </span>
       <span>

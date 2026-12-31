@@ -16,7 +16,7 @@ export function rememberHandoff(owner: string, domain: string, receipt: Receipt)
     return true;
   } catch { return false; }
 }
-export const workHref = (domain: string, work: string) => '/ops/creation?' + new URLSearchParams({ domain, work, view: 'body' });
+export const workHref = (domain: string, work: string) => '/ops/creation?' + new URLSearchParams({ domain, work, view: 'writing' });
 
 export function useHandoffs(owner: string | undefined, domain: string, active = true) {
   const remote = useQuery({

@@ -20,11 +20,6 @@ export type CreationRow = {
   publication?: Publication;
 };
 
-export function workHref(domain: string, work: Manuscript, focus: boolean) {
-  const editable = !('ownership' in work && work.ownership !== 'mine') && !restricted(work);
-  return '/ops/creation?' + new URLSearchParams({ domain, work: work.workId, view: 'body', ...(editable && focus ? {focus: '1'} : {}) });
-}
-
 function restricted(work: Manuscript) {
   return 'ownership' in work ? work.sourceWithdrawn : work.listSummary?.state === 'legacy_reference_unavailable';
 }

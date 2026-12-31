@@ -9,7 +9,7 @@ import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { MaterialCard } from './MaterialCard';
 import { useDiscoveryReturn } from '../insights/discoveryReturn';
-import type { Spot } from '../workbench/deskLayout';
+import type { Point } from './canvasLayout';
 import { StudioReview } from './StudioReview';
 import { StudioTitles } from './StudioTitles';
 import { StudioLab } from './StudioLab';
@@ -224,7 +224,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     } }));
   }
 
-  function moveCard(id: string, point: Spot) {
+  function moveCard(id: string, point: Point) {
     edit(current => ({ ...current, document: { ...current.document, layout: { ...current.document.layout, [id]: point } } }));
   }
 
@@ -713,7 +713,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
     </>}
     {tool === 'graphics' && <GraphicDelivery key={splitKey} plan={draft} save={editor.save} recheck={editor.recheck} compact library={library} onDeck={deck=>setGraphicMarks(deckMarks(deck))} onPageCount={setPageCount} prepared={prepared} />}
-    {tool === 'titles' && <StudioTitles draft={draft} memberRef={memberRef} ideas={titleIdeas} setIdeas={setTitleIdeas}
+    {tool === 'titles' && <StudioTitles vectors={library.vectors} onPick={addMaterial} onRemove={removeMaterial} draft={draft} memberRef={memberRef} ideas={titleIdeas} setIdeas={setTitleIdeas}
       apply={title=>{edit(current=>({...current,title}));setNotice('已应用标题');}} />}
   </div> : reviewOpen ? <StudioReview draft={draft} onLocate={locateReview} onLab={openLab} write={editRows}
     cover={()=>setGraphicMarks(deckMarks(readDeck(draft)))} shared={id=>{

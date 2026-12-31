@@ -40,16 +40,19 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
   const semantic=useVectorQuery(library,paragraphs.map(p=>[plan.title,p.text].filter(Boolean).join('。')));
   const candidates=useMemo(()=>{
     const readers=library.items.filter(item=>item.kind==='reader');
+    const occupied=new Set<string>();
     return roles.map(([mode,title,question])=>{
       const used=new Set<string>();
       const ranked=paragraphs.flatMap((p,i)=>{
         if(!p.text.trim())return [];
         return rankEvidence(readers,mode,p.text,'',semantic.rows?.[i]).slice(0,5).map((item,j)=>({p,i,item,j}));
       }).sort((a,b)=>a.j-b.j).filter(({item})=>{
-        if(used.has(item.id))return false;
-        used.add(item.id);return true;
+        const key=item.text.trim();
+        if(used.has(key) || occupied.has(key))return false;
+        used.add(key);return true;
       });
       const row=ranked[((choice[mode]??0)+round)%ranked.length];
+      if(row) occupied.add(row.item.text.trim());
       return {mode,title,question,row,many:ranked.length>1};
     });
   },[paragraphs,library.items,choice,round,semantic.rows]);
@@ -111,7 +114,7 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
           {notes.some(n=>n.sourceId===item.id && n.paragraphId===p.id) && <p className={s.note}>这段已挂这条证据，核对前后表达即可。</p>}
           <div className={s.ops}>
             {mode==='现场'?<>{action('试放封面')}{action('试放前三行')}</>:mode==='追问'?<>{action('补正文')}{action('结尾互动')}<MemoAction plan={plan} label="置顶备忘"/></>:<>{action('补条件')}<button onClick={cycle}>重新检索</button></>}
-            <button onClick={()=>shared(item.id)}>留给另一版</button>
+            {item.referenceOnly ? <small>仅供对照</small> : <button onClick={()=>shared(item.id)}>留给另一版</button>}
             <button onClick={()=>mark([...done,k])}>已处理</button>
           </div></>}
       </article>;

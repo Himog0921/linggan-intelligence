@@ -8,7 +8,7 @@ import { StageSelect } from './Comments';
 import { Handle } from './WorkStory';
 import { rankComments, role, usePrimarySuggestion, type RailContext } from './rail';
 import type { Actions } from './Feed';
-import { fromDraft, rankEvidence } from '../evidence/model';
+import { excludeDraftCopies, fromDraft, rankEvidence } from '../evidence/model';
 import { LIBRARY_MIME, type LibraryItem } from './model';
 import s from './Rail.module.css';
 
@@ -22,7 +22,8 @@ export function Dock({library, contextText, contextStage = '正文', onResearch,
   const semantic = useVectorQuery(library, [library.title,text].filter(Boolean).join('。'));
   const voices = rankComments(items, text, rail.stage || contextStage, '随文', rail, [], semantic.scores);
   const pool = items.filter(row => !rail.omitted.includes(row.id));
-  const ranked = rankEvidence(pool, '相似', text, '', semantic.scores) as LibraryItem[];
+  const candidates = mode === '随文' ? excludeDraftCopies(pool,library.draftLines ?? []) : pool;
+  const ranked = rankEvidence(candidates, '相似', text, '', semantic.scores) as LibraryItem[];
   const ordered = [...new Set([...ranked, ...pool])];
   const mine = ordered.filter(row => row.saved);
   const relevant = ranked.filter(row => row.saved && !row.held);

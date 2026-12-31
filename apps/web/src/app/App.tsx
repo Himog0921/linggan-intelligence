@@ -15,8 +15,6 @@ const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => (
 const WritingAssetsPage = lazy(() => import('../pages/workbench/assets/WritingAssetsPage').then(m => ({ default: m.WritingAssetsPage })));
 const WritingPage = lazy(() => import('../pages/writing/WritingPage').then(m => ({default:m.WritingPage})));
 const DiscoveryPage = lazy(() => import('../pages/insights/DiscoveryPage').then(m => ({default:m.DiscoveryPage})));
-const MemberWorkbench = lazy(() => import('../pages/workbench/MemberWorkbench').then(module => ({ default: module.MemberWorkbench })));
-const WorkbenchPage = lazy(() => import('../pages/workbench/WorkbenchPage').then(module => ({ default: module.WorkbenchPage })));
 // 语料页按需加载：打开设置页或工作台时不下载创作者页的代码。
 const CreatorsPage = lazy(() => import('../pages/corpus/creators/CreatorsPage').then(module => ({ default: module.CreatorsPage })));
 const EvidencePage = lazy(() => import('../pages/corpus/evidence/EvidencePage').then(module => ({ default: module.EvidencePage })));
@@ -42,8 +40,7 @@ function CreationEntry({ discovery = false }: { discovery?: boolean }) {
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const assets = params.get('section') === 'assets' && !params.has('work');
-  const writing = params.get('view') === 'writing';
-  const session = useTeamSession(discovery || writing || assets ? ['writing'] : undefined);
+  const session = useTeamSession(['writing']);
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
   if (session.isError) {
     const needsLogin = session.error instanceof ApiError
@@ -64,8 +61,18 @@ function CreationEntry({ discovery = false }: { discovery?: boolean }) {
   });
   if (discovery) return <DiscoveryPage key={member.ref} memberRef={member.ref} />;
   if (assets) return <WritingAssetsPage key={member.ref} memberRef={member.ref} role={member.role} />;
-  if (writing) return <WritingPage key={member.ref} memberRef={member.ref} role={member.role} />;
-  return member.role === 'admin' ? <WorkbenchPage memberRef={member.ref} /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
+  if (params.get('section') || params.get('view') !== 'writing' || params.has('focus')) {
+    // Old bookmarks keep their domain, work and navigation state.
+    if (!params.has('work') && !params.has('plan')) {
+      if (params.get('section') === 'today') params.set('hub','pool');
+      if (params.get('section') === 'works') params.set('hub','history');
+    }
+    params.delete('section');
+    params.delete('focus');
+    params.set('view','writing');
+    return <Navigate replace to={{ pathname: WORKBENCH_PATH, search: params.toString() }} state={location.state} />;
+  }
+  return <WritingPage key={member.ref} memberRef={member.ref} role={member.role} />;
 }
 
 function OpsRootEntry() {

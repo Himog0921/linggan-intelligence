@@ -20,16 +20,16 @@ describe('A壳手动折叠',()=>{
       {id:'data-publications',label:'发布记录',code:'PUB',href:'/ops/publications'},
     ]},
     {id:'creation',label:'创作',index:'02',icon:'creation',href:'/ops/creation',children:[
-      {id:'creation-today',label:'今日选题',code:'TODAY',href:'/ops/creation?section=today'},
-      {id:'creation-works',label:'运营稿件',code:'WORKS',href:'/ops/creation?section=works'},
+      {id:'creation-pool',label:'选题池',code:'TOPICS',href:'/ops/creation?view=writing&hub=pool'},
+      {id:'creation-writing',label:'我的创作',code:'WORKS',href:'/ops/creation?view=writing'},
     ]},
   ]}/><main>运营工作区</main></div></AppShell>);
   const parent=screen.getByRole('link',{name:'数据'});
   expect(parent).toHaveAttribute('href','/ops/overview');
   expect(screen.getByRole('link',{name:'发布记录'})).toHaveAttribute('aria-current','page');
   await user.click(screen.getByRole('button',{name:'展开创作子页面'}));
-  expect(screen.getByRole('link',{name:'今日选题'})).toHaveAttribute('href','/ops/creation?section=today');
-  expect(screen.getByRole('link',{name:'运营稿件'})).toHaveAttribute('href','/ops/creation?section=works');
+  expect(screen.getByRole('link',{name:'选题池'})).toHaveAttribute('href','/ops/creation?view=writing&hub=pool');
+  expect(screen.getByRole('link',{name:'我的创作'})).toHaveAttribute('href','/ops/creation?view=writing');
   const disclosure=screen.getByRole('button',{name:'收起数据子页面'});
   expect(disclosure).toHaveAttribute('aria-expanded','true');
   await user.click(disclosure);

@@ -1,6 +1,6 @@
 # Shared Context Bar – React Bits Pattern Waves
 
-Design baseline: user-approved Intelligence dark breadcrumb; this supersedes the older creator-only dot/square preview. This single implementation is mounted in **AppShell**, so Corpus (Evidence, Comment Research and Creators) and other standard pages use the same dark material. Compact workbench/immersive routes keep their existing special shells.
+Design baseline: user-approved Intelligence dark breadcrumb; this supersedes the older creator-only dot/square preview. This single implementation is mounted in **AppShell**, so Corpus (Evidence, Comment Research and Creators) and other standard pages use the same dark material.
 
 ## Exact recorded visual settings
 ```json

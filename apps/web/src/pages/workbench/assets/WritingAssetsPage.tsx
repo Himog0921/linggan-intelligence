@@ -1,5 +1,4 @@
-import '../studio/studio.css';
-import '../studio/studio-app.css';
+import './assetSurfaces.css';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearchParams } from 'react-router';

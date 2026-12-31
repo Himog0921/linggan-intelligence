@@ -111,7 +111,8 @@ export function Comment({ similarity, item, terms, highlight, contextText, libra
         {item.reader && <button type="button" aria-label={item.saved ? '移除收藏' : '收藏原话材料'} title={item.saved ? '移除收藏' : '收藏原话材料'}
           disabled={library.bookmark.isPending} onClick={() => library.save(item)}><StudioIcon name={item.saved ? 'check' : 'save'} size={14}/></button>}
         <button type="button" title="挂到本段" aria-label="挂到本段" onClick={() => onAttach(item)}><StudioIcon name="pin" size={14}/></button>
-        <button type="button" className={s.use} onClick={() => onInsert(item)}>插入 <StudioIcon name="arrow" size={12}/></button>
+        {item.referenceOnly ? <small>仅供对照</small> :
+          <button type="button" className={s.use} onClick={() => onInsert(item)}>插入 <StudioIcon name="arrow" size={12}/></button>}
       </div>
     </div>
   </article>;
@@ -139,10 +140,10 @@ export function Trace({ item, siblings, close, trace, stage, library, onPick, on
       <div><strong>{role(row)}</strong><Moment at={row.date ?? null} /></div>
       <div className={s.text}><Handle item={row} insert={() => onInsert(row)} />{row.text}</div>
       <div>{row !== item ? <button type="button" onClick={() => trace(row.id)}>看来源 <StudioIcon name="right" size={12}/></button>
-        : <small>拖动左侧点阵插入正文</small>}
+        : <small>{row.referenceOnly ? '仅供对照' : '拖动左侧点阵插入正文'}</small>}
         {onPick && row.candidate && <button type="button" disabled={!!row.held || library.full} onClick={() => { onPick(row.candidate!); if (row.reader && !row.saved) library.save(row); }}>
           {row.held ? '已摘录' : '摘到本篇'}</button>}
-        <button type="button" className={s.use} onClick={() => onInsert(row)}>插入正文 <StudioIcon name="arrow" size={12}/></button>
+        {!row.referenceOnly && <button type="button" className={s.use} onClick={() => onInsert(row)}>插入正文 <StudioIcon name="arrow" size={12}/></button>}
       </div>
     </div>;
   }

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { PersonalDesk } from '../workbench/MaterialDesk';
 import type { Material, Plan, Slot } from './api';
 import type { Library } from './library/useLibrary';
 import { slotLabel } from './presentation';
@@ -8,7 +7,11 @@ import { arrange, collect, laneX, lanes, nearest, weave, type Drag, type Placeme
 import { key, readLocal } from './editions/editions';
 import s from './Canvas.module.css';
 
-type Props = Pick<PersonalDesk, 'focusCard' | 'onMoveCard' | 'onOpenCard' | 'onFind'> & {
+type Props = {
+  focusCard?: string | null;
+  onMoveCard: (id: string, point: Point) => void;
+  onOpenCard: (id: string, action: 'material' | 'source', trigger: HTMLElement) => void;
+  onFind: () => void;
   plan: Plan; checking: boolean; library: Library;
   onSelectSlot: (slot: Slot) => void; onSlot: (id: string, slot: Slot | null) => void;
   onTitle: (title: string) => void; onWrite: () => void;

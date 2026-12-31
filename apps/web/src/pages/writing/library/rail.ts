@@ -1,6 +1,6 @@
 import type { Scores } from '../evidence/useVectorQuery';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { matchesPurpose, rankEvidence } from '../evidence/model';
+import { matchesRole, rankEvidence } from '../evidence/model';
 import type { Material } from '../api';
 import type { LibraryItem } from './model';
 
@@ -74,9 +74,9 @@ export function study(item: LibraryItem) {
   return [item.reader?.scene, item.reader?.statement].filter((s,i,a) => s && s !== item.text && a.indexOf(s) === i).join(' · ');
 }
 export function role(item: LibraryItem) {
-  if (!item.reader) return item.label;
+  if (!item.reader || item.referenceOnly) return item.label;
   for (const lens of ['追问','边界','反例','做法','现场'] as const) {
-    if (matchesPurpose(item.text, lens)) return lens === '现场' ? '亲历' : lens;
+    if (matchesRole(item, lens)) return lens === '现场' ? '亲历' : lens;
   }
   return '原话';
 }
@@ -89,9 +89,9 @@ export function rankComments(items: LibraryItem[], text: string, stage: Stage, l
     switch (lens) {
       case '随文': return true;
       case '依据': return direct.includes(item);
-      case '亲历': return matchesPurpose(item.text, '现场');
+      case '亲历': return matchesRole(item, '现场');
       case '研究': return !!study(item);
-      default: return matchesPurpose(item.text, lens);
+      default: return matchesRole(item, lens);
     }
   });
   const ranked = rankEvidence(rows, stage === '开头' ? '现场' : stage === '结尾' ? '追问' : stage === '正文' ? '下一段' : '相似', text, '', scores);

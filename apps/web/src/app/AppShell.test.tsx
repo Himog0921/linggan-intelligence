@@ -44,33 +44,14 @@ describe('AppShell 一级导航结构', () => {
 
 const props = { active: 'ops' as const, boundaryLabel: '本机创作', contextBar: { breadcrumb: '运营 / 研读取材', meta: '个人空间' } };
 
-describe('V3 局部创作空间', () => {
-  it('紧凑页头保留导航且 Esc 返回入口，不堆叠全局上下文栏', () => {
-    render(<AppShell {...props} workbenchMode="compact"><main>阅读区</main></AppShell>);
-    expect(screen.queryByText('领域情报工作台')).not.toBeInTheDocument();
-    const summary = screen.getByText('intelligence');
-    fireEvent.click(summary);
-    expect(screen.getByRole('link', { name: '语料' })).toHaveAttribute('href', '/corpus');
-    fireEvent.keyDown(summary, { key: 'Escape' });
-    expect(summary.closest('details')).not.toHaveAttribute('open');
-    expect(summary).toHaveFocus();
-  });
-  it('沉浸模式只给当前工作区空间', () => {
-    render(<AppShell {...props} workbenchMode="immersive"><main><button>退出沉浸</button></main></AppShell>);
-    expect(screen.queryByRole('banner')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '退出沉浸' })).toBeVisible();
-  });
-  it('设置等其他页面继续使用原有完整页头', () => {
-    render(<AppShell {...props}><main>设置</main></AppShell>);
+describe('全站唯一React导航', () => {
+  it('运营页使用完整页头和上下文信息', () => {
+    render(<AppShell {...props}><main>我的创作</main></AppShell>);
     expect(screen.getByText('领域情报工作台')).toBeVisible();
     expect(screen.getByText('个人空间')).toBeVisible();
   });
-});
-
-describe('全站唯一React导航', () => {
-  it.each([undefined, 'compact' as const])('受限运营可从 %s 菜单访问洞察和运营，不能进入管理面', mode => {
-    render(<AppShell {...props} restrictedOps workbenchMode={mode}>页面</AppShell>);
-    if (mode) fireEvent.click(screen.getByText('intelligence'));
+  it('受限运营可从一级菜单访问洞察和运营，不能进入管理面', () => {
+    render(<AppShell {...props} restrictedOps>页面</AppShell>);
     const nav = within(screen.getByRole('navigation', { name: '一级导航' }));
     expect(nav.getByRole('link', { name: '洞察' })).toHaveAttribute('href', '/insights');
     expect(nav.getByRole('link', { name: '运营' })).toHaveAttribute('href', '/ops');
@@ -209,28 +190,6 @@ describe('共享页头高度测量（固定抽屉的起点）', () => {
     unmount();
     fontsReady();
     await settle();
-    flushFrames();
-    expect(variable()).toBe('77px');
-  });
-
-  it('切入工作台模式后，旧页面等待中的字体回调同样不能改写变量', async () => {
-    root.style.setProperty('--v7-header-height', '77px');
-    const { rerender } = render(<AppShell {...props}>x</AppShell>);
-    expect(variable()).toBe('56px');
-    rerender(<AppShell {...props} workbenchMode="compact">x</AppShell>);
-    expect(variable()).toBe('77px');
-    fontsReady();
-    await settle();
-    flushFrames();
-    window.dispatchEvent(new Event('scroll'));
-    flushFrames();
-    expect(variable()).toBe('77px');
-  });
-
-  it('工作台模式不测量也不改写这个变量', () => {
-    root.style.setProperty('--v7-header-height', '77px');
-    render(<AppShell {...props} workbenchMode="compact">x</AppShell>);
-    window.dispatchEvent(new Event('scroll'));
     flushFrames();
     expect(variable()).toBe('77px');
   });

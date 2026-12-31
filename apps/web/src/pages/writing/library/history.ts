@@ -4,7 +4,7 @@ import { detail } from '../../insights/api';
 import { readDraft, type Workspace } from '../../workbench/memberWorkbenchApi';
 import { listWorks, readWork } from '../../workbench/workbenchApi';
 import { getPlan, listPlans } from '../api';
-import { useHandoffs } from '../handoffHistory';
+import { useHandoffs, workHref } from '../handoffHistory';
 import { resolveClips } from './workClips';
 import { compactTitle, publicationLines } from './extracts';
 import { historyItems, sceneTerms, workItems, type LibraryItem } from './model';
@@ -32,7 +32,7 @@ export async function draftItems(domain: string, ref: string, admin: boolean, si
   // returning the document. Other paragraphs remain individually readable.
   const document = 'revision' in work ? work.revision.document : work.document;
   const revision = 'revision' in work ? work.revision.id : work.revisionId;
-  const href = '/ops/creation?' + new URLSearchParams({ domain, work: ref, view: 'body' });
+  const href = workHref(domain,ref);
   return document.paragraphs.flatMap<LibraryItem>(line =>
     line.text.trim() && !/\[(来源当前不可使用|受限原话)\]/.test(line.text) ? [{
       id: ['draft', ref, revision, line.id].join(':'), kind: 'work', historyKind: 'draft',

@@ -1,4 +1,4 @@
-import { rememberHandoff } from './handoffHistory';
+import { rememberHandoff, workHref } from './handoffHistory';
 import { HubReceipt } from './HubRecords';
 import { count } from './editions/graphics';
 import { deliveryMemories, saveDelivery, snapshot } from './editions/delivered';
@@ -180,7 +180,7 @@ export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, a
       <p role="status">已建立运营稿件。</p>
       {message && <p>{message}</p>}
       <div className={styles.actions}>
-        <Link to={`/ops/creation?${new URLSearchParams({ domain: plan.domain_ref, work, view: 'body' })}`}
+        <Link to={workHref(plan.domain_ref,work)}
           state={{ originalWriting: { owner: memberRef, domain: plan.domain_ref, plan: plan.plan_ref, work }, discovery: state?.discovery }}>打开运营稿件</Link>
         <ActionButton variant="quiet" onClick={onClose}>回原写案</ActionButton>
       </div>

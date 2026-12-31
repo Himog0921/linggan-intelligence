@@ -14,11 +14,9 @@ import { readerItems, type LibraryItem } from './library/model';
 import { usePocket } from './library/pocket';
 import s from './WritingHub.module.css';
 
-type Choices = { name: string; ref: string }[];
-export function WritingHub({ scope, choices }: { scope: Scope; choices: Choices }) {
+export function WritingHub({ scope }: { scope: Scope }) {
   const [params] = useSearchParams();
   const active = pages.find(page => params.get('hub') === page) || 'home';
-  const navigate = useNavigate();
   const { domain } = scope;
   const go = useHubNavigation(domain);
   const [panel, open] = useState<'help' | 'search'>();
@@ -41,28 +39,19 @@ export function WritingHub({ scope, choices }: { scope: Scope; choices: Choices 
     return () => window.removeEventListener('keydown',shortcut);
   }, []);
   return <div className={s.scope + ' ' + s.app}>
-    <header className={s.header}>
-      <button className={s.brand} onClick={() => go('home')}><i>LI</i><span>灵感 Intelligence<small>本地语义创作工作台</small></span></button>
+    <div className={s.toolbar}>
       <nav className={s.nav} aria-label="创作导航">
         {pages.map(page => <button key={page} className={active === page ? s.active : ''}
           aria-current={active === page ? 'page' : undefined} onClick={() => go(page)}>{nav[page]}</button>)}
       </nav>
       <div className={s.toptools}>
+        <Link to={history}>历史稿件与已发布</Link>
+        <Link {...discovery}>去发现</Link>
         <button className={s.cmdPill} onClick={() => open('search')} aria-label="全局指令与语义搜索">
           <StudioIcon name="search" /><span>速搜</span><kbd>⌘K</kbd>
         </button>
         <button className={s.guide} onClick={() => open('help')}><StudioIcon name="help" /> 指南</button>
       </div>
-    </header>
-    <div className={s.sub}>
-      <div className={s.crumb}>
-        <Link to={'/ops/creation?' + new URLSearchParams({ domain })} title="回到运营工作台">工作台</Link><em>/</em>
-        <select aria-label="切换领域" value={domain} onChange={e => void navigate(writingUrl(e.target.value))}>
-          {choices.map(c => <option key={c.ref} value={c.ref}>{c.name}</option>)}
-        </select>
-        <em>/</em><b>{nav[active]}</b>
-      </div>
-      <div className={s.saved}><Link to={history}>历史稿件与已发布</Link><em>·</em><Link {...discovery}>去发现</Link></div>
     </div>
     {active === 'pool' ? <HubTopics key={params.get('topic')} scope={scope} /> :
       <main key={active} className={s.scroll} aria-label="个人写作"><div className={s.wrap}>
