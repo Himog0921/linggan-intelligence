@@ -101,6 +101,7 @@ export default defineConfig({
     ...(devApiOrigin ? { proxy: { '/api': { target: devApiOrigin }, '/ops/api': { target: devApiOrigin } } } : {}),
   },
   test: {
+    pool: 'vmThreads',
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],

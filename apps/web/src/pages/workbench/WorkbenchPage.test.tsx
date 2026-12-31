@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, Link, RouterProvider, useNavigate } from 'react-router';
 import { useState, type ReactNode } from 'react';
-import { webcrypto } from 'node:crypto';
 function TestRouter({ initialEntries, children }: { initialEntries: string[]; children: ReactNode }) {
   const [router] = useState(() => createMemoryRouter([{ path: '*', element: children }], { initialEntries }));
   return <RouterProvider router={router} />;
@@ -13,7 +12,6 @@ import { WorkbenchPage } from './WorkbenchPage';
 import * as api from './workbenchApi';
 import { newDocument, type AiStatus, type SaveReceipt, type WorkEnvelope } from './workbenchModel';
 import { chooseOption, selectedText } from '../../test/selectField';
-Object.defineProperty(globalThis.crypto, 'subtle', { value: webcrypto.subtle, configurable: true });
 vi.mock('./workbenchApi');
 vi.mock('./ImagePages', () => ({
   ImagePages: () => <div>图页组件</div>
@@ -67,23 +65,11 @@ const deskEnvelope = (): WorkEnvelope => {
   };
   return result;
 };
-function show(view = 'body') {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false
-      },
-      mutations: {
-        retry: false
-      }
-    }
-  });
-  return render(<QueryClientProvider client={client}>
-<TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=${view}`]}>
-<WorkbenchPage />
-</TestRouter>
-</QueryClientProvider>);
+function renderWorkbench(entry = `/ops/creation?domain=${domain}&work=${work}&view=body`, children: ReactNode = <WorkbenchPage />) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(<QueryClientProvider client={client}><TestRouter initialEntries={[entry]}>{children}</TestRouter></QueryClientProvider>);
 }
+const show = (view = 'body') => renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=${view}`);
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.readiness).mockReset().mockResolvedValue({ configured: false, transportCallable: null, writingQualified: null, configRef: null, methodVersion: 'content-workbench-writing.v1' });
@@ -200,8 +186,7 @@ describe('React workbench author control', () => {
       return <><button onClick={() => navigate(`/ops/creation?domain=${domain}&work=${other}&view=body`)}>打开合成稿 B</button>
         <button onClick={() => navigate(`/ops/creation?domain=${domain}&work=${work}&view=body`)}>返回合成稿 A</button></>;
     }
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body`]}><Navigation /><WorkbenchPage /></TestRouter></QueryClientProvider>);
+    renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body`, <><Navigation /><WorkbenchPage /></>);
     await screen.findByLabelText('正文第 1 段');
     fireEvent.click(screen.getByRole('button', { name: '打开合成稿 B' }));
     await waitFor(() => expect(api.readWork).toHaveBeenCalledWith(other, expect.anything()));
@@ -641,18 +626,7 @@ it('keeps an uncertain create frozen and locks domain until original receipt is 
   vi.mocked(api.create).mockRejectedValueOnce(new ApiError({
     kind: 'network'
   }));
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false
-      }
-    }
-  });
-  render(<QueryClientProvider client={client}>
-<TestRouter initialEntries={[`/ops/creation?domain=${domain}`]}>
-<WorkbenchPage />
-</TestRouter>
-</QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}`);
   fireEvent.change(await screen.findByLabelText('新选题标题'), {
     target: {
       value: '从手动真实选题开始'
@@ -1081,10 +1055,7 @@ it('opens an explicit creation domain until the main creation link is selected',
     { domainRef: domain, name: '合成领域' },
     { domainRef: adhd, name: 'ADHD' },
   ]);
-  const client = new QueryClient();
-  render(<QueryClientProvider client={client}>
-    <TestRouter initialEntries={[`/ops/creation?domain=${domain}&section=works`]}><WorkbenchPage /></TestRouter>
-  </QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&section=works`);
 
   await waitFor(() => expect(api.listWorks).toHaveBeenCalledWith(domain, expect.any(AbortSignal)));
   expect(screen.getByLabelText('创作领域')).toHaveTextContent('合成领域');
@@ -1095,8 +1066,7 @@ it('opens an explicit creation domain until the main creation link is selected',
 });
 
 it('uses the standard creation shell with a single breadcrumb, keeps empty scope explicit, and never loads works for all', async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={['/ops/creation?domain=all']}><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench('/ops/creation?domain=all');
   await screen.findByText('当前领域不可用于创作');
   expect(screen.getByLabelText('创作领域').closest('.v7-context-crumb')).not.toBeNull();
   expect(screen.queryByRole('navigation', { name: '创作页面' })).not.toBeInTheDocument();
@@ -1201,10 +1171,7 @@ it('keeps unfinished candidate and idea inputs across editor steps and warns bef
 });
 
 it('opens the asset library as a modal for the chosen domain and closes it again', async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}>
-    <TestRouter initialEntries={[`/ops/creation?domain=${domain}`]}><WorkbenchPage /></TestRouter>
-  </QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}`);
   const entry = await screen.findByRole('button', { name: '资产库' });
   await waitFor(() => expect(entry).toBeEnabled());
   fireEvent.click(entry);
@@ -1263,8 +1230,7 @@ it('protects an uncertain template save from navigation when multiple draft edit
     const navigate = useNavigate();
     return <><button onClick={() => navigate(`/ops/creation?domain=${domain}&work=${other}&view=body`)}>打开 B</button><button onClick={() => navigate(`/ops/creation?domain=${domain}&work=${work}&view=body`)}>打开 A</button><button onClick={() => navigate('/elsewhere')}>离开创作</button></>;
   }
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body`]}><Navigation/><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body`, <><Navigation/><WorkbenchPage/></>);
   await screen.findByLabelText('正文第 1 段'); fireEvent.click(screen.getByRole('button', { name: '打开 B' }));
   await waitFor(() => expect(api.readWork).toHaveBeenCalledWith(other, expect.anything()));
   fireEvent.click(screen.getByRole('button', { name: '打开 A' }));
@@ -1282,8 +1248,7 @@ it('protects an uncertain template save from navigation when multiple draft edit
 });
 
 it('protects an uncertain publication link from leaving the workbench', async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body`]}><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body`);
   fireEvent.click(await screen.findByRole('button', { name: '测试待确认发布关联' }));
   fireEvent.click(within(screen.getByRole('complementary', { name: '运营导航' })).getByRole('link', { name: '今日选题' }));
   expect(await screen.findByText(/操作结果尚未确认/)).toBeInTheDocument();
@@ -1632,8 +1597,7 @@ it('blocks leaving during a slow title preview before any model request', async 
   let resolve!: (value: Awaited<ReturnType<typeof api.titlePreview>>) => void;
   vi.mocked(api.titleReadiness).mockResolvedValue({configured:true,transportCallable:true,writingQualified:null,configRef:domain,methodVersion:'creation-title.v1',deniedReasons:[]});
   vi.mocked(api.titlePreview).mockImplementationOnce(()=>new Promise(done=>{resolve=done;}));
-  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body`]}><Navigation/><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body`, <><Navigation/><WorkbenchPage/></>);
   await screen.findByLabelText('正文第 1 段');fireEvent.click(screen.getByRole('button',{name:'换一批'}));
   await waitFor(()=>expect(api.titlePreview).toHaveBeenCalledTimes(1));fireEvent.click(screen.getByRole('button',{name:'离开创作'}));
   expect(await screen.findByText(/标题请求尚未完成/)).toBeVisible();expect(api.titleExecute).not.toHaveBeenCalled();
@@ -1659,8 +1623,7 @@ it('discards a title preview that returns after its source was withdrawn and rel
 });
 
 it('protects unsaved assets when a source link changes the route', async () => {
-  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&section=assets`]}><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&section=assets`);
   await screen.findByText(`资产库页 ${domain}`);fireEvent.click(screen.getByRole('button',{name:'测试资产未保存'}));fireEvent.click(screen.getByRole('button',{name:'资产库'}));expect(screen.queryByText(/当前内容有未保存编辑/)).not.toBeInTheDocument();fireEvent.click(screen.getByRole('link',{name:'测试来源链接'}));
   expect(await screen.findByText(/当前内容有未保存编辑/)).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
   expect(screen.getByText(`资产库页 ${domain}`)).toBeVisible();fireEvent.click(screen.getByRole('link',{name:'测试来源链接'}));
@@ -1675,8 +1638,7 @@ it('keeps navigation blocked for an uncertain title adoption even after title st
   vi.mocked(api.titleExecute).mockImplementation(async command=>titleStatus(command.requestId));vi.mocked(api.titleStatus).mockImplementation(async id=>titleStatus(id));
   vi.mocked(api.lookupWorkRequest).mockReset().mockResolvedValue(null);
   vi.mocked(api.adoptTitle).mockRejectedValueOnce(new ApiError({kind:'network'})).mockRejectedValueOnce(new ApiError({kind:'http',status:403,code:'creation_ai_source_unavailable'}));
-  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={client}><TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body`]}><Navigation/><WorkbenchPage/></TestRouter></QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body`, <><Navigation/><WorkbenchPage/></>);
   await screen.findByLabelText('正文第 1 段');fireEvent.click(screen.getByRole('button',{name:'换一批'}));await screen.findByRole('dialog',{name:'AI 会看到的内容'});fireEvent.click(screen.getByLabelText('我已核对，发送内容不含真实姓名、学校、密码和点赞数'));fireEvent.click(screen.getByRole('button',{name:'确认并生成'}));fireEvent.click(await screen.findByRole('button',{name:'从第一步开始'}));
   await screen.findByRole('button',{name:'沿用原请求重试'});fireEvent.focus(window);
   await waitFor(()=>expect(api.titleStatus).toHaveBeenCalledTimes(2));fireEvent.click(screen.getByRole('button',{name:'离开创作'}));
@@ -1978,11 +1940,7 @@ it('专注写作在原稿光标插入手记，分段保留来源和结构，交�
     requestId: request.requestId, workId: work, outcome: 'accepted', replayed: false,
     revision: { ...current.revision, id: crypto.randomUUID(), number: 2, document: request.document },
   }));
-  render(<QueryClientProvider client={new QueryClient()}>
-    <TestRouter initialEntries={[`/ops/creation?domain=${domain}&work=${work}&view=body&focus=1`]}>
-      <WorkbenchPage memberRef="writer" />
-    </TestRouter>
-  </QueryClientProvider>);
+  renderWorkbench(`/ops/creation?domain=${domain}&work=${work}&view=body&focus=1`, <><WorkbenchPage memberRef="writer" /></>);
   const field = await screen.findByRole('textbox', { name: '正文第 1 段' }) as HTMLTextAreaElement;
   expect(screen.queryByText('检查面板')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '图文' }));
