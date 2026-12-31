@@ -276,6 +276,23 @@ it('评论库随文跟随、锁定阶段、略过恢复与原评溯源，翻页�
   expect(actions.onPick).not.toHaveBeenCalled();
 });
 
+it('个人积累写入期间提醒刷新，完成后解除提醒', async () => {
+  let finish!: () => void;
+  vi.mocked(changeWritingAssets).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve([]); }));
+  open('reader','member');
+  click('记一条语料或句式');
+  fireEvent.change(screen.getByLabelText('积累内容'), {target:{value:'收书包前先对作业单。'}});
+  await waitFor(() => expect(button('保存积累')).toBeEnabled());
+  click('保存积累');
+  expect(await screen.findByRole('button',{name:'正在保存…'})).toBeDisabled();
+  const leave = () => window.dispatchEvent(new Event('beforeunload', {cancelable:true}));
+  expect(leave()).toBe(false);
+  await waitFor(() => expect(finish).toBeDefined());
+  finish();
+  await waitFor(() => expect(screen.queryByLabelText('积累内容')).toBeNull());
+  expect(leave()).toBe(true);
+});
+
 it('批量积累提交到当前账号，插入时不带分类、使用时机和出处', async () => {
   const actions = open('reader','member');
   click('记一条语料或句式');
