@@ -15,8 +15,7 @@ export const btn = (
     ? TopicButton
     : "button";
   return (
-    <>
-      <Button
+    <Button
         type="button"
         className={cls("lgi-tm-button " + String(buttonClass ?? ""))}
         data-action={action}
@@ -25,7 +24,6 @@ export const btn = (
       >
         {text}
       </Button>
-    </>
   );
 };
 export const tab = (
@@ -46,25 +44,25 @@ export type BadgeTone = "category" | "signal" | "unknown" | "warning" | "success
 export const badge = (text: unknown, tone: boolean | BadgeTone = false) => {
   const resolved: BadgeTone = tone === true ? "signal" : tone === false ? "category" : tone;
   return (
-    <>
-      <span className={cls("lgi-tm-badge is-" + resolved)}>{esc(text)}</span>
-    </>
+    <span className={cls("lgi-tm-badge is-" + resolved)}>{esc(text)}</span>
   );
 };
 export const empty = (text: ReactNode, detail = "") => (
-  <>
-    <div className={cls("lgi-tm-empty")}>
+  <div className={cls("lgi-tm-empty")}>
       <strong>{esc(text)}</strong>
       {detail ? (
-        <>
-          <p>{esc(detail)}</p>
-        </>
+        <p>{esc(detail)}</p>
       ) : (
         ""
       )}
     </div>
-  </>
 );
 /** JSX arrays are truthy even when empty; preserve the old empty-result state explicitly. */
 export const withEmpty = (rows: ReactNode[], fallback: ReactNode) =>
   rows.length ? rows : fallback;
+export const note = (children: ReactNode) => (
+  <p className={cls("lgi-tm-note")}>{children}</p>
+);
+export const callout = (children: ReactNode) => (
+  <div className={cls("lgi-tm-callout")}>{children}</div>
+);

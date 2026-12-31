@@ -52,19 +52,6 @@ impl LaneVerdict {
     pub fn is_available(&self) -> bool {
         matches!(self.capacity, Capacity::Available { .. })
     }
-
-    /// 判定的短标签。与 `Capacity` 的变体一一对应，页面不另造第二套状态词。
-    pub fn verdict_label(&self) -> &'static str {
-        match self.capacity {
-            Capacity::Queueable => "可入队，待工位认领",
-            Capacity::Available { .. } => "可接活",
-            Capacity::NoStaffedStation => "无在岗工位",
-            Capacity::MissingCapabilities { .. } => "能力不匹配",
-            Capacity::DailyQuotaCommitted { .. } => "今日额度已满",
-            Capacity::RiskPaused { .. } => "风险暂停中",
-            Capacity::Unavailable { .. } => "控制闸门关闭",
-        }
-    }
 }
 
 /// 一条仍在生效的风险暂停。
@@ -146,16 +133,6 @@ pub struct MonitorRuleSchedule {
     pub latest_scan_coverage: Option<String>,
 }
 
-impl PatrolOutlook {
-    /// 巡检没有对象时，调度器即使正在跑也不会有任何动静。
-    ///
-    /// 这个区别必须说出来：把「在跑但没活可派」和「根本没在跑」都显示成「未接通」，
-    /// 会让人去修一个没有坏的东西。
-    pub fn silent_because_nothing_to_patrol(&self) -> bool {
-        self.monitoring_targets == 0
-    }
-}
-
 /// 执行工位页需要的全部事实。
 #[derive(Debug, Clone)]
 pub struct RuntimeCapacityOverview {
@@ -168,24 +145,6 @@ pub struct RuntimeCapacityOverview {
     pub platform_dispatch: Vec<PlatformDispatchCapacity>,
     pub dispatch_backlog: Vec<DispatchLaneBacklog>,
     pub monitor_rule_schedules: Vec<MonitorRuleSchedule>,
-}
-
-impl RuntimeCapacityOverview {
-    /// 任意一条 lane 能接活，系统就还能干事。
-    pub fn any_lane_available(&self) -> bool {
-        self.lanes.iter().any(LaneVerdict::is_available)
-    }
-
-    /// 全部 lane 都接不了活时，返回它们各自的原因。
-    ///
-    /// 不合并成一句：两条 lane 可能因为**不同的**原因停下（一条缺能力、一条额度满），
-    /// 压成一句「资源不足」正是 `Capacity` 当初从布尔换成枚举要避免的事。
-    pub fn blocking_reasons(&self) -> Vec<(&'static str, String)> {
-        self.lanes
-            .iter()
-            .filter_map(|lane| lane.blocking_reason().map(|reason| (lane.zh, reason)))
-            .collect()
-    }
 }
 
 /// 读出执行工位页要回答的全部问题。纯读。

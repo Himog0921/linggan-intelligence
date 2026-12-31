@@ -17,7 +17,6 @@ mod fixture;
 mod research_fixture;
 use linggan_intelligence::comment_study_catalog::refresh_clean_cache;
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
-use serde_json::json;
 use uuid::Uuid;
 
 const WORKER_BINARY: &str = env!("CARGO_BIN_EXE_linggan-worker");

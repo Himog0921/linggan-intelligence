@@ -145,6 +145,7 @@ const frontendOnlyWebPatterns = new Set([
   'scripts/login-anatomy/**',
 ]);
 paths.web_real_chain = [
+  'crates/storage-postgres/src/pool.rs', 'crates/evidence/src/observation_record.rs',
   ...paths.web.filter(pattern => !frontendOnlyWebPatterns.has(pattern)),
   'apps/web/src/app/**', 'apps/web/src/corpus/**', 'apps/web/src/shared/**',
   'apps/web/src/main.tsx',

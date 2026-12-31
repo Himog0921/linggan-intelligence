@@ -747,6 +747,9 @@ apply_migrations() {
   apply_migration_once "0313_insights_writing_handoffs" "$project_root/database/migrations/0313_insights_writing_handoffs.sql"
   apply_migration_once "0314_insights_writing_assets" "$project_root/database/migrations/0314_insights_writing_assets.sql"
   apply_migration_once "0315_ops_locator_version" "$project_root/database/migrations/0315_ops_locator_version.sql"
+  apply_migration_once "0316_hot_table_read_indexes" "$project_root/database/migrations/0316_hot_table_read_indexes.sql"
+  apply_migration_once "0317_optimize_collection_summary_views" "$project_root/database/migrations/0317_optimize_collection_summary_views.sql"
+  apply_migration_once "0318_fix_collection_user_order_dedup" "$project_root/database/migrations/0318_fix_collection_user_order_dedup.sql"
   apply_migration_once "0319_writing_plan_visibility" "$project_root/database/migrations/0319_writing_plan_visibility.sql"
 }
 

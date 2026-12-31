@@ -10,14 +10,13 @@ use linggan_evidence::{
     PreparedLaneDelivery, ProducerRuntimeError, RuntimeAttemptOutcome, RuntimeSubmissionOutcome,
     RuntimeTaskOutcome, activate_installation_credential, apply_monitor_rule_command,
     bind_observation_account, check_in_installation, create_producer_task, decide_dispatch,
-    decide_dispatch_after_receipt,
-    dispatch_schema_is_ready, expire_lapsed_leases, grant_authorization, grant_detail_page_session,
-    grant_detail_page_session_with_lane_deliveries, issue_work_order_lease, open_claim_window,
-    read_collection_task_timeline, read_detail_delivery_reconciliation, read_work_resources,
-    record_detail_page_session_progress, recover_released_orphaned_work_orders,
-    report_account_eligibility, requeue_failed_dispatch, retire_materials,
-    rotate_installation_credential, set_station_accepting, start_producer_attempt,
-    submit_producer_package,
+    decide_dispatch_after_receipt, dispatch_schema_is_ready, expire_lapsed_leases,
+    grant_authorization, grant_detail_page_session, grant_detail_page_session_with_lane_deliveries,
+    issue_work_order_lease, open_claim_window, read_collection_task_timeline,
+    read_detail_delivery_reconciliation, read_work_resources, record_detail_page_session_progress,
+    recover_released_orphaned_work_orders, report_account_eligibility, requeue_failed_dispatch,
+    retire_materials, rotate_installation_credential, set_station_accepting,
+    start_producer_attempt, submit_producer_package,
 };
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use sqlx::{AssertSqlSafe, Row};
@@ -52,13 +51,7 @@ async fn waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued()
     .await
     .unwrap();
 
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .unwrap();
+    let decision = fixture_dispatch(&database, &fixture).await;
     let DispatchDecision::Dispatch {
         lease_ref,
         task_spec,
@@ -404,7 +397,6 @@ async fn scoped_patrol_queues_only_due_rules_owned_by_the_selected_domain() {
     assert!(still_due, "excluded rules retain their schedule");
 }
 
-
 /// 改领域角色先锁目标、再改归属；领域范围的巡检必须同一个顺序（目标 → 归属），
 /// 否则两边各持一把、互等对方，PostgreSQL 以 40P01 杀掉其中一笔。
 #[tokio::test]
@@ -647,9 +639,7 @@ async fn an_unarchived_keyword_rule_is_rejected_before_any_patrol_is_scheduled()
 async fn creator_lease_claims_and_completes_two_scheduled_tasks_in_order() {
     let database = proof_database().await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order receives one ordered lease");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
     assert_eq!(lease.task_ids.len(), 2);
 
     let legacy_task_id: Option<Uuid> =
@@ -698,13 +688,7 @@ async fn creator_lease_claims_and_completes_two_scheduled_tasks_in_order() {
     assert_eq!(capability(&first), "author_profile");
     assert_eq!(task_id(&first), task_id(&first_replay));
 
-    let response_loss_replay = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("lost response retry decides");
+    let response_loss_replay = fixture_dispatch(&database, &fixture).await;
     assert_eq!(task_id(&first), task_id(&response_loss_replay));
 
     let first_task = task_from_dispatch(&first);
@@ -717,21 +701,9 @@ async fn creator_lease_claims_and_completes_two_scheduled_tasks_in_order() {
     assert_task_state(&database, first_task.task_id(), "completed").await;
     assert!(lease_is_live(&database, lease.lease_ref).await);
 
-    let second = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("second sequence dispatch decides");
+    let second = fixture_dispatch(&database, &fixture).await;
     assert_eq!(capability(&second), "profile_discovery");
-    let second_replay = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("second response replay decides");
+    let second_replay = fixture_dispatch(&database, &fixture).await;
     assert_eq!(task_id(&second), task_id(&second_replay));
     let second_task = task_from_dispatch(&second);
     run_scheduled_task(&database, &second_task, fixture.producer_instance_id).await;
@@ -886,16 +858,8 @@ async fn task_read_projection_keeps_queue_attempt_package_and_receipt_distinct()
     .execute(database.pool())
     .await
     .expect("the shared Work Order freezes both Domain purposes before claim");
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first task is claimed");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task = task_from_dispatch(&first);
     run_scheduled_task(&database, &first_task, fixture.producer_instance_id).await;
     assert_task_state(&database, first_task.task_id(), "completed").await;
@@ -960,16 +924,8 @@ async fn task_read_projection_keeps_queue_attempt_package_and_receipt_distinct()
 async fn expired_scheduled_lease_is_historical_not_active_in_task_projection() {
     let database = proof_database_for("collection_task_read_expired_lease").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first task is claimed before the lease expires");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     let claimed_task_id = task_id(&dispatch);
     assert_task_state(&database, claimed_task_id, "in_progress").await;
 
@@ -1016,16 +972,8 @@ async fn expired_scheduled_lease_is_historical_not_active_in_task_projection() {
 async fn failed_browser_start_is_audited_then_returns_work_order_to_shared_queue() {
     let database = proof_database_for("collection_dispatch_failure_recovery").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
-    let first_dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first task is claimed before page startup");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let first_dispatch = fixture_dispatch(&database, &fixture).await;
     let first_task_id = task_id(&first_dispatch);
     assert_task_state(&database, first_task_id, "in_progress").await;
 
@@ -1066,12 +1014,7 @@ async fn failed_browser_start_is_audited_then_returns_work_order_to_shared_queue
     assert_eq!(failure.0, first_task_id);
     assert_eq!(failure.1, fixture.installation_ref);
     assert_eq!(failure.2, "page_timeout");
-    let attempt_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_attempt WHERE task_id=$1")
-            .bind(first_task_id)
-            .fetch_one(database.pool())
-            .await
-            .expect("attempt count is readable");
+    let attempt_count = attempt_count(&database, first_task_id).await;
     assert_eq!(
         attempt_count, 0,
         "a page-start failure is not a producer Attempt"
@@ -1110,13 +1053,7 @@ async fn failed_browser_start_is_audited_then_returns_work_order_to_shared_queue
             retry_after_seconds: 60
         }
     );
-    let failure_count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure WHERE task_id=$1",
-    )
-    .bind(first_task_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("failure count is readable");
+    let failure_count: i64 = failure_count_for_task(&database, first_task_id).await;
     assert_eq!(failure_count, 1, "same failure id is an idempotent replay");
 
     let cooling: bool = sqlx::query_scalar(
@@ -1131,29 +1068,10 @@ async fn failed_browser_start_is_audited_then_returns_work_order_to_shared_queue
         cooling,
         "a different station cannot immediately reopen the same failed page"
     );
-    let during_cooling = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the shared queue remains readable while cooling");
+    let during_cooling = fixture_dispatch(&database, &fixture).await;
     assert!(matches!(during_cooling, DispatchDecision::NothingWaiting));
-    sqlx::query(
-        "UPDATE collection_work_order SET retry_not_before_at=scope_001_now()-interval '1 second' \
-         WHERE work_order_ref=$1",
-    )
-    .bind(fixture.work_order_ref)
-    .execute(database.pool())
-    .await
-    .expect("proof advances only the isolated retry clock");
-    let retry = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("a fresh eligible claim is made after persistent cooling expires");
+    clear_work_order_backoff(&database, fixture.work_order_ref).await;
+    let retry = fixture_dispatch(&database, &fixture).await;
     assert_ne!(
         task_id(&retry),
         first_task_id,
@@ -1168,17 +1086,9 @@ async fn failed_browser_start_is_audited_then_returns_work_order_to_shared_queue
 async fn repeated_author_profile_start_failures_stop_releasing_new_leases() {
     let database = proof_database_for("collection_dispatch_bounded_profile_failures").await;
     let fixture = seed_creator_work_order(&database).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
+    lease_60s(&database, fixture.work_order_ref).await;
     for attempt in 1..=5 {
-        let dispatch = decide_dispatch(
-            &database,
-            &fixture.install_key,
-            &fixture.installation_credential,
-        )
-        .await
-        .expect("a claim exists within the bounded retry window");
+        let dispatch = fixture_dispatch(&database, &fixture).await;
         assert_eq!(capability(&dispatch), "author_profile");
         let outcome = requeue_failed_dispatch(
             &database,
@@ -1192,14 +1102,7 @@ async fn repeated_author_profile_start_failures_stop_releasing_new_leases() {
         .expect("the page-start failure is recorded");
         if attempt < 5 {
             assert!(matches!(outcome, DispatchFailureOutcome::Requeued { .. }));
-            sqlx::query(
-                "UPDATE collection_work_order SET retry_not_before_at=scope_001_now()-interval '1 second' \
-                 WHERE work_order_ref=$1",
-            )
-            .bind(fixture.work_order_ref)
-            .execute(database.pool())
-            .await
-            .expect("only the isolated proof clock advances");
+            clear_work_order_backoff(&database, fixture.work_order_ref).await;
         } else {
             assert_eq!(outcome, DispatchFailureOutcome::Unavailable);
             assert_task_state(&database, task_id(&dispatch), "unavailable").await;
@@ -1224,21 +1127,9 @@ async fn repeated_author_profile_start_failures_stop_releasing_new_leases() {
             .await
             .expect("the independent discovery sibling remains in the current lease");
             assert_eq!(sibling.1, "pending");
-            let sibling_dispatch = decide_dispatch(
-                &database,
-                &fixture.install_key,
-                &fixture.installation_credential,
-            )
-            .await
-            .expect("the independent discovery sibling remains claimable");
+            let sibling_dispatch = fixture_dispatch(&database, &fixture).await;
             assert_eq!(task_id(&sibling_dispatch), sibling.0);
-            let lease_count: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM collection_work_order_lease WHERE work_order_ref=$1",
-            )
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the bounded lease history is readable");
+            let lease_count: i64 = lease_count(&database, fixture.work_order_ref).await;
             assert_eq!(
                 lease_count, 5,
                 "a sixth Lease was not minted for the failed profile"
@@ -1261,36 +1152,17 @@ async fn unavailable_detail_is_audited_without_blocking_later_materials() {
             ),
         )
         .await;
-        let content_public_ref: Uuid = sqlx::query_scalar(
-            "SELECT public_ref FROM linggan_material_content \
-             WHERE platform='xhs' AND content_external_id=$1",
+        let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+        freeze_material(
+            &database,
+            fixture.work_order_ref,
+            content_public_ref,
+            ordinal,
         )
-        .bind(content_external_id)
-        .fetch_one(database.pool())
-        .await
-        .expect("accepted discovery creates the stable material identity");
-        sqlx::query(
-            "INSERT INTO collection_work_order_material_target \
-                 (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-             VALUES ($1,$2,$3,30,2,true)",
-        )
-        .bind(fixture.work_order_ref)
-        .bind(content_public_ref)
-        .bind(ordinal)
-        .execute(database.pool())
-        .await
-        .expect("both exact materials are frozen by the same approved WorkOrder");
+        .await;
     }
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("deepening lease is issued");
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first detail work is claimed");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task_id = task_id(&first);
     assert_eq!(
         task_from_dispatch(&first).raw()["target"]["contentExternalId"],
@@ -1322,21 +1194,10 @@ async fn unavailable_detail_is_audited_without_blocking_later_materials() {
         unavailable_lanes, 4,
         "one unreadable work closes only its own lanes"
     );
-    let attempts: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_attempt WHERE task_id=$1")
-            .bind(first_task_id)
-            .fetch_one(database.pool())
-            .await
-            .expect("attempt history is readable");
+    let attempts = attempt_count(&database, first_task_id).await;
     assert_eq!(attempts, 0, "page unavailability is not a producer Attempt");
 
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the next independent material is still eligible");
+    let next = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&next).raw()["target"]["contentExternalId"],
         "available-second"
@@ -1388,37 +1249,18 @@ async fn an_explicitly_unavailable_page_stops_only_its_lanes_without_fabricating
             ),
         )
         .await;
-        let content_public_ref: Uuid = sqlx::query_scalar(
-            "SELECT public_ref FROM linggan_material_content \
-             WHERE platform='xhs' AND content_external_id=$1",
+        let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+        freeze_material(
+            &database,
+            fixture.work_order_ref,
+            content_public_ref,
+            ordinal,
         )
-        .bind(content_external_id)
-        .fetch_one(database.pool())
-        .await
-        .expect("accepted discovery creates the stable material identity");
-        sqlx::query(
-            "INSERT INTO collection_work_order_material_target \
-                 (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-             VALUES ($1,$2,$3,30,2,true)",
-        )
-        .bind(fixture.work_order_ref)
-        .bind(content_public_ref)
-        .bind(ordinal)
-        .execute(database.pool())
-        .await
-        .expect("both exact materials are frozen by the same approved WorkOrder");
+        .await;
     }
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("deepening lease is issued");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
     let counts_before = package_and_receipt_counts(&database).await;
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first detail work is claimed");
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task_id = task_id(&first);
     assert_eq!(
         task_from_dispatch(&first).raw()["target"]["contentExternalId"],
@@ -1483,12 +1325,7 @@ async fn an_explicitly_unavailable_page_stops_only_its_lanes_without_fabricating
     .expect("the neighbouring material keeps its own lanes");
     assert_eq!(neighbour_lanes, 4, "同一张工单里的相邻作品不被连坐");
 
-    let attempts: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_attempt WHERE task_id=$1")
-            .bind(first_task_id)
-            .fetch_one(database.pool())
-            .await
-            .expect("attempt history is readable");
+    let attempts = attempt_count(&database, first_task_id).await;
     assert_eq!(attempts, 0, "页面不可用不是一次 Attempt");
     assert_eq!(
         package_and_receipt_counts(&database).await,
@@ -1510,24 +1347,13 @@ async fn an_explicitly_unavailable_page_stops_only_its_lanes_without_fabricating
         lease_is_live(&database, lease.lease_ref).await,
         "还有可执行的相邻成员时，租约不因这一篇停止而收束"
     );
-    let work_order_state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the work order state is readable");
+    let work_order_state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(
         work_order_state, "leased",
         "一张工单里的一篇不可用不等于整单耗尽"
     );
 
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the neighbouring material is still eligible");
+    let next = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&next).raw()["target"]["contentExternalId"],
         "still-available"
@@ -1544,13 +1370,7 @@ async fn an_explicitly_unavailable_page_stops_only_its_lanes_without_fabricating
     .await
     .expect("a lost terminal acknowledgement remains idempotent");
     assert_eq!(replay, DispatchFailureOutcome::Unavailable);
-    let failure_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure WHERE task_id=$1",
-    )
-    .bind(first_task_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("failure rows are readable");
+    let failure_rows: i64 = failure_count_for_task(&database, first_task_id).await;
     assert_eq!(failure_rows, 1, "重放不追加第二条失败事实");
 }
 
@@ -1566,33 +1386,10 @@ async fn rejected_capture_package_ends_only_its_lane_without_reopening_the_page(
         "https://www.xiaohongshu.com/explore/delivery-rejected-note?xsec_token=SIGNED_FIXTURE&xsec_source=pc_user",
     )
     .await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the frozen material identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-             (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the work order freezes every approved detail lane");
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("a deepening lease is issued");
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the page-owning detail task is claimed");
+    let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    lease_60s(&database, fixture.work_order_ref).await;
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task_id = task_id(&first);
     assert_eq!(
         task_from_dispatch(&first).raw()["capabilitiesRequested"][0],
@@ -1639,13 +1436,7 @@ async fn rejected_capture_package_ends_only_its_lane_without_reopening_the_page(
         3,
         "other cached lanes remain deliverable without another page read"
     );
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the next approved lane can use the retained page session");
+    let next = fixture_dispatch(&database, &fixture).await;
     assert_ne!(task_id(&next), first_task_id);
 }
 
@@ -1663,39 +1454,20 @@ async fn repeated_detail_read_failure_becomes_blocked_without_stalling_later_mat
             ),
         )
         .await;
-        let content_public_ref: Uuid = sqlx::query_scalar(
-            "SELECT public_ref FROM linggan_material_content \
-             WHERE platform='xhs' AND content_external_id=$1",
+        let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+        freeze_material(
+            &database,
+            fixture.work_order_ref,
+            content_public_ref,
+            ordinal,
         )
-        .bind(content_external_id)
-        .fetch_one(database.pool())
-        .await
-        .expect("accepted discovery creates the stable material identity");
-        sqlx::query(
-            "INSERT INTO collection_work_order_material_target \
-                 (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-             VALUES ($1,$2,$3,30,2,true)",
-        )
-        .bind(fixture.work_order_ref)
-        .bind(content_public_ref)
-        .bind(ordinal)
-        .execute(database.pool())
-        .await
-        .expect("both exact materials are frozen by the same approved WorkOrder");
+        .await;
     }
 
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("deepening lease is issued");
+    lease_60s(&database, fixture.work_order_ref).await;
     let mut failure_task_ids = Vec::new();
     for retry in 1..=2 {
-        let decision = decide_dispatch(
-            &database,
-            &fixture.install_key,
-            &fixture.installation_credential,
-        )
-        .await
-        .expect("the frozen first detail is eligible until its bounded retry limit");
+        let decision = fixture_dispatch(&database, &fixture).await;
         assert_eq!(
             task_from_dispatch(&decision).raw()["target"]["contentExternalId"],
             "blocked-first"
@@ -1718,23 +1490,10 @@ async fn repeated_detail_read_failure_becomes_blocked_without_stalling_later_mat
                 retry_after_seconds: 60 * (1 << (retry - 1))
             }
         );
-        sqlx::query(
-            "UPDATE collection_work_order SET retry_not_before_at=scope_001_now()-interval '1 second' \
-             WHERE work_order_ref=$1",
-        )
-        .bind(fixture.work_order_ref)
-        .execute(database.pool())
-        .await
-        .expect("only the isolated proof clock advances between recoveries");
+        clear_work_order_backoff(&database, fixture.work_order_ref).await;
     }
 
-    let third = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the exact same frozen material receives its final bounded attempt");
+    let third = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&third).raw()["target"]["contentExternalId"],
         "blocked-first"
@@ -1812,13 +1571,7 @@ async fn repeated_detail_read_failure_becomes_blocked_without_stalling_later_mat
     .expect("a lost terminal acknowledgement replays its real disposition");
     assert_eq!(replay, DispatchFailureOutcome::Blocked);
 
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("later independent frozen material is not held behind the blocked one");
+    let next = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&next).raw()["target"]["contentExternalId"],
         "eligible-second"
@@ -1837,36 +1590,11 @@ async fn rejected_signed_detail_url_is_never_reopened_but_a_fresh_discovery_url_
     let rejected_url = format!(
         "https://www.xiaohongshu.com/explore/{content_external_id}?xsec_token=REJECTED_FIXTURE&xsec_source=pc_user"
     );
-    submit_profile_discovery(&database, content_external_id, &rejected_url).await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content \
-         WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-             (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the original work order freezes the one material");
+    let content_public_ref = accept_material(&database, content_external_id, &rejected_url).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
 
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("original detail work is leased");
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the signed URL is dispatched once");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task_id = task_id(&first);
     let dispatched_url = match first {
         DispatchDecision::Dispatch {
@@ -1938,23 +1666,8 @@ async fn rejected_signed_detail_url_is_never_reopened_but_a_fresh_discovery_url_
     );
     submit_profile_discovery(&database, content_external_id, &fresh_url).await;
     let new_work_order_ref = seed_second_queued_work_order(&database, &fixture).await;
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-             (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(new_work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the later approved work order freezes the same durable content identity");
-    let fresh = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the later work order is eligible");
+    freeze_material(&database, new_work_order_ref, content_public_ref, 1).await;
+    let fresh = fixture_dispatch(&database, &fixture).await;
     assert!(matches!(
         fresh,
         DispatchDecision::Dispatch { execution_source_url: Some(url), .. } if url == fresh_url
@@ -1966,16 +1679,8 @@ async fn rejected_signed_detail_url_is_never_reopened_but_a_fresh_discovery_url_
 async fn released_orphaned_work_order_is_recovered_without_rewriting_old_lease_history() {
     let database = proof_database_for("collection_dispatch_orphaned_work_order").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("fixture work is leased once");
-    let claimed = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first historical task is claimed");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let claimed = fixture_dispatch(&database, &fixture).await;
     let historical_task_id = task_id(&claimed);
     sqlx::query(
         "UPDATE collection_work_order_lease \
@@ -1992,12 +1697,7 @@ async fn released_orphaned_work_order_is_recovered_without_rewriting_old_lease_h
             .expect("released orphan is safely returned to the queue"),
         1
     );
-    let state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("recovered work order is readable");
+    let state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(state, "queued");
     assert_task_state(&database, historical_task_id, "in_progress").await;
     assert!(!lease_is_live(&database, lease.lease_ref).await);
@@ -2029,9 +1729,7 @@ async fn maintenance_reconciles_every_domain_regardless_of_the_patrol_domain() {
     .expect("the fixture target is also observed by the second Domain");
 
     // 所选领域：一份孤儿工单（租约已释放、工单仍停在 leased）。
-    let orphan_lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("fixture work is leased once");
+    let orphan_lease = lease_60s(&database, fixture.work_order_ref).await;
     sqlx::query(
         "UPDATE collection_work_order_lease \
          SET released_at=scope_001_now(),release_reason='station_unavailable' WHERE lease_ref=$1",
@@ -2195,30 +1893,15 @@ async fn scoped_cover_projection_uses_the_global_latest_discovery() {
 async fn late_scheduled_submission_keeps_material_without_advancing_revoked_execution() {
     let database = proof_database_for("collection_dispatch_submission_fence").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("task is claimed");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     let task = task_from_dispatch(&dispatch);
     let attempt = attempt(task.task_id(), fixture.producer_instance_id);
     assert!(matches!(
         start_producer_attempt(&database, &attempt).await,
         Ok(RuntimeAttemptOutcome::Started { .. })
     ));
-    sqlx::query(
-        "UPDATE collection_work_order_lease \
-         SET released_at = scope_001_now(), release_reason = 'revoked' WHERE lease_ref = $1",
-    )
-    .bind(lease.lease_ref)
-    .execute(database.pool())
-    .await
-    .expect("lease is revoked after attempt start");
+    revoke_lease(&database, lease.lease_ref).await;
 
     let submission = scheduled_submission(&task, &attempt, fixture.producer_instance_id);
     let outcome = submit_producer_package(&database, &submission)
@@ -2252,16 +1935,8 @@ async fn late_scheduled_submission_keeps_material_without_advancing_revoked_exec
 async fn a_lost_submission_response_still_replays_after_its_lease_closed() {
     let database = proof_database_for("collection_dispatch_lost_response_replay").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order receives one ordered lease");
-    let first = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("first task is claimed");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let first = fixture_dispatch(&database, &fixture).await;
     let first_task = task_from_dispatch(&first);
     let first_attempt = attempt(first_task.task_id(), fixture.producer_instance_id);
     assert!(matches!(
@@ -2280,13 +1955,7 @@ async fn a_lost_submission_response_still_replays_after_its_lease_closed() {
     // The browser never received that response, so its durable outbox row stays and will be
     // replayed. Meanwhile the remaining frozen lane finishes and its own delivery closes the
     // lease — the exact state in which the client has already earned a receipt it cannot see.
-    let second = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("second sequence dispatch decides");
+    let second = fixture_dispatch(&database, &fixture).await;
     run_scheduled_task(
         &database,
         &task_from_dispatch(&second),
@@ -2335,34 +2004,10 @@ async fn navigation_time_lane_identities_outlive_a_closed_lease_without_imperson
     let signed_url = format!(
         "https://www.xiaohongshu.com/user/profile/creator-fixture/{content_external_id}?xsec_token=SIGNED_PREPARATION%3D&xsec_source=pc_user"
     );
-    submit_profile_discovery(&database, content_external_id, &signed_url).await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-         (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the work order freezes all four lanes");
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("material deepening lease is issued");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("detail dispatch is decided");
+    let content_public_ref = accept_material(&database, content_external_id, &signed_url).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     let task = task_from_dispatch(&dispatch);
     let execution_source_url = match &dispatch {
         DispatchDecision::Dispatch {
@@ -2461,14 +2106,7 @@ async fn navigation_time_lane_identities_outlive_a_closed_lease_without_imperson
     }
 
     // 页面读完、服务端此后不可达：租约关闭，通道任务从未被单独领取。
-    sqlx::query(
-        "UPDATE collection_work_order_lease \
-         SET released_at = scope_001_now(), release_reason = 'revoked' WHERE lease_ref = $1",
-    )
-    .bind(lease.lease_ref)
-    .execute(database.pool())
-    .await
-    .expect("lease is revoked after the page was read");
+    revoke_lease(&database, lease.lease_ref).await;
     assert!(!lease_is_live(&database, lease.lease_ref).await);
 
     let media_lane = prepared
@@ -2613,34 +2251,10 @@ async fn delivery_reconciliation_counts_receipts_not_the_session_marker() {
     let signed_url = format!(
         "https://www.xiaohongshu.com/user/profile/creator-fixture/{content_external_id}?xsec_token=SIGNED_RECONCILE%3D&xsec_source=pc_user"
     );
-    submit_profile_discovery(&database, content_external_id, &signed_url).await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-         (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the work order freezes all four lanes");
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("material deepening lease is issued");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("detail dispatch is decided");
+    let content_public_ref = accept_material(&database, content_external_id, &signed_url).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     let task = task_from_dispatch(&dispatch);
     let execution_source_url = match &dispatch {
         DispatchDecision::Dispatch {
@@ -2816,7 +2430,10 @@ async fn a_completed_detail_receipt_only_continues_its_own_cached_lanes() {
     let database = proof_database_for("collection_dispatch_cached_detail").await;
     let fixture = seed_creator_work_order(&database).await;
     let mut urls = Vec::new();
-    for (index, external_id) in ["note-pilot-first", "note-pilot-second"].into_iter().enumerate() {
+    for (index, external_id) in ["note-pilot-first", "note-pilot-second"]
+        .into_iter()
+        .enumerate()
+    {
         let url = format!(
             "https://www.xiaohongshu.com/user/profile/creator-fixture/{external_id}?xsec_token=SIGNED_TEST%3D&xsec_source=pc_user"
         );
@@ -2836,21 +2453,28 @@ async fn a_completed_detail_receipt_only_continues_its_own_cached_lanes() {
         urls.push(url);
     }
 
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .unwrap();
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
     let installation = &fixture.install_key;
     let credential = &fixture.installation_credential;
     assert!(matches!(
-        decide_dispatch_after_receipt(&database, installation, credential, Some(Uuid::new_v4())).await.unwrap(),
+        decide_dispatch_after_receipt(&database, installation, credential, Some(Uuid::new_v4()))
+            .await
+            .unwrap(),
         DispatchDecision::NothingWaiting
     ));
     assert_task_state(&database, lease.task_ids[0], "pending").await;
-    let initial = decide_dispatch(&database, installation, credential).await.unwrap();
+    let initial = decide_dispatch(&database, installation, credential)
+        .await
+        .unwrap();
     assert_eq!(task_id(&initial), lease.task_ids[0]);
     let DetailPageSessionGrant::Authorized { prepared_lanes, .. } =
         grant_detail_page_session_with_lane_deliveries(
-            &database, installation, credential, lease.task_ids[0], Uuid::new_v4(), &urls[0],
+            &database,
+            installation,
+            credential,
+            lease.task_ids[0],
+            Uuid::new_v4(),
+            &urls[0],
         )
         .await
         .unwrap()
@@ -2860,24 +2484,39 @@ async fn a_completed_detail_receipt_only_continues_its_own_cached_lanes() {
     assert_eq!(prepared_lanes.len(), 4);
     let mut receipt_ref = deliver_prepared_lane(&database, &fixture, &prepared_lanes[0]).await;
     for lane in &prepared_lanes[1..] {
-        let fast = decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap();
+        let fast =
+            decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref))
+                .await
+                .unwrap();
         assert!(matches!(
             fast,
             DispatchDecision::Dispatch { task_id, lease_ref, execution_source_url: None, page_session_plan: None, .. }
             if task_id==lane.task_id && lease_ref==lease.lease_ref
         ));
         let replay =
-            decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap();
-        assert_eq!(task_id(&replay), lane.task_id, "the same receipt replays an in-progress cached task");
+            decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref))
+                .await
+                .unwrap();
+        assert_eq!(
+            task_id(&replay),
+            lane.task_id,
+            "the same receipt replays an in-progress cached task"
+        );
         receipt_ref = deliver_prepared_lane(&database, &fixture, lane).await;
     }
     assert!(matches!(
-        decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap(),
+        decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref))
+            .await
+            .unwrap(),
         DispatchDecision::NothingWaiting
     ));
     assert_task_state(&database, lease.task_ids[4], "pending").await;
     assert_eq!(
-        task_id(&decide_dispatch(&database, installation, credential).await.unwrap()),
+        task_id(
+            &decide_dispatch(&database, installation, credential)
+                .await
+                .unwrap()
+        ),
         lease.task_ids[4],
         "only ordinary dispatch can start the second note"
     );
@@ -2929,7 +2568,10 @@ async fn deliver_prepared_lane(
         .expect("a lane package is retained under its prepared identity");
     match outcome {
         RuntimeSubmissionOutcome::Acknowledged { receipt_ref, .. } => receipt_ref,
-        other => panic!("the {} lane must be acknowledged, got {other:?}", lane.capability),
+        other => panic!(
+            "the {} lane must be acknowledged, got {other:?}",
+            lane.capability
+        ),
     }
 }
 
@@ -2938,16 +2580,8 @@ async fn deliver_prepared_lane(
 async fn replacement_installation_releases_stale_work_instead_of_adopting_it() {
     let database = proof_database_for("collection_dispatch_installation_takeover").await;
     let fixture = seed_creator_work_order(&database).await;
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("creator work order is leased");
-    let old_dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("old installation claims the first task");
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
+    let old_dispatch = fixture_dispatch(&database, &fixture).await;
     let original_task_id = task_id(&old_dispatch);
 
     open_claim_window(&database, fixture.station_ref, 1)
@@ -3067,34 +2701,11 @@ async fn detail_dispatch_uses_the_latest_accepted_signed_discovery_url_outside_t
         resource.collection_context.author_identity_match_state,
         "NOT_VERIFIED"
     );
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-         (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the work order freezes one authorized material target");
+    let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
 
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("material deepening lease is issued");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("detail dispatch is decided");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     match dispatch {
         DispatchDecision::Dispatch {
             task_spec,
@@ -3143,13 +2754,7 @@ async fn detail_only_scope_claims_only_detail_and_rejects_orphaned_replies() {
         "https://www.xiaohongshu.com/user/profile/creator-fixture/note-detail-only-execution?xsec_token=SIGNED_DETAIL_ONLY%3D&xsec_source=pc_user",
     )
     .await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
+    let content_public_ref = xhs_content_ref(&database, content_external_id).await;
     sqlx::query(
         "INSERT INTO collection_work_order_material_target \
          (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
@@ -3174,16 +2779,8 @@ async fn detail_only_scope_claims_only_detail_and_rejects_orphaned_replies() {
         "0038 refuses replies when the approved comment scope is zero"
     );
 
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("a content-detail-capable station can lease the narrow scope");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("one narrow task is claimed through the shared dispatcher");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     match dispatch {
         DispatchDecision::Dispatch {
             task_spec,
@@ -3226,13 +2823,7 @@ async fn a_work_order_past_its_shelf_life_leaves_the_queue_instead_of_waiting_fo
 
     let runnable = seed_second_queued_work_order(&database, &fixture).await;
 
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the poll answers without tripping over the stale order");
+    let decision = fixture_dispatch(&database, &fixture).await;
     let dispatched_work_order: Uuid = sqlx::query_scalar(
         "SELECT lease.work_order_ref FROM collection_work_order_lease lease \
          JOIN collection_work_order_lease_task task USING(lease_ref) WHERE task.task_id=$1",
@@ -3243,12 +2834,7 @@ async fn a_work_order_past_its_shelf_life_leaves_the_queue_instead_of_waiting_fo
     .expect("a dispatched task belongs to exactly one work order");
     assert_eq!(dispatched_work_order, runnable);
 
-    let stale_state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the stale order stays readable");
+    let stale_state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(
         stale_state, "cancelled",
         "只把它从候选里滤掉是不够的：它会继续以「等待」的样子留在队列里说假话"
@@ -3271,13 +2857,7 @@ async fn a_leased_work_order_is_not_cancelled_by_its_own_shelf_life() {
     .execute(database.pool())
     .await
     .expect("the order is claimable");
-    decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the station claims it");
+    fixture_dispatch(&database, &fixture).await;
     // 它现在真的在跑；此刻让保质期到期。
     sqlx::query(
         "UPDATE collection_work_order SET expires_at=scope_001_now()-interval '1 second' \
@@ -3288,19 +2868,8 @@ async fn a_leased_work_order_is_not_cancelled_by_its_own_shelf_life() {
     .await
     .expect("proof advances only the isolated shelf-life clock");
 
-    decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the next poll runs the expiry sweep");
-    let state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the leased order stays readable");
+    fixture_dispatch(&database, &fixture).await;
+    let state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(
         state, "leased",
         "正在执行的工单不能因为保质期到了就被取消——它的租约结束后才轮到这条规则"
@@ -3343,13 +2912,7 @@ async fn a_lapsed_authorization_at_the_queue_head_does_not_hide_runnable_work_be
 
     let runnable = seed_second_queued_work_order(&database, &fixture).await;
 
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the same poll keeps looking past an order it can never run");
+    let decision = fixture_dispatch(&database, &fixture).await;
     let dispatched_work_order: Uuid = sqlx::query_scalar(
         "SELECT lease.work_order_ref FROM collection_work_order_lease lease \
          JOIN collection_work_order_lease_task task USING(lease_ref) WHERE task.task_id=$1",
@@ -3363,12 +2926,7 @@ async fn a_lapsed_authorization_at_the_queue_head_does_not_hide_runnable_work_be
         "the runnable order behind the lapsed one is what gets dispatched"
     );
 
-    let poisoned_state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the poisoned order stays readable");
+    let poisoned_state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(
         poisoned_state, "cancelled",
         "an order whose authorization is gone is finished, not queued for a retry that can never succeed"
@@ -3401,38 +2959,18 @@ async fn a_missing_locator_stops_only_its_own_material_without_requeueing_foreve
             "https://www.xiaohongshu.com/explore/executable-note?xsec_token=SIGNED_FIXTURE&xsec_source=pc_user",
         ),
     ] {
-        submit_profile_discovery(&database, content_external_id, url).await;
-        let content_public_ref: Uuid = sqlx::query_scalar(
-            "SELECT public_ref FROM linggan_material_content \
-             WHERE platform='xhs' AND content_external_id=$1",
+        let content_public_ref = accept_material(&database, content_external_id, url).await;
+        freeze_material(
+            &database,
+            fixture.work_order_ref,
+            content_public_ref,
+            ordinal,
         )
-        .bind(content_external_id)
-        .fetch_one(database.pool())
-        .await
-        .expect("accepted discovery creates the stable material identity");
-        sqlx::query(
-            "INSERT INTO collection_work_order_material_target \
-                 (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-             VALUES ($1,$2,$3,30,2,true)",
-        )
-        .bind(fixture.work_order_ref)
-        .bind(content_public_ref)
-        .bind(ordinal)
-        .execute(database.pool())
-        .await
-        .expect("the approved material scope is frozen on the work order");
+        .await;
     }
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("deepening lease is issued");
+    lease_60s(&database, fixture.work_order_ref).await;
 
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("一次派发请求仍要给出答案");
+    let decision = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&decision).raw()["target"]["contentExternalId"],
         "executable-note",
@@ -3466,12 +3004,7 @@ async fn a_missing_locator_stops_only_its_own_material_without_requeueing_foreve
     .await
     .expect("the fabricated-fact check is readable");
     assert_eq!(fabricated, 0, "停止不能伪造 Attempt 或 Package");
-    let work_order_state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the work order state stays readable");
+    let work_order_state = queue_state(&database, fixture.work_order_ref).await;
     assert_ne!(
         work_order_state, "queued",
         "缺输入不是可重试的失败，不能把整张工单退回队列等下一轮"
@@ -3487,24 +3020,14 @@ async fn a_missing_locator_stops_only_its_own_material_without_requeueing_foreve
             .fetch_one(database.pool())
             .await
             .expect("lease count is readable");
-    let stop_events_at_stop: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_input_missing'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("stop events are readable");
+    let stop_events_at_stop: i64 =
+        failure_count_for_code(&database, "execution_input_missing").await;
     assert!(
         stop_events_at_stop > 0 && stop_events_at_stop <= 4,
         "停止事实按归属的通道各记一次，不按调度轮数增长：{stop_events_at_stop}"
     );
-    let cooling_requeues: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_locator_unavailable'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("the cooldown-retry ledger is readable");
+    let cooling_requeues: i64 =
+        failure_count_for_code(&database, "execution_locator_unavailable").await;
     assert_eq!(
         cooling_requeues, 0,
         "缺输入不能被记成「进冷却、过一会儿再来」——那条码属于页面读取失败，不属于从未开始的成员"
@@ -3535,13 +3058,7 @@ async fn a_missing_locator_stops_only_its_own_material_without_requeueing_foreve
         leases_after, leases_at_stop,
         "停止之后 100 轮调度不得再新建租约"
     );
-    let stop_events_after: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_input_missing'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("stop events are readable");
+    let stop_events_after: i64 = failure_count_for_code(&database, "execution_input_missing").await;
     assert_eq!(
         stop_events_after, stop_events_at_stop,
         "停止事实只记一次，不随调度轮数增长"
@@ -3582,39 +3099,15 @@ async fn a_lease_whose_members_all_lack_execution_input_ends_as_a_stop_not_a_com
         "https://www.xiaohongshu.com/explore/no-locator-note",
     )
     .await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content \
-         WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable material identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-             (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the approved material scope is frozen on the work order");
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("the lease is issued");
+    let content_public_ref = xhs_content_ref(&database, content_external_id).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
     assert!(
         lease_is_live(&database, lease.lease_ref).await,
         "前置：租约先要真的发出来，否则后面的释放断言是空转"
     );
 
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("一次派发请求仍要给出答案");
+    let decision = fixture_dispatch(&database, &fixture).await;
     assert!(
         matches!(decision, DispatchDecision::NothingWaiting),
         "没有可执行入口的成员不该派给工位，实际是 {decision:?}"
@@ -3639,12 +3132,7 @@ async fn a_lease_whose_members_all_lack_execution_input_ends_as_a_stop_not_a_com
          （execution_locator_unavailable）"
     );
 
-    let work_order_state: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the work order state stays readable");
+    let work_order_state = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(
         work_order_state, "cancelled",
         "一篇都没取回却记成 completed 就是制造成功；退回 queued 则每一轮都会被重新领取、\
@@ -3671,13 +3159,8 @@ async fn a_lease_whose_members_all_lack_execution_input_ends_as_a_stop_not_a_com
             .fetch_one(database.pool())
             .await
             .expect("lease count is readable");
-    let stop_events_at_stop: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_input_missing'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("stop events are readable");
+    let stop_events_at_stop: i64 =
+        failure_count_for_code(&database, "execution_input_missing").await;
     assert_eq!(
         stop_events_at_stop, 1,
         "四条通道共用同一次页面打开，缺输入这件事只记一次；重复记账会让运维看板上的\
@@ -3708,23 +3191,12 @@ async fn a_lease_whose_members_all_lack_execution_input_ends_as_a_stop_not_a_com
         leases_after, leases_at_stop,
         "停止之后 100 轮调度不得再新建租约"
     );
-    let stop_events_after: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_input_missing'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("stop events are readable");
+    let stop_events_after: i64 = failure_count_for_code(&database, "execution_input_missing").await;
     assert_eq!(
         stop_events_after, stop_events_at_stop,
         "停止事实不随调度轮数增长"
     );
-    let state_after: String =
-        sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
-            .bind(fixture.work_order_ref)
-            .fetch_one(database.pool())
-            .await
-            .expect("the work order state stays readable");
+    let state_after = queue_state(&database, fixture.work_order_ref).await;
     assert_eq!(state_after, "cancelled", "100 轮调度之后仍然是同一个结论");
 }
 
@@ -3753,36 +3225,11 @@ async fn an_in_progress_replay_with_a_dead_locator_keeps_the_attempt_and_never_r
     let held_url = format!(
         "https://www.xiaohongshu.com/explore/{content_external_id}?xsec_token=HELD_FIXTURE&xsec_source=pc_user"
     );
-    submit_profile_discovery(&database, content_external_id, &held_url).await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content \
-         WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable material identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-             (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the approved material scope is frozen on the work order");
-    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("the detail work is leased");
+    let content_public_ref = accept_material(&database, content_external_id, &held_url).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    let lease = lease_60s(&database, fixture.work_order_ref).await;
 
-    let decided = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the first poll hands the detail lane to the browser");
+    let decided = fixture_dispatch(&database, &fixture).await;
     assert_eq!(capability(&decided), "content_detail");
     let task = task_from_dispatch(&decided);
     assert_task_state(&database, task.task_id(), "in_progress").await;
@@ -3827,13 +3274,7 @@ async fn an_in_progress_replay_with_a_dead_locator_keeps_the_attempt_and_never_r
     let scene_before = execution_scene(&database, task.task_id(), lease.lease_ref).await;
 
     // 应答丢了，插件再问一次。
-    let replay = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("a lost-response retry still gets an answer");
+    let replay = fixture_dispatch(&database, &fixture).await;
     assert!(
         matches!(replay, DispatchDecision::ExecutionLocatorUnavailable { .. }),
         "地址不可用就不再交给浏览器导航：{replay:?}"
@@ -3879,13 +3320,7 @@ async fn an_in_progress_replay_with_a_dead_locator_keeps_the_attempt_and_never_r
     );
 
     // 尚未开始的其它通道：同一条死地址，但它们没有可损失的执行事实，按缺输入停下。
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("the poll after delivery still gets an answer");
+    let next = fixture_dispatch(&database, &fixture).await;
     assert!(
         !matches!(next, DispatchDecision::Dispatch { .. }),
         "同一条死地址不得再交给浏览器导航：{next:?}"
@@ -3943,13 +3378,7 @@ async fn an_in_progress_replay_with_a_dead_locator_keeps_the_attempt_and_never_r
         (scene_before.leases, scene_before.lease_tasks),
         "空转不得靠新建租约或任务假装在推进"
     );
-    let stop_events: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure \
-         WHERE failure_code='execution_input_missing'",
-    )
-    .fetch_one(database.pool())
-    .await
-    .expect("stop events are readable");
+    let stop_events: i64 = failure_count_for_code(&database, "execution_input_missing").await;
     assert!(
         stop_events > 0 && stop_events <= 3,
         "停止事实按归属的通道各记一次，不按轮数增长：{stop_events}"
@@ -3971,9 +3400,7 @@ async fn detail_read_failure_budget_follows_the_requirement_scope_across_new_wor
     let first_url = "https://www.xiaohongshu.com/explore/budget-scope-target?xsec_token=FIRST_TOKEN&xsec_source=pc_user";
     let content_public_ref = accept_material(&database, "budget-scope-target", first_url).await;
     freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("第一张工单发出租约");
+    lease_60s(&database, fixture.work_order_ref).await;
 
     let first = fail_dispatched_detail(
         &database,
@@ -4010,9 +3437,7 @@ async fn detail_read_failure_budget_follows_the_requirement_scope_across_new_wor
 
     let second_order = seed_followup_frozen_work_order(&database, &fixture).await;
     freeze_material(&database, second_order, content_public_ref, 1).await;
-    issue_work_order_lease(&database, second_order, 60)
-        .await
-        .expect("第二张工单发出租约");
+    lease_60s(&database, second_order).await;
     let second =
         fail_dispatched_detail(&database, &fixture, second_order, "budget-scope-target").await;
     assert_eq!(
@@ -4025,9 +3450,7 @@ async fn detail_read_failure_budget_follows_the_requirement_scope_across_new_wor
 
     let third_order = seed_followup_frozen_work_order(&database, &fixture).await;
     freeze_material(&database, third_order, content_public_ref, 1).await;
-    issue_work_order_lease(&database, third_order, 60)
-        .await
-        .expect("第三张工单发出租约");
+    lease_60s(&database, third_order).await;
     let third =
         fail_dispatched_detail(&database, &fixture, third_order, "budget-scope-target").await;
     assert_eq!(
@@ -4084,16 +3507,8 @@ async fn detail_read_failure_budget_follows_the_requirement_scope_across_new_wor
     let fourth_order = seed_followup_frozen_work_order(&database, &fixture).await;
     freeze_material(&database, fourth_order, content_public_ref, 1).await;
     freeze_material(&database, fourth_order, healthy_ref, 2).await;
-    issue_work_order_lease(&database, fourth_order, 60)
-        .await
-        .expect("预算用尽的成员不该让这张工单发不出租约");
-    let next = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("同批里完好的那一篇仍要派出去");
+    lease_60s(&database, fourth_order).await;
+    let next = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&next).raw()["target"]["contentExternalId"].as_str(),
         Some("budget-scope-healthy")
@@ -4117,9 +3532,7 @@ async fn the_same_content_under_two_targets_keeps_two_independent_detail_budgets
     )
     .await;
     freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("目标 A 的工单发出租约");
+    lease_60s(&database, fixture.work_order_ref).await;
     for attempt in 1..=3 {
         let outcome = fail_dispatched_detail(
             &database,
@@ -4172,16 +3585,8 @@ async fn the_same_content_under_two_targets_keeps_two_independent_detail_budgets
     relate_target_to_primary_domain(&database, target_b).await;
     let order_b = seed_followup_frozen_work_order_for_target(&database, &fixture, target_b).await;
     freeze_material(&database, order_b, content_public_ref, 1).await;
-    issue_work_order_lease(&database, order_b, 60)
-        .await
-        .expect("同一台工位、同一篇作品，换一个需求范围照常发租约");
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("目标 B 的工单可以派");
+    lease_60s(&database, order_b).await;
+    let decision = fixture_dispatch(&database, &fixture).await;
     assert_eq!(
         task_from_dispatch(&decision).raw()["target"]["contentExternalId"].as_str(),
         Some("shared-content"),
@@ -4246,9 +3651,7 @@ async fn legacy_unfrozen_orders_record_unverified_prior_failures_without_spendin
     .await;
     freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
     set_work_order_execution_input_frozen(&database, fixture.work_order_ref, false).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("本表建立之前的老工单照常发租约");
+    lease_60s(&database, fixture.work_order_ref).await;
 
     for (attempt, expected_seconds) in [(1_i32, 60_u32), (2, 120)] {
         let outcome = fail_dispatched_detail(
@@ -4306,9 +3709,7 @@ async fn legacy_unfrozen_orders_record_unverified_prior_failures_without_spendin
 
     let fresh_order = seed_followup_frozen_work_order(&database, &fixture).await;
     freeze_material(&database, fresh_order, content_public_ref, 1).await;
-    issue_work_order_lease(&database, fresh_order, 60)
-        .await
-        .expect("新工单发出租约");
+    lease_60s(&database, fresh_order).await;
     let outcome = fail_dispatched_detail(&database, &fixture, fresh_order, "legacy-content").await;
     assert_eq!(
         outcome,
@@ -4351,16 +3752,8 @@ async fn a_late_detail_read_failure_never_spends_the_budget_of_an_already_accept
     )
     .await;
     freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("这一篇的详情通道发出租约");
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("这一篇的正文通道可以派");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let decision = fixture_dispatch(&database, &fixture).await;
     assert_eq!(capability(&decision), "content_detail");
 
     // 正文已经由一次正常交付接纳（夹具走的是与生产同一条 Package 接纳路径）。
@@ -4461,16 +3854,8 @@ async fn duplicate_detail_failure_reports_count_once_and_keep_one_current_row() 
     )
     .await;
     freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("这一篇的详情通道发出租约");
-    let decision = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("这一篇的正文通道可以派");
+    lease_60s(&database, fixture.work_order_ref).await;
+    let decision = fixture_dispatch(&database, &fixture).await;
     let task = task_id(&decision);
     let failure_ref = Uuid::new_v4();
     let (left, right) = tokio::join!(
@@ -4669,12 +4054,7 @@ async fn queue_state(database: &Database, work_order_ref: Uuid) -> String {
         .expect("the work order is readable")
 }
 
-/// 接纳一篇作品的发现地址，并回答它稳定的材料身份。
-///
-/// 这一步不能省：工单执行的是**冻过的已知作品**，而一篇作品要先有一条已接纳的签名地址，
-/// 准入与派发才认它有执行入口。
-async fn accept_material(database: &Database, content_external_id: &str, signed_url: &str) -> Uuid {
-    submit_profile_discovery(database, content_external_id, signed_url).await;
+async fn xhs_content_ref(database: &Database, content_external_id: &str) -> Uuid {
     sqlx::query_scalar(
         "SELECT public_ref FROM linggan_material_content \
          WHERE platform='xhs' AND content_external_id=$1",
@@ -4683,6 +4063,23 @@ async fn accept_material(database: &Database, content_external_id: &str, signed_
     .fetch_one(database.pool())
     .await
     .expect("accepted discovery creates the stable material identity")
+}
+
+async fn attempt_count(database: &Database, task_id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_attempt WHERE task_id=$1")
+        .bind(task_id)
+        .fetch_one(database.pool())
+        .await
+        .expect("attempt count is readable")
+}
+
+/// 接纳一篇作品的发现地址，并回答它稳定的材料身份。
+///
+/// 这一步不能省：工单执行的是**冻过的已知作品**，而一篇作品要先有一条已接纳的签名地址，
+/// 准入与派发才认它有执行入口。
+async fn accept_material(database: &Database, content_external_id: &str, signed_url: &str) -> Uuid {
+    submit_profile_discovery(database, content_external_id, signed_url).await;
+    xhs_content_ref(database, content_external_id).await
 }
 
 /// 把一篇作品冻进这张工单要执行的范围——工单执行的是冻结过的已知集合，不是「再看一眼」。
@@ -4705,6 +4102,60 @@ async fn freeze_material(
     .execute(database.pool())
     .await
     .expect("the frozen material scope is recorded");
+}
+
+async fn fixture_dispatch(database: &Database, fixture: &Fixture) -> DispatchDecision {
+    decide_dispatch(
+        database,
+        &fixture.install_key,
+        &fixture.installation_credential,
+    )
+    .await
+    .expect("dispatch decision succeeds")
+}
+
+async fn lease_60s(database: &Database, work_order_ref: Uuid) -> linggan_evidence::IssuedLease {
+    issue_work_order_lease(database, work_order_ref, 60)
+        .await
+        .expect("work order lease is issued")
+}
+
+async fn failure_count_for_task(database: &Database, task_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure WHERE task_id=$1",
+    )
+    .bind(task_id)
+    .fetch_one(database.pool())
+    .await
+    .expect("failure count is readable")
+}
+
+async fn failure_count_for_code(database: &Database, code: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM collection_work_order_lease_task_dispatch_failure          WHERE failure_code=$1",
+    )
+    .bind(code)
+    .fetch_one(database.pool())
+    .await
+    .expect("failure count is readable")
+}
+
+async fn lease_count(database: &Database, work_order_ref: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM collection_work_order_lease WHERE work_order_ref=$1")
+        .bind(work_order_ref)
+        .fetch_one(database.pool())
+        .await
+        .expect("lease count is readable")
+}
+
+async fn revoke_lease(database: &Database, lease_ref: Uuid) {
+    sqlx::query(
+        "UPDATE collection_work_order_lease          SET released_at = scope_001_now(), release_reason = 'revoked' WHERE lease_ref = $1",
+    )
+    .bind(lease_ref)
+    .execute(database.pool())
+    .await
+    .expect("lease is revoked");
 }
 
 /// 控制元组（目标、工位、安装、账号）读自**那次准入决定**。
@@ -5276,92 +4727,6 @@ async fn latest_decision_gate(
     .expect("the scheduler decision is readable")
 }
 
-async fn read_target_patrol_success(database: &Database, target_ref: Uuid) -> Option<String> {
-    sqlx::query_scalar(
-        "SELECT last_patrol_succeeded_at::text FROM collection_observation_target \
-         WHERE target_ref=$1",
-    )
-    .bind(target_ref)
-    .fetch_one(database.pool())
-    .await
-    .expect("the target row is readable")
-}
-
-/// 走完一轮关键词巡查：建任务（调度器已经建过，这里是回放）、开尝试、交包。
-///
-/// `acquired` 条记录各自是一条内容卡（`discovery_card` + `content` 身份），落库判为
-/// `accepted_for_library_discovery`——判据里那条「接纳条数等于 acquired」正是靠它成立。
-/// `stop_reason` 写进**包的 `checkpoint`**：coverage 里那个同名的字段不携带信息。
-async fn run_keyword_patrol_round(
-    database: &Database,
-    task: &ProducerTaskSpec,
-    producer_instance_id: Uuid,
-    acquired: i64,
-    stop_reason: &str,
-) {
-    assert!(matches!(
-        create_producer_task(database, task).await,
-        Ok(RuntimeTaskOutcome::Replay { .. })
-    ));
-    let attempt = attempt(task.task_id(), producer_instance_id);
-    assert!(matches!(
-        start_producer_attempt(database, &attempt).await,
-        Ok(RuntimeAttemptOutcome::Started { .. })
-    ));
-    let records: Vec<serde_json::Value> = (0..acquired)
-        .map(|index| {
-            let external_id = format!("keyword-patrol-work-{index}");
-            serde_json::json!({
-                "kind":"discovery_card",
-                "resultPosition": index + 1,
-                "sourceObject":{"platform":"xhs","type":"content","externalId":external_id},
-                "payload":{
-                    "noteId":external_id,
-                    "title":format!("关键词巡查样本 {index}"),
-                    "likes":"233",
-                    "url":format!(
-                        "https://www.xiaohongshu.com/search_result/{external_id}?xsec_token=ABkeyword{index}"
-                    )
-                }
-            })
-        })
-        .collect();
-    let submission = parse_producer_submission(
-        &serde_json::json!({
-            "contractVersion":"linggan.producer.capture-package.v1",
-            "producerInstanceId":producer_instance_id,
-            "taskId":task.task_id(),
-            "attemptId":attempt.attempt_id(),
-            "submissionId":Uuid::new_v4(),
-            "capturePackage":{
-                "contractVersion":"linggan.producer.capture-package.v1",
-                "packageRef":Uuid::new_v4(),
-                "packageKind":"discovery_search",
-                "platform":"xhs",
-                "observedAt":"2026-09-13T00:00:00Z",
-                "capturedAt":"2026-09-13T00:00:01Z",
-                "coverage":{
-                    "target":{"basis":"current_visible_surface","surface":"target_driven_surface","query":"adhd"},
-                    "layers":[{
-                        "capability":"discovery_search",
-                        "observed":acquired,"attempted":acquired,"acquired":acquired,
-                        "verified":0,"failed":0,"notAttempted":0,"unknown":0,
-                        "stoppedReason":"surface_read_complete"
-                    }]
-                },
-                "checkpoint":{"surfaceReceipt":{"stopReason":stop_reason}},
-                "records":records
-            }
-        })
-        .to_string(),
-    )
-    .expect("keyword patrol submission is valid");
-    assert!(matches!(
-        submit_producer_package(database, &submission).await,
-        Ok(RuntimeSubmissionOutcome::Acknowledged { .. })
-    ));
-}
-
 async fn submit_profile_discovery(
     database: &Database,
     content_external_id: &str,
@@ -5737,12 +5102,7 @@ async fn execution_scene(database: &Database, task_id: Uuid, lease_ref: Uuid) ->
         .fetch_one(database.pool())
         .await
         .expect("the lease and its work order stay readable");
-    let attempts_for_task: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_attempt WHERE task_id=$1")
-            .bind(task_id)
-            .fetch_one(database.pool())
-            .await
-            .expect("attempt history is readable");
+    let attempts_for_task = attempt_count(&database, task_id).await;
     let lease_tasks: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM collection_work_order_lease_task WHERE lease_ref=$1",
     )
@@ -5814,34 +5174,10 @@ async fn preparation_failure_reason_is_a_durable_stop() {
     let signed_url = format!(
         "https://www.xiaohongshu.com/user/profile/creator-fixture/{content_external_id}?xsec_token=SIGNED_PREPARATION%3D&xsec_source=pc_user"
     );
-    submit_profile_discovery(&database, content_external_id, &signed_url).await;
-    let content_public_ref: Uuid = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE platform='xhs' AND content_external_id=$1",
-    )
-    .bind(content_external_id)
-    .fetch_one(database.pool())
-    .await
-    .expect("accepted discovery creates the stable content identity");
-    sqlx::query(
-        "INSERT INTO collection_work_order_material_target \
-         (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
-         VALUES ($1,$2,1,30,2,true)",
-    )
-    .bind(fixture.work_order_ref)
-    .bind(content_public_ref)
-    .execute(database.pool())
-    .await
-    .expect("the work order freezes all four lanes");
-    let _lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .expect("material deepening lease is issued");
-    let dispatch = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .expect("detail dispatch is decided");
+    let content_public_ref = accept_material(&database, content_external_id, &signed_url).await;
+    freeze_material(&database, fixture.work_order_ref, content_public_ref, 1).await;
+    let _lease = lease_60s(&database, fixture.work_order_ref).await;
+    let dispatch = fixture_dispatch(&database, &fixture).await;
     let task = task_from_dispatch(&dispatch);
     let _execution_source_url = match &dispatch {
         DispatchDecision::Dispatch {
@@ -5883,9 +5219,7 @@ async fn repair_preview_is_read_only_hash_bound_and_skips_changed_input() {
         sqlx::query("INSERT INTO collection_work_order_material_target(work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) SELECT $1,public_ref,$2,30,2,true FROM linggan_material_content WHERE content_external_id=$3")
             .bind(fixture.work_order_ref).bind(ordinal).bind(note).execute(database.pool()).await.unwrap();
     }
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .unwrap();
+    lease_60s(&database, fixture.work_order_ref).await;
     let before = package_and_receipt_counts(&database).await;
     let preview = preview_collection_repair(&database).await.unwrap();
     assert_eq!(preview.items.len(), 2);
@@ -5987,16 +5321,8 @@ async fn recovery_phase_blocks_new_claims_but_preserves_old_delivery() {
     }
     let database = proof_database_for(SCHEMA).await;
     let fixture = seed_creator_work_order(&database).await;
-    issue_work_order_lease(&database, fixture.work_order_ref, 60)
-        .await
-        .unwrap();
-    let claim = decide_dispatch(
-        &database,
-        &fixture.install_key,
-        &fixture.installation_credential,
-    )
-    .await
-    .unwrap();
+    lease_60s(&database, fixture.work_order_ref).await;
+    let claim = fixture_dispatch(&database, &fixture).await;
     let task = task_from_dispatch(&claim);
     let attempt = attempt(task.task_id(), fixture.producer_instance_id);
     start_producer_attempt(&database, &attempt).await.unwrap();

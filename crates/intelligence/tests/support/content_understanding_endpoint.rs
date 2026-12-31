@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Synthetic responses through the real SDK wire; not a model-quality or provider-capability proof.
 #[path = "ai_writing_endpoint.rs"]
 pub(crate) mod writing_wire;

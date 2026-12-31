@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Saved-result replay shared by isolated PG and actual React browser proofs.
 //! Default scenarios are synthetic; optional private inputs remain local to the owned proof.
 #[path = "material_fixture.rs"]

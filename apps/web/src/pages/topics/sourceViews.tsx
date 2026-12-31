@@ -20,16 +20,9 @@ import {
 import type * as T from "./types";
 export const materialSourceNote = (w: T.Work) =>
   authorUnavailable(w) ? (
-    <>
-      <p className={cls("lgi-tm-note")}>
-        {[
-          "作者原文当前未取得或不可用。",
-          commentOnlyResearch(w)
-            ? "已有合格评论与讨论继续可读。"
-            : "其他来源的可读范围以当前复核结果为准。",
-        ].join("")}
+    <p className={cls("lgi-tm-note")}>
+        {`作者原文当前未取得或不可用。${commentOnlyResearch(w) ? "已有合格评论与讨论继续可读。" : "其他来源的可读范围以当前复核结果为准。"}`}
       </p>
-    </>
   ) : (
     ""
   );
@@ -39,17 +32,14 @@ export function researchCoverage(w: T.Work) {
     status = coverageState(w);
   if (!c)
     return (
-      <>
-        <p className={cls("lgi-tm-note")}>
+      <p className={cls("lgi-tm-note")}>
           {Array.isArray(w.research.core?.units)
             ? "当前研究的处理范围尚未取得。"
             : "旧研究的处理范围未记录，讨论边界尚未补齐。"}
         </p>
-      </>
     );
   return (
-    <>
-      <p
+    <p
         className={cls(
           "lgi-tm-research-coverage " +
             String(status === "partial" ? "is-partial" : ""),
@@ -63,31 +53,16 @@ export function researchCoverage(w: T.Work) {
               : "已处理范围尚未确认"}
         </strong>
         <span>
-          {[
-            "已处理 ",
-            number(c.coveredChars),
-            " / ",
-            number(c.sourceChars),
-            " 字符 · ",
-            number(c.completedWindows),
-            " / ",
-            number(c.totalWindows),
-            " 段来源",
-          ].join("")}
+          {`已处理 ${number(c.coveredChars)} / ${number(c.sourceChars)} 字符 · ${number(c.completedWindows)} / ${number(c.totalWindows)} 段来源`}
         </span>
         {status !== "complete" ? (
-          <>
-            <span>{"已有结果可读，未处理部分的讨论与归属仍未知。"}</span>
-          </>
+          <span>{"已有结果可读，未处理部分的讨论与归属仍未知。"}</span>
         ) : (
-          <>
-            <span>
+          <span>
               {"覆盖范围限于本次可读来源，不代表平台全文或领域观察完整。"}
             </span>
-          </>
         )}
       </p>
-    </>
   );
 }
 export function researchCoverageSummary(ns: T.Work[]) {
@@ -97,20 +72,9 @@ export function researchCoverageSummary(ns: T.Work[]) {
     counts = { complete: 0, partial: 0, unknown: 0 };
   rows.forEach((w) => counts[coverageState(w)]++);
   return rows.length ? (
-    <>
-      <p className={cls("lgi-tm-note")}>
-        {[
-          rows.length,
-          " 篇当前材料有研究结果：",
-          counts.complete,
-          " 篇当前可读来源已处理 · ",
-          counts.partial,
-          " 篇仅处理部分 · ",
-          counts.unknown,
-          " 篇处理范围未确认。一个讨论可涉及多个主题，各组数量不相加为总量。",
-        ].join("")}
+    <p className={cls("lgi-tm-note")}>
+        {`${rows.length} 篇当前材料有研究结果：${counts.complete} 篇当前可读来源已处理 · ${counts.partial} 篇仅处理部分 · ${counts.unknown} 篇处理范围未确认。一个讨论可涉及多个主题，各组数量不相加为总量。`}
       </p>
-    </>
   ) : (
     ""
   );
@@ -144,37 +108,23 @@ export function performancePair(ns: T.Work[]) {
     [...discussionKeys(high)].filter((key) => discussionKeys(low).has(key)),
   );
   return (
-    <>
-      <div className={cls("lgi-tm-performance-pair")}>
+    <div className={cls("lgi-tm-performance-pair")}>
         {[high, low].map((w, i) => {
           const d = discussionUnits(w).find((d) =>
               d.assignments.some((a) => common.has(assignmentKey(a))),
             ),
             quote = citationText(w, d?.evidence);
           return (
-            <>
-              <article className={cls("lgi-tm-panel")}>
+            <article className={cls("lgi-tm-panel")}>
                 {badge(i ? "低互动对照 · 非失败判定" : "低粉高赞参考", !i)}
                 <h4>{esc(title(w))}</h4>
                 <p>
-                  {[
-                    esc(platformName(w.platform)),
-                    " · ",
-                    number(w.likes),
-                    "赞 · 粉丝",
-                    number(w.followerCount),
-                    " · ",
-                    esc(publishedTime(w)),
-                  ].join("")}
+                  {`${esc(platformName(w.platform))} · ${number(w.likes)}赞 · 粉丝${number(w.followerCount)} · ${esc(publishedTime(w))}`}
                 </p>
                 {quote ? (
-                  <>
-                    <blockquote>{esc(quote)}</blockquote>
-                  </>
+                  <blockquote>{esc(quote)}</blockquote>
                 ) : (
-                  <>
-                    <p>{"当前没有可展示的精确引用，请核对原作。"}</p>
-                  </>
+                  <p>{"当前没有可展示的精确引用，请核对原作。"}</p>
                 )}
                 {btn(
                   readLabel(w, "打开原文与已有评论"),
@@ -183,11 +133,9 @@ export function performancePair(ns: T.Work[]) {
                   "lgi-tm-quiet",
                 )}
               </article>
-            </>
           );
         })}
       </div>
-    </>
   );
 }
 export function comparisonScopeNote(item: T.ResearchItem | undefined) {
@@ -200,17 +148,8 @@ export function comparisonScopeNote(item: T.ResearchItem | undefined) {
       ? scope.scopeWorkRefs.length
       : null;
   return (
-    <>
-      <p className={cls("lgi-tm-note")}>
-        {[
-          "比较依据：本次选取 ",
-          number(selected),
-          " / ",
-          number(requested),
-          " 篇作品的讨论片段。",
-          esc(scope.boundary || "结论仅覆盖所列依据，未选入的材料仍未比较。"),
-        ].join("")}
+    <p className={cls("lgi-tm-note")}>
+        {`比较依据：本次选取 ${number(selected)} / ${number(requested)} 篇作品的讨论片段。${esc(scope.boundary || "结论仅覆盖所列依据，未选入的材料仍未比较。")}`}
       </p>
-    </>
   );
 }

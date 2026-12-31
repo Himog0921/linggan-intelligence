@@ -3,7 +3,6 @@ pub const CONTRACT: &str = "ocr-visual-audit.v3";
 pub use linggan_evidence::cloud_ocr_adoption::VISUAL_INFORMATION_MISSING;
 pub const TEXT_DERIVED_FROM_TABLE: &str = "未返回正文文字，当前文字由原始表格单元格按行排列";
 pub const PARAMETER_VALUE_UNANCHORED: &str = "参数候选值未在本区域原文或表格中找到，保留候选待核对";
-use crate::ai_foundation::store::FoundationError;
 use linggan_evidence::ocr_source::ImageRole;
 use serde::{Deserialize, Serialize};
 
@@ -380,10 +379,6 @@ text逐字保留原文、否定、比较两端、条件、数字和单位，不�
 表格逐物理行核对每列归属；编号/标签按同一行或明确连接绑定，不按两列抽取顺序拉链配对，不将分组标题配给下一行。table.columns/rows保留原文；无表头使用空字符串，不造列名；完整原文也保留在text。
 每个对象的星级逐个数，包装年龄/人数/时长逐项看，不按邻格或常识补值。可读且能唯一关联可见对象名的rating/age/players/duration必须索引到parameters；value来自同region.text，subject可来自同图另一明确关联区域。basis区分package包装、author_experience作者体验建议、rule规则，不能互换。没有明确依据则不输出参数并对关键疑点注明。
 bbox优先null；仅能确定时填写[x_min,y_min,x_max,y_max]归一化0..1坐标，禁止像素值，未知不猜。location只短位置。uncertainties仅具体影响理解的缺口；limitations仅整图真实障碍，不把无标题/无文字当缺陷。输出前复查行列归属、否定、数字、去重。"#;
-
-pub fn parse_visual(text: &str, finish: Option<&str>) -> Result<VisualResult, FoundationError> {
-    parse_visual_diagnostic(text, finish).map_err(|_| FoundationError::Invalid)
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

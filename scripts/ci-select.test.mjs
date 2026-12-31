@@ -57,6 +57,8 @@ test('existing domain proof coverage is retained and unions across files', () =>
     ['database/migrations/0184_creation_idea_boxes.sql', ['ai', 'web', 'web_real_chain']],
     ['apps/api/src/local_web/creation_assets_api.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
     ['crates/intelligence/src/comment_study_run/submit.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
+    ['crates/storage-postgres/src/pool.rs', ['ai', 'clippy', 'web_real_chain']],
+    ['crates/evidence/src/observation_record.rs', ['clippy', 'web_real_chain']],
     ['crates/evidence/src/ocr_adoption/selection.rs', ['clippy', 'material_reading']],
     ['crates/evidence/src/ocr_adoption_persistence.rs', ['clippy', 'material_reading', 'ocr_recognition']],
     ['crates/evidence/src/material_media_read.rs', ['clippy', 'material_reading', 'web', 'web_real_chain']],

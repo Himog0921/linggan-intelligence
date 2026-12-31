@@ -614,20 +614,9 @@ async fn withdrawing_one_of_two_experiences_erases_private_source_uses_and_prese
         .unwrap()
         .experience
         .id;
-        confirm_experience(
-            &db,
-            item,
-            &ExperienceConfirm {
-                request_id: Uuid::new_v4(),
-                expected_revision: 1,
-                subject_confirmed: true,
-                draft_use: true,
-                send_to_model: None,
-                confirmation_method: "subject_present".into(),
-            },
-        )
-        .await
-        .unwrap();
+        confirm_experience(&db, item, &confirm_for_draft(1))
+            .await
+            .unwrap();
         refs.push(item);
     }
     let mut document = comment_doc_with_text(&db, "合成的公开评论").await;
@@ -659,16 +648,7 @@ async fn withdrawing_one_of_two_experiences_erases_private_source_uses_and_prese
             experience_revision: 1,
         },
     ];
-    let created = create_work(
-        &db,
-        &CreateRequest {
-            request_id: Uuid::new_v4(),
-            domain_ref: fixture::dossier::DOMAIN,
-            document,
-        },
-    )
-    .await
-    .unwrap();
+    let created = create_work(&db, &create_req(document)).await.unwrap();
     let targets = |doc: &WorkDocument| {
         doc.uses
             .iter()
@@ -735,20 +715,9 @@ async fn detached_draft_batch_waits_for_prior_experience_withdrawal() {
     .unwrap()
     .experience
     .id;
-    confirm_experience(
-        &db,
-        experience,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, experience, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut doc = draft(Some(account), &["合成经历。"]);
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
@@ -762,17 +731,9 @@ async fn detached_draft_batch_waits_for_prior_experience_withdrawal() {
         id: Uuid::new_v4(),
         text: "独立正文".into(),
     }];
-    let saved = save(
-        &db,
-        work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: work.revision.id,
-            document: independent,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, work.work_id, &save_req(work.revision.id, independent))
+        .await
+        .unwrap();
     let mut hold = db.pool().begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind("creation_assets:experience-gate")
@@ -1032,7 +993,11 @@ async fn publication_link_is_explicit_idempotent_and_tracks_record_qualification
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn title_seed_preserves_an_existing_same_name_skill() {
     let source = include_str!("../../../database/migrations/0185_creation_title_task.sql");
-    let schema = without_migration(full_schema::FULL_MIGRATIONS, "0185_creation_title_task", source);
+    let schema = without_migration(
+        full_schema::FULL_MIGRATIONS,
+        "0185_creation_title_task",
+        source,
+    );
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let db = linggan_storage_postgres::testing::isolated_proof_schema(
         &url,
@@ -1244,11 +1209,7 @@ async fn opening_drafts_carries_the_approved_template_revision() {
     };
     let mut document = before.revision.document;
     document.writing_template = Some(selection.clone());
-    let save_request = SaveRequest {
-        request_id: Uuid::new_v4(),
-        expected_revision: before.revision.id,
-        document,
-    };
+    let save_request = save_req(before.revision.id, document);
     assert!(matches!(
         save(&db, anchor, &save_request).await,
         Err(WorkbenchError::Invalid("writing_template_unavailable"))
@@ -1327,11 +1288,7 @@ async fn opening_drafts_carries_the_approved_template_revision() {
     let current = save(
         &db,
         anchor,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: original_selection.revision.id,
-            document,
-        },
+        &save_req(original_selection.revision.id, document),
     )
     .await
     .unwrap();
@@ -1602,27 +1559,14 @@ async fn idea_box_links_drafts_without_conflating_note_title_or_research_topic()
     let anchor = save(
         &db,
         original.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: original.revision.id,
-            document: anchor_doc,
-        },
+        &save_req(original.revision.id, anchor_doc),
     )
     .await
     .unwrap();
     for account in [b, c] {
         let mut doc = draft(Some(account), &["第二份合成正文"]);
         doc.idea_ref = Some(idea);
-        let work = create_work(
-            &db,
-            &CreateRequest {
-                request_id: Uuid::new_v4(),
-                domain_ref: fixture::dossier::DOMAIN,
-                document: doc,
-            },
-        )
-        .await
-        .unwrap();
+        let work = create_work(&db, &create_req(doc)).await.unwrap();
         assert_eq!(work.revision.document.idea_ref, Some(idea));
         assert_eq!(work.revision.document.topic_ref, None);
     }
@@ -1643,17 +1587,9 @@ async fn idea_box_links_drafts_without_conflating_note_title_or_research_topic()
     let mut changed = anchor.revision.document.clone();
     changed.idea_name = Some("更正的选题".into());
     changed.title = "独立的笔记标题".into();
-    let saved = save(
-        &db,
-        anchor.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: anchor.revision.id,
-            document: changed,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, anchor.work_id, &save_req(anchor.revision.id, changed))
+        .await
+        .unwrap();
     let boxes = list_idea_boxes(&db, fixture::dossier::DOMAIN)
         .await
         .unwrap();
@@ -1719,15 +1655,7 @@ async fn idea_save_waits_for_experience_gate_before_taking_idea_lock() {
         let mut doc = draft(None, &["合成正文"]);
         doc.idea_ref = Some(idea);
         doc.idea_name = Some("合成选题".into());
-        create_work(
-            &worker_db,
-            &CreateRequest {
-                request_id: Uuid::new_v4(),
-                domain_ref: fixture::dossier::DOMAIN,
-                document: doc,
-            },
-        )
-        .await
+        create_work(&worker_db, &create_req(doc)).await
     });
     wait_for_advisory_waiters(&db, 1).await;
     let mut check = db.pool().begin().await.unwrap();
@@ -1852,11 +1780,7 @@ async fn persona_facts_keep_conflicts_subject_ownership_and_erasable_history() {
     assert_eq!(first.fact.status.as_deref(), Some("new"));
     assert!(put_persona_fact(&db, &create_fact).await.unwrap().replayed);
     let mut draft_with_grade = draft(Some(account), &["合成示例：今年四年级"]);
-    draft_with_grade.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    draft_with_grade.bridge = Some(skip_bridge());
     let before_confirmation = check_draft(&db, &draft_with_grade).await.unwrap();
     assert!(
         before_confirmation
@@ -1906,11 +1830,7 @@ async fn persona_facts_keep_conflicts_subject_ownership_and_erasable_history() {
     // A directly placed comment is the commenter's statement, not the account person's fact.
     let mut quoted = comment_doc_with_text(&db, "合成评论：今年四年级").await;
     quoted.account_ref = Some(account);
-    quoted.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    quoted.bridge = Some(skip_bridge());
     let quote_work = create(&db, quoted).await;
     let placed = place(
         &db,
@@ -2184,23 +2104,12 @@ async fn person_correction_keeps_consent_but_replacement_cannot_use_former_exper
         Err(AssetsError::Invalid("request_cancelled"))
     ));
     let experience = created.experience.id;
-    let original_confirm = ExperienceConfirm {
-        request_id: Uuid::new_v4(),
-        expected_revision: 1,
-        subject_confirmed: true,
-        draft_use: true,
-        send_to_model: None,
-        confirmation_method: "subject_present".into(),
-    };
+    let original_confirm = confirm_for_draft(1);
     confirm_experience(&db, experience, &original_confirm)
         .await
         .unwrap();
     let mut doc = draft(Some(account), &["合成经历正文。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
         experience_ref: experience,
@@ -2289,17 +2198,9 @@ async fn person_correction_keeps_consent_but_replacement_cannot_use_former_exper
         .await,
         Err(WorkbenchError::Invalid("experience_split_changed"))
     ));
-    let split = save(
-        &db,
-        work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: work.revision.id,
-            document: split_doc,
-        },
-    )
-    .await
-    .unwrap();
+    let split = save(&db, work.work_id, &save_req(work.revision.id, split_doc))
+        .await
+        .unwrap();
     let mut replacement = identity(2, OrgRelation::Parent, Some(true), Some("爸爸"));
     replacement.person_change = Some(PersonChange::Replacement);
     let replaced = put_identity(&db, account, &replacement).await.unwrap();
@@ -2441,20 +2342,9 @@ async fn person_correction_keeps_consent_but_replacement_cannot_use_former_exper
         read_usable_experience(&db, new_id, 1, Some(account)).await,
         Err(AssetsError::SourceUnavailable)
     ));
-    confirm_experience(
-        &db,
-        new_id,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, new_id, &confirm_for_draft(1))
+        .await
+        .unwrap();
     assert!(
         read_usable_experience(&db, new_id, 1, Some(account))
             .await
@@ -2494,26 +2384,11 @@ async fn replacement_committed_before_copy_rechecks_the_person() {
     .unwrap()
     .experience
     .id;
-    confirm_experience(
-        &db,
-        experience,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, experience, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut doc = draft(Some(account), &["合成并发正文。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
         experience_ref: experience,
@@ -2608,28 +2483,13 @@ async fn history_edit_and_restore_save_serialize_without_deadlock() {
         .unwrap()
         .experience
         .id;
-        confirm_experience(
-            &db,
-            id,
-            &ExperienceConfirm {
-                request_id: Uuid::new_v4(),
-                expected_revision: 1,
-                subject_confirmed: true,
-                draft_use: true,
-                send_to_model: None,
-                confirmation_method: "subject_present".into(),
-            },
-        )
-        .await
-        .unwrap();
+        confirm_experience(&db, id, &confirm_for_draft(1))
+            .await
+            .unwrap();
         ids.push(id);
     }
     let mut doc = draft(Some(account), &["甲合成经历。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
         experience_ref: ids[0],
@@ -2649,11 +2509,7 @@ async fn history_edit_and_restore_save_serialize_without_deadlock() {
     let second = save(
         &db,
         first.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: first.revision.id,
-            document: doc.clone(),
-        },
+        &save_req(first.revision.id, doc.clone()),
     )
     .await
     .unwrap();
@@ -2717,18 +2573,8 @@ async fn history_edit_and_restore_save_serialize_without_deadlock() {
     });
     wait_for_advisory_waiters(&db, 1).await;
     let save_db = db.clone();
-    let saving = tokio::spawn(async move {
-        save(
-            &save_db,
-            work_id,
-            &SaveRequest {
-                request_id: Uuid::new_v4(),
-                expected_revision: latest_revision,
-                document: doc,
-            },
-        )
-        .await
-    });
+    let saving =
+        tokio::spawn(async move { save(&save_db, work_id, &save_req(latest_revision, doc)).await });
     wait_for_advisory_waiters(&db, 2).await;
     hold.commit().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -2745,11 +2591,7 @@ async fn empty_experience_slot_is_reported_and_blocks_copy() {
     let db = db("assets_experience_gap").await;
     let (account, _, _) = accounts(&db).await;
     let mut doc = draft(Some(account), &["合成正文", ""]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_gaps.push(doc.paragraphs[1].id);
     let report = check_draft(&db, &doc).await.unwrap();
     assert!(
@@ -2786,11 +2628,7 @@ async fn first_person_advertising_copy_does_not_require_personal_experience_bind
     let db = db("assets_narrative_without_personal_slot").await;
     let (account, _, _) = accounts(&db).await;
     let mut doc = draft(Some(account), &["合成示例：我也遇到过这样的日常。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     let report = check_draft(&db, &doc).await.unwrap();
     assert!(!report.findings.iter().any(|finding| finding.rule == "R-M7"));
     let work = create(&db, doc).await;
@@ -2822,11 +2660,7 @@ async fn copy_preview_is_what_the_copy_then_hands_out_and_records_nothing() {
     let db = db("assets_copy_preview").await;
     let (account, _, _) = accounts(&db).await;
     let mut doc = draft(Some(account), &["合成示例：我也遇到过这样的日常。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     let work = create(&db, doc).await;
     let preview = preview_copy(&db, work.work_id).await.unwrap();
     assert_eq!(preview.revision_id, work.revision.id);
@@ -2889,11 +2723,7 @@ async fn copy_preview_is_blocked_by_a_must_fix_exactly_like_the_copy() {
     let db = db("assets_copy_preview_blocked").await;
     let (account, _, _) = accounts(&db).await;
     let mut doc = draft(Some(account), &["合成正文", ""]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_gaps.push(doc.paragraphs[1].id);
     let saved = create(&db, doc).await;
     assert!(
@@ -2935,26 +2765,11 @@ async fn copy_preview_stops_showing_an_experience_once_it_is_withdrawn() {
     .await
     .unwrap();
     let id = made.experience.id;
-    confirm_experience(
-        &db,
-        id,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, id, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut doc = draft(Some(account), &["合成改写经历，只供测试。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
         experience_ref: id,
@@ -2984,11 +2799,7 @@ async fn anonymous_comment_can_be_used_with_its_source_and_copied_without_person
     let (account, _, _) = accounts(&db).await;
     let mut document = comment_doc(&db).await;
     document.account_ref = Some(account);
-    document.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    document.bridge = Some(skip_bridge());
     let source = document.excerpts[0].citation.source_ref;
     let work = create(&db, document).await;
     let placed = place(
@@ -3062,42 +2873,18 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     .unwrap();
     let id = made.experience.id;
     assert_eq!(made.experience.used_count, 0);
-    confirm_experience(
-        &db,
-        id,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, id, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut short = draft(Some(account), &["我"]);
     short.title = "我今天的想法".into();
-    short.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    short.bridge = Some(skip_bridge());
     short.experience_slots.push(ExperienceSlot {
         paragraph_id: short.paragraphs[0].id,
         experience_ref: id,
         experience_revision: 1,
     });
-    let short_work = create_work(
-        &db,
-        &CreateRequest {
-            request_id: Uuid::new_v4(),
-            domain_ref: fixture::dossier::DOMAIN,
-            document: short.clone(),
-        },
-    )
-    .await
-    .unwrap();
+    let short_work = create_work(&db, &create_req(short.clone())).await.unwrap();
     assert_eq!(read_experience(&db, id).await.unwrap().used_count, 1);
     short.tags.push("合成".into());
     assert!(
@@ -3236,11 +3023,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     // is removed; an unchanged amount of unbound text is not an added copy.
     let mut independent = draft(Some(account), &["独立正文"]);
     independent.title = "独立同文".into();
-    independent.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    independent.bridge = Some(skip_bridge());
     let independent_work = create(&db, independent.clone()).await;
     let bound_id = Uuid::new_v4();
     independent.paragraphs.push(Paragraph {
@@ -3255,11 +3038,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     let bound = save(
         &db,
         independent_work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: independent_work.revision.id,
-            document: independent.clone(),
-        },
+        &save_req(independent_work.revision.id, independent.clone()),
     )
     .await
     .unwrap();
@@ -3268,11 +3047,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     let unbound = save(
         &db,
         independent_work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: bound.revision.id,
-            document: independent.clone(),
-        },
+        &save_req(bound.revision.id, independent.clone()),
     )
     .await
     .unwrap();
@@ -3295,21 +3070,13 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
         .is_ok()
     );
     let mut doc = draft(Some(account), &["合成改写经历，只供测试。"]);
-    doc.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    doc.bridge = Some(skip_bridge());
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
         experience_ref: id,
         experience_revision: 1,
     });
-    let request = CreateRequest {
-        request_id: Uuid::new_v4(),
-        domain_ref: fixture::dossier::DOMAIN,
-        document: doc.clone(),
-    };
+    let request = create_req(doc.clone());
     let mut initial_leak = request.clone();
     initial_leak.request_id = Uuid::new_v4();
     initial_leak.document.title = "合成经历，只供测试。".into();
@@ -3348,19 +3115,14 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     let removed_slot = save(
         &db,
         historical_work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: historical_work.revision.id,
-            document: removed_slot,
-        },
+        &save_req(historical_work.revision.id, removed_slot),
     )
     .await
     .unwrap();
-    let stale_request = SaveRequest {
-        request_id: Uuid::new_v4(),
-        expected_revision: historical_work.revision.id,
-        document: historical_work.revision.document.clone(),
-    };
+    let stale_request = save_req(
+        historical_work.revision.id,
+        historical_work.revision.document.clone(),
+    );
     assert_eq!(
         save(&db, historical_work.work_id, &stale_request)
             .await
@@ -3429,16 +3191,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
             _ => copied.pages[0].blocks[0].text = text,
         }
         assert!(matches!(
-            save(
-                &db,
-                made.work_id,
-                &SaveRequest {
-                    request_id: Uuid::new_v4(),
-                    expected_revision: made.revision.id,
-                    document: copied,
-                }
-            )
-            .await,
+            save(&db, made.work_id, &save_req(made.revision.id, copied)).await,
             Err(WorkbenchError::Invalid("experience_untracked_text"))
         ));
     }
@@ -3459,17 +3212,9 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     ));
     let mut revised_doc = doc.clone();
     revised_doc.paragraphs[0].text = "另一版合成改写经历。".into();
-    let saved = save(
-        &db,
-        made.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: made.revision.id,
-            document: revised_doc,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, made.work_id, &save_req(made.revision.id, revised_doc))
+        .await
+        .unwrap();
     let mut copied_old = saved.revision.document.clone();
     copied_old.paragraphs.push(Paragraph {
         id: Uuid::new_v4(),
@@ -3525,17 +3270,9 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     ));
     let mut continuing = saved.revision.document.clone();
     continuing.title = "仍在编辑原稿".into();
-    let saved = save(
-        &db,
-        made.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: saved.revision.id,
-            document: continuing,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, made.work_id, &save_req(saved.revision.id, continuing))
+        .await
+        .unwrap();
     assert!(matches!(
         freeze_export(
             &db,
@@ -3596,16 +3333,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     let old_revision = removed_slot.revision.id;
     let historical_id = historical_work.work_id;
     let saving = tokio::spawn(async move {
-        save(
-            &save_db,
-            historical_id,
-            &SaveRequest {
-                request_id: Uuid::new_v4(),
-                expected_revision: old_revision,
-                document: stale_text,
-            },
-        )
-        .await
+        save(&save_db, historical_id, &save_req(old_revision, stale_text)).await
     });
     wait_for_advisory_waiters(&db, 2).await;
     hold.commit().await.unwrap();
@@ -3675,11 +3403,7 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     let old_page = save(
         &db,
         historical_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: old_revision,
-            document: removed_slot.revision.document.clone(),
-        },
+        &save_req(old_revision, removed_slot.revision.document.clone()),
     )
     .await
     .unwrap();
@@ -3699,17 +3423,9 @@ async fn experience_draft_reference_erases_history_and_copy_on_withdrawal() {
     ));
     let mut safe = resumed.revision.document.clone();
     safe.paragraphs[0].text = "重新开始的独立正文".into();
-    let saved_after = save(
-        &db,
-        historical_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: resumed.revision.id,
-            document: safe,
-        },
-    )
-    .await
-    .unwrap();
+    let saved_after = save(&db, historical_id, &save_req(resumed.revision.id, safe))
+        .await
+        .unwrap();
     assert_eq!(saved_after.outcome, "accepted");
     assert_eq!(
         read_work(&db, made.work_id)
@@ -3981,11 +3697,7 @@ async fn copy_and_replay_requalify_restricted_sources_without_blocking_unrelated
     let db = db("assets_copy_source").await;
     let mut document = comment_doc(&db).await;
     document.account_ref = Some(account(&db).await);
-    document.bridge = Some(BridgeChoice {
-        skip: true,
-        sentence: None,
-        after_paragraph: None,
-    });
+    document.bridge = Some(skip_bridge());
     let source_work = document.excerpts[0].citation.work_ref.unwrap();
     let first = create(&db, document).await;
     let placed = place(
@@ -4035,17 +3747,9 @@ async fn copy_and_replay_requalify_restricted_sources_without_blocking_unrelated
         .revision
         .document;
     own.paragraphs[0].text = "合成的独立正文".into();
-    let saved = save(
-        &db,
-        first.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: placed.revision.id,
-            document: own,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, first.work_id, &save_req(placed.revision.id, own))
+        .await
+        .unwrap();
     let independent = CopyCommand {
         request_id: Uuid::new_v4(),
         expected_revision: saved.revision.id,
@@ -4163,6 +3867,37 @@ async fn approved(db: &Database, group: BridgeGroup, text: &str) -> Sentence {
 }
 fn rules(report: &CheckReport) -> Vec<&str> {
     report.findings.iter().map(|f| f.rule.as_str()).collect()
+}
+fn skip_bridge() -> BridgeChoice {
+    BridgeChoice {
+        skip: true,
+        sentence: None,
+        after_paragraph: None,
+    }
+}
+fn create_req(document: WorkDocument) -> CreateRequest {
+    CreateRequest {
+        request_id: Uuid::new_v4(),
+        domain_ref: fixture::dossier::DOMAIN,
+        document,
+    }
+}
+fn save_req(expected_revision: Uuid, document: WorkDocument) -> SaveRequest {
+    SaveRequest {
+        request_id: Uuid::new_v4(),
+        expected_revision,
+        document,
+    }
+}
+fn confirm_for_draft(expected_revision: i32) -> ExperienceConfirm {
+    ExperienceConfirm {
+        request_id: Uuid::new_v4(),
+        expected_revision,
+        subject_confirmed: true,
+        draft_use: true,
+        send_to_model: None,
+        confirmation_method: "subject_present".into(),
+    }
 }
 
 #[tokio::test]
@@ -4711,11 +4446,7 @@ async fn copy_checks_the_saved_revision_and_records_receipt_then_confirmation() 
     let saved = save(
         &db,
         first.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: first.revision.id,
-            document: fixed.clone(),
-        },
+        &save_req(first.revision.id, fixed.clone()),
     )
     .await
     .unwrap();
@@ -4847,17 +4578,9 @@ async fn copy_checks_the_saved_revision_and_records_receipt_then_confirmation() 
     // Editing after the copy leaves the copied mark on the older revision.
     let mut later = fixed;
     later.paragraphs[1].text = "改过的观点。".into();
-    let newer = save(
-        &db,
-        first.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: saved.revision.id,
-            document: later,
-        },
-    )
-    .await
-    .unwrap();
+    let newer = save(&db, first.work_id, &save_req(saved.revision.id, later))
+        .await
+        .unwrap();
     assert_ne!(
         copy_status(&db, first.work_id)
             .await
@@ -4966,17 +4689,9 @@ async fn request_ids_belong_to_one_command_and_every_new_table_is_append_only() 
         skip: true,
         ..BridgeChoice::default()
     });
-    let saved = save(
-        &db,
-        first.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: first.revision.id,
-            document: skipped,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, first.work_id, &save_req(first.revision.id, skipped))
+        .await
+        .unwrap();
     let ready = prepare_copy(
         &db,
         first.work_id,
@@ -5053,20 +4768,9 @@ async fn structural_template_tracks_source_withdrawal_and_reset() {
     .unwrap()
     .experience
     .id;
-    confirm_experience(
-        &db,
-        experience,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, experience, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut doc = draft(Some(account), &["合成私人经历。"]);
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
@@ -5269,17 +4973,9 @@ async fn structural_template_tracks_source_withdrawal_and_reset() {
         id: Uuid::new_v4(),
         text: "新的独立正文".into(),
     });
-    let saved = save(
-        &db,
-        work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: reset.revision.id,
-            document: fresh,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, work.work_id, &save_req(reset.revision.id, fresh))
+        .await
+        .unwrap();
     let newer = create_structural_template(
         &db,
         &CreateTemplate {
@@ -5352,20 +5048,9 @@ async fn structural_template_with_detached_history_waits_for_withdrawal() {
     .unwrap()
     .experience
     .id;
-    confirm_experience(
-        &db,
-        experience,
-        &ExperienceConfirm {
-            request_id: Uuid::new_v4(),
-            expected_revision: 1,
-            subject_confirmed: true,
-            draft_use: true,
-            send_to_model: None,
-            confirmation_method: "subject_present".into(),
-        },
-    )
-    .await
-    .unwrap();
+    confirm_experience(&db, experience, &confirm_for_draft(1))
+        .await
+        .unwrap();
     let mut doc = draft(Some(account), &["合成经历。"]);
     doc.experience_slots.push(ExperienceSlot {
         paragraph_id: doc.paragraphs[0].id,
@@ -5379,17 +5064,9 @@ async fn structural_template_with_detached_history_waits_for_withdrawal() {
         id: Uuid::new_v4(),
         text: "独立正文".into(),
     }];
-    let saved = save(
-        &db,
-        work.work_id,
-        &SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: work.revision.id,
-            document: independent,
-        },
-    )
-    .await
-    .unwrap();
+    let saved = save(&db, work.work_id, &save_req(work.revision.id, independent))
+        .await
+        .unwrap();
     let template = create_structural_template(
         &db,
         &CreateTemplate {

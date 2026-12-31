@@ -19,13 +19,12 @@ class EngineeringTools(unittest.TestCase):
             (root / "scripts").mkdir()
             shutil.copy(ROOT / "scripts/verify-bootstrap.sh", root / "scripts")
             for name in ["README.md", "database/README.md", "docs/architecture/state-machines.md",
-                         "docs/architecture/project-architecture-atlas.html",
-                         "references/current-v2/plugin/source/manifest.json",
-                         "references/current-v2/workbench/source/src/lib/evidence/ingress/evidence-ingress.ts"]:
+                         "docs/architecture/project-architecture-atlas.html"]:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
             frozen = root / "references/frozen"
+            frozen.parent.mkdir(parents=True, exist_ok=True)
             frozen.touch()
             (root / "references/SOURCE-MANIFEST.sha256").write_text(
                 hashlib.sha256(b"").hexdigest() + "  references/frozen\n")
@@ -36,7 +35,7 @@ class EngineeringTools(unittest.TestCase):
 
             clean = check()
             self.assertEqual(clean.returncode, 0, clean.stderr)
-            for name in ["database/README.md", "references/current-v2/plugin/source/manifest.json"]:
+            for name in ["database/README.md", "docs/architecture/state-machines.md"]:
                 (root / name).unlink()
                 missing = check()
                 self.assertNotEqual(missing.returncode, 0)

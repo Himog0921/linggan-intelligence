@@ -1,7 +1,7 @@
 import { CommentAssignments } from './CommentAssignments';
 import { TopicResearchFlow } from './TopicResearchFlow';
 import { TopicButton } from "./TopicButton";
-import type { JSX } from "react";
+import { Fragment, type JSX } from "react";
 import { attributes } from "./elementProps";
 import {
   comparisonScopeNote,
@@ -11,7 +11,7 @@ import {
 } from "./sourceViews";
 import { c as cls } from "./styles";
 import { alternativeMarkdown, anglesFrom, opportunitiesFrom } from "./topicDialogHelpers";
-import { badge, btn, empty, tab, withEmpty } from "./topicElements";
+import { badge, btn, callout, empty, note, tab, withEmpty } from "./topicElements";
 import {
   analysisOutputs,
   bodyCitations,
@@ -130,17 +130,12 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     return (
       <>
         <p>
-          {[
-            esc(activeDialog.label || "当前范围的全部作品"),
-            " · ",
-            ns.length,
-            " 篇已读取作品",
-          ].join("")}
+          {`${esc(activeDialog.label || "当前范围的全部作品")} · ${ns.length} 篇已读取作品`}
         </p>
         <div className={cls("lgi-tm-toolbar")}>
           <label className={cls("lgi-tm-control")}>
             <span>{"材料排序 / 同平台分组"}</span>
-            <select data-dialog-filter={"sort"}>
+            <select data-dialog-filter={"sort"} value={sort} onChange={() => {}}>
               {[
                 ["latest", "最新发布时间"],
                 ["likes", "点赞"],
@@ -148,14 +143,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                 ["comments", "评论"],
                 ["shares", "分享"],
               ].map(([v, t]) => (
-                <>
-                  <option
-                    value={v}
-                    {...attributes(sort === v ? "selected" : "")}
-                  >
-                    {t}
-                  </option>
-                </>
+                <option key={v} value={v}>
+                  {t}
+                </option>
               ))}
             </select>
           </label>
@@ -178,9 +168,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           ? btn(`展开其余 ${ns.length - limit} 篇`, "materials-more")
           : ""}
         {ns.length ? "" : empty("当前条件没有匹配的已读取作品")}
-        <p className={cls("lgi-tm-note")}>
-          {"未知数字显示—；跨平台互动不混合作统一排名。"}
-        </p>
+        {note("未知数字显示—；跨平台互动不混合作统一排名。")}
       </>
     );
   }
@@ -201,7 +189,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
       (f) => !(readerFragmentInBody(w, f, raw) || readerTitleFragment(w, f)),
     );
     const comments = list(reader.commentResource?.items);
-    const source = "";
     const analysis = research?.output || {},
       qualifiedWork = { ...w, research };
     return (
@@ -214,13 +201,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             {materialSourceNote(w)}
             <p>
               {context.avatar(w.creatorDisplayName)}
-              {[
-                esc(w.creatorDisplayName || "作者未知"),
-                " · ",
-                esc(platformName(w.platform)),
-                " · ",
-                esc(publishedTime(w)),
-              ].join("")}
+              {`${esc(w.creatorDisplayName || "作者未知")} · ${esc(platformName(w.platform))} · ${esc(publishedTime(w))}`}
             </p>
             <div className={cls("lgi-tm-row")}>
               {badge(
@@ -238,55 +219,28 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     "data-mutation",
                   )
                 : ""}
-              {source ? (
-                <>
-                  <a
-                    className={cls("lgi-tm-button")}
-                    href={esc(source)}
-                    target={"_blank"}
-                    rel={"noopener noreferrer"}
-                  >
-                    {"打开来源页面"}
-                  </a>
-                </>
-              ) : (
-                ""
-              )}
             </div>
           </div>
           <div className={cls("lgi-tm-interactions")}>
-            {[
-              "赞 ",
-              number(w.likes),
-              " · 藏 ",
-              number(w.collects),
-              " · 评 ",
-              number(w.comments),
-              " · 分享 ",
-              number(w.shares),
-            ].join("")}
+            {`赞 ${number(w.likes)} · 藏 ${number(w.collects)} · 评 ${number(w.comments)} · 分享 ${number(w.shares)}`}
           </div>
         </div>
         <div className={cls("lgi-tm-reader-layout")}>
           <section>
             <h4>{"原文与可定位片段"}</h4>
             {reader.loading ? (
-              <>
-                <p role={"status"}>
+              <p role={"status"}>
                   {
                     "正在复核原文、评论与研究来源资格；上次结果的片段和解释暂不展示。"
                   }
                 </p>
-              </>
             ) : (
               ""
             )}
             {reader.resourceError ? (
-              <>
-                <p className={cls("lgi-tm-read-error")}>
-                  {["原文读取未成功：", esc(reader.resourceError)].join("")}
+              <p className={cls("lgi-tm-read-error")}>
+                  {`原文读取未成功：${esc(reader.resourceError)}`}
                 </p>
-              </>
             ) : (
               ""
             )}
@@ -299,13 +253,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   {highlighted(raw, bodyCitations(qualifiedWork, raw))}
                 </div>
                 {!body ? (
-                  <>
-                    <p className={cls("lgi-tm-note")}>
-                      {
-                        "当前为有界来源片段；完整原文读取与来源资格以材料检查器为准。"
-                      }
-                    </p>
-                  </>
+                  note("当前为有界来源片段；完整原文读取与来源资格以材料检查器为准。")
                 ) : (
                   ""
                 )}
@@ -313,9 +261,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             ) : (
               empty("当前没有可读取的正文片段", "缺少正文不等于原作没有回应。")
             )}
-            {fragments.map((f) => (
-              <>
-                <article
+            {fragments.map((f, _k) => (
+              <article key={_k}
                   className={cls("lgi-tm-fragment")}
                   id={
                     "lgi-tm-source-fragment-" + String(esc(f.fragmentId) ?? "")
@@ -329,7 +276,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     )}
                   </blockquote>
                 </article>
-              </>
             ))}
             <a
               className={cls("lgi-tm-button")}
@@ -349,68 +295,41 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             {!reader.loading && !reader.qualificationError && (
               <>
                 {qualifiedWork.authorResearchStatus?.assignmentPending &&
-                  <p className={cls("lgi-tm-note")}>待完成主题归属</p>}
+                  note("待完成主题归属")}
                 {qualifiedWork.authorResearchStatus?.researchPointsPending &&
-                  <p className={cls("lgi-tm-note")}>待生成研究要点</p>}
+                  note("待生成研究要点")}
               </>
             )}
             {qualifiedWork.research?.researchPoints?.some(
               (points) => points.domainRef === context.state.domainRef &&
                 points.state === "previous_revision",
-            ) && <p className={cls("lgi-tm-note")}>当前显示 Core 修订前的作品研究要点。</p>}
+            ) && note("当前显示 Core 修订前的作品研究要点。")}
             {reader.qualificationError ? (
-              <>
-                <p className={cls("lgi-tm-read-error")}>
-                  {[
-                    "研究来源资格复核未完成：",
-                    esc(reader.qualificationError),
-                  ].join("")}
+              <p className={cls("lgi-tm-read-error")}>
+                  {`研究来源资格复核未完成：${esc(reader.qualificationError)}`}
                 </p>
-              </>
             ) : (
               ""
             )}
             {analysis.journey?.rationale ? (
-              <>
-                <p>{esc(analysis.journey.rationale)}</p>
-              </>
+              <p>{esc(analysis.journey.rationale)}</p>
             ) : (
-              <>
-                <p>
+              <p>
                   {
                     "当前没有通过来源资格检查的可引用研究解释，不用旧摘要代替原声。"
                   }
                 </p>
-              </>
             )}
             <p>
-              {[
-                esc(
-                  stageNames[analysis.journey?.mainStage || ""] ||
-                    otherNames[analysis.journey?.mainStage || ""] ||
-                    "阶段解释未取得",
-                ),
-                " · ",
-                esc(
-                  list(analysis.journey?.overlays)
-                    .map((v) =>
-                      v === "obstruction_recurrence"
-                        ? "受阻与反复"
-                        : "环境转换与交接",
-                    )
-                    .join("、"),
-                ),
-              ].join("")}
+              {`${esc( stageNames[analysis.journey?.mainStage || ""] || otherNames[analysis.journey?.mainStage || ""] || "阶段解释未取得", )} · ${esc( list(analysis.journey?.overlays) .map((v) => v === "obstruction_recurrence" ? "受阻与反复" : "环境转换与交接", ) .join("、"), )}`}
             </p>
             {list(analysis.limitations).map((t) => (
-              <>
-                <p className={cls("lgi-tm-note")}>{esc(t)}</p>
-              </>
+              note(esc(t))
             ))}
             <h4>{"已有回应关系"}</h4>
             {withEmpty(
-              list(analysis.responseMatches).map((m) => (
-                <>
+              list(analysis.responseMatches).map((m, _k) => (
+                <Fragment key={_k}>
                   <p>
                     {esc(
                       Object.assign({
@@ -423,11 +342,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     )}
                   </p>
                   {comparisonScopeNote(m)}
-                </>
+                </Fragment>
               )),
-              <>
-                <p>{"回应尚未研究，不能把评论问题自动当原作回答。"}</p>
-              </>,
+              <p>{"回应尚未研究，不能把评论问题自动当原作回答。"}</p>,
             )}
           </aside>
         </div>
@@ -446,43 +363,29 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             )}
           </div>
           {reader.commentError ? (
-            <>
-              <p className={cls("lgi-tm-read-error")}>
-                {["评论读取未成功：", esc(reader.commentError)].join("")}
+            <p className={cls("lgi-tm-read-error")}>
+                {`评论读取未成功：${esc(reader.commentError)}`}
               </p>
-            </>
           ) : (
             ""
           )}
-          <p className={cls("lgi-tm-note")}>
-            {[
-              "当前展示 ",
-              comments.length,
-              " / ",
-              number(reader.commentResource?.total),
-              " 条当前可读评论。",
-            ].join("")}
-          </p>
+          {note(`当前展示 ${comments.length} / ${number(reader.commentResource?.total)} 条当前可读评论。`)}
           {comments.length
-            ? comments.map((c) => (
-                <>
-                  <article className={cls("lgi-tm-comment")}>
+            ? comments.map((c, _k) => (
+                <article key={_k} className={cls("lgi-tm-comment")}>
                     <blockquote>{esc(c.body || "正文未知")}</blockquote>
                     <p>
                       评论作者身份已隐去
                     </p>
                     {c.parentText ? (
-                      <>
-                        <details>
+                      <details>
                           <summary>{"父评论上下文"}</summary>
                           <blockquote>{esc(c.parentText)}</blockquote>
                         </details>
-                      </>
                     ) : (
                       ""
                     )}
                   </article>
-                </>
               ))
             : empty(
                 reader.loading ? "评论正在读取" : "当前没有可展示的已有评论",
@@ -522,38 +425,28 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         <div className={cls("lgi-tm-object-head")}>
           <div>
             <span className={cls("lgi-tm-eyebrow")}>
-              {["方向判断 · 定义 v", number(t?.definitionVersion)].join("")}
+              {`方向判断 · 定义 v${number(t?.definitionVersion)}`}
             </span>
             <h3>{esc(t?.displayName || "当前方向")}</h3>
             <p>{esc(t?.definitionText)}</p>
             <p>
-              {[
-                "我方全部发布历史 / 外部",
-                context.state.referenceWindowDays === "0"
-                  ? "全部历史"
-                  : "近" + context.state.referenceWindowDays + "天发布",
-                "参考；独立于概览统计窗口。",
-              ].join("")}
+              {`我方全部发布历史 / 外部${context.state.referenceWindowDays === "0" ? "全部历史" : "近" + context.state.referenceWindowDays + "天发布"}参考；独立于概览统计窗口。`}
             </p>
           </div>
           {btn("查看全部材料", "materials")}
         </div>
         {context.topicBoundary(t, source)}
         {activeDialog.loading ? (
-          <>
-            <p role={"status"}>
+          <p role={"status"}>
               {"正在补齐全历史我方作品与独立外部参考范围，已有材料先显示。"}
             </p>
-          </>
         ) : (
           ""
         )}
         {activeDialog.readError ? (
-          <>
-            <p className={cls("lgi-tm-read-error")}>
-              {["完整范围读取未成功：", esc(activeDialog.readError)].join("")}
+          <p className={cls("lgi-tm-read-error")}>
+              {`完整范围读取未成功：${esc(activeDialog.readError)}`}
             </p>
-          </>
         ) : (
           ""
         )}
@@ -582,7 +475,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           </div>
         </div>
         <nav className={cls("lgi-tm-work-tabs")} aria-label={"选题判断内容"}>
-          {tabs.map(([id, name]) => tab(name, "judge-tab", id, mode === id))}
+          {tabs.map(([id, name]) => (
+            <Fragment key={id}>{tab(name, "judge-tab", id, mode === id)}</Fragment>
+          ))}
         </nav>
         <div className={cls("lgi-tm-judgment-grid")}>
           <div className={cls("lgi-tm-judgment-main")}>
@@ -660,8 +555,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         </div>
         {withEmpty(
           groups.map((g, i) => (
-            <>
-              <article className={cls("lgi-tm-discussion")}>
+            <article key={i} className={cls("lgi-tm-discussion")}>
                 <div className={cls("lgi-tm-discussion-head")}>
                   <span className={cls("lgi-tm-discussion-index")}>
                     {String(i + 1).padStart(2, "0")}
@@ -669,40 +563,24 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   <div>
                     <h3>{esc(g.label)}</h3>
                     <p>
-                      {[
-                        g.rows.length,
-                        " 条独立讨论 · ",
-                        g.works.length,
-                        " 篇精选作品 · ",
-                        g.evidenceCount,
-                        " 条去重定位依据",
-                      ].join("")}
+                      {`${g.rows.length} 条独立讨论 · ${g.works.length} 篇精选作品 · ${g.evidenceCount} 条去重定位依据`}
                     </p>
                     {g.canonical ? (
                       ""
                     ) : (
-                      <>
-                        <p className={cls("lgi-tm-note")}>
-                          {"主题身份尚未确认，不与其他同名材料自动合组。"}
-                        </p>
-                      </>
+                      note("主题身份尚未确认，不与其他同名材料自动合组。")
                     )}
                   </div>
                 </div>
                 {context.discussionGroupDetails(g)}
               </article>
-            </>
           )),
           empty("具体讨论关系尚待研究", "原作可以先读，不用等分析完成。"),
         )}
         <section className={cls("lgi-tm-section")}>
           <h3>{"高低表现：先看差异，不先下归因"}</h3>
           {performancePair(ns)}
-          <p className={cls("lgi-tm-note")}>
-            {
-              "同题不代表曝光、作者条件与发布时间可比。这里是材料对照，不是写法导致爆款的结论。"
-            }
-          </p>
+          {note("同题不代表曝光、作者条件与发布时间可比。这里是材料对照，不是写法导致爆款的结论。")}
         </section>
         <section className={cls("lgi-tm-section")}>
           <h3>{"实际场景与来源"}</h3>
@@ -727,21 +605,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         </div>
         {angles.length
           ? angles.slice(0, 6).map((a, i) => (
-              <>
-                <article className={cls("lgi-tm-angle")}>
+              <article key={i} className={cls("lgi-tm-angle")}>
                   {badge(`${String(i + 1).padStart(2, "0")} · ${a.label}`)}
                   <h3>{esc(a.title)}</h3>
-                  <p>{["这篇要回答：", esc(a.answerTask)].join("")}</p>
+                  <p>{`这篇要回答：${esc(a.answerTask)}`}</p>
                   {comparisonScopeNote(a)}
-                  <p className={cls("lgi-tm-note")}>
-                    {"与我方已有内容的差别尚待核对，不由标题相似推断覆盖。"}
-                  </p>
+                  {note("与我方已有内容的差别尚待核对，不由标题相似推断覆盖。")}
                   {a.limitations.map((value) => (
-                    <>
-                      <p className={cls("lgi-tm-note")}>
-                        {["研究限制：", esc(value)].join("")}
-                      </p>
-                    </>
+                    note(`研究限制：${esc(value)}`)
                   ))}
                   <div className={cls("lgi-tm-row")}>
                     {btn("核对原作与引用", "reader", a.workRef)}
@@ -753,7 +624,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     )}
                   </div>
                 </article>
-              </>
             ))
           : empty(
               "当前没有已研究、可引用的不同角度",
@@ -783,9 +653,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {btn("展开全部我方原作", "judge-own-all")}
         </div>
         {withEmpty(
-          own.map((w) => (
-            <>
-              <article className={cls("lgi-tm-own-work")}>
+          own.map((w, _k) => (
+            <article key={_k} className={cls("lgi-tm-own-work")}>
                 {badge(
                   w.ownBreakout ? "我方手动爆款" : "我方已发布",
                   w.ownBreakout,
@@ -795,16 +664,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   {esc(fragmentText(w.evidenceFragment)) ||
                     "当前没有安全可展示的原文片段，请打开原作核对。"}
                 </p>
-                <p className={cls("lgi-tm-note")}>
-                  {[
-                    esc(w.creatorDisplayName || "作者未知"),
-                    " · ",
-                    esc(w.publishedAtSourceText || w.publishedAt),
-                    " · ",
-                    number(w.likes),
-                    "赞",
-                  ].join("")}
-                </p>
+                {note(`${esc(w.creatorDisplayName || "作者未知")} · ${esc(w.publishedAtSourceText || w.publishedAt)} · ${number(w.likes)}赞`)}
                 <div className={cls("lgi-tm-row")}>
                   {btn(readLabel(w, "看原题、封面与正文"), "reader", w.workRef)}
                   {btn(
@@ -818,7 +678,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   )}
                 </div>
               </article>
-            </>
           )),
           empty(
             "当前已入库发布历史中尚未观察到本主题我方原作",
@@ -833,21 +692,13 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             }
           </p>
           {withEmpty(
-            context.discussionGroups(ns).map((g) => {
+            context.discussionGroups(ns).map((g, _k) => {
               const mine = g.works.filter((w) => w.own),
                 others = g.works.filter((w) => !w.own);
               return (
-                <>
-                  <article className={cls("lgi-tm-panel")}>
+                <article key={_k} className={cls("lgi-tm-panel")}>
                     <h4>{esc(g.label)}</h4>
-                    <p className={cls("lgi-tm-note")}>
-                      {[
-                        g.rows.length,
-                        " 条独立讨论 · ",
-                        g.evidenceCount,
-                        " 条去重定位依据",
-                      ].join("")}
-                    </p>
+                    {note(`${g.rows.length} 条独立讨论 · ${g.evidenceCount} 条去重定位依据`)}
                     <div className={cls("lgi-tm-own-comparison")}>
                       <div>
                         <h5>{"我方原作"}</h5>
@@ -859,9 +710,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                             "lgi-tm-quiet",
                           ),
                         ) || (
-                          <>
-                            <p>{"当前精选无对应原作。"}</p>
-                          </>
+                          <p>{"当前精选无对应原作。"}</p>
                         )}
                       </div>
                       <div>
@@ -874,15 +723,12 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                             "lgi-tm-quiet",
                           ),
                         ) || (
-                          <>
-                            <p>{"当前精选无对应外部参考。"}</p>
-                          </>
+                          <p>{"当前精选无对应外部参考。"}</p>
                         )}
                       </div>
                     </div>
                     {context.discussionGroupDetails(g)}
                   </article>
-                </>
               );
             }),
             empty(
@@ -938,15 +784,13 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           )}
         </div>
         {ns.length ? (
-          <>
-            <div className={cls("lgi-tm-sample-grid")}>
+          <div className={cls("lgi-tm-sample-grid")}>
               <aside
                 className={cls("lgi-tm-sample-list")}
                 aria-label={"精选判断样本"}
               >
                 {ns.map((w, i) => (
-                  <>
-                    <TopicButton
+                  <TopicButton key={i}
                       type={"button"}
                       className={cls(
                         "lgi-tm-sample-item " +
@@ -964,19 +808,12 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       <div>
                         <h4>{esc(title(w))}</h4>
                         <small>
-                          {[
-                            esc(platformName(w.platform)),
-                            " · ",
-                            number(w.likes),
-                            "赞 · ",
-                            esc(publishedTime(w)),
-                          ].join("")}
+                          {`${esc(platformName(w.platform))} · ${number(w.likes)}赞 · ${esc(publishedTime(w))}`}
                         </small>
                         {badge(sampleReason(w))}
                         {materialSourceNote(w)}
                       </div>
                     </TopicButton>
-                  </>
                 ))}
               </aside>
               <article className={cls("lgi-tm-inline-reader")}>
@@ -995,7 +832,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   : ""}
               </article>
             </div>
-          </>
         ) : (
           empty(
             "当前没有精选材料",
@@ -1023,9 +859,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           className={cls("lgi-tm-replacement-list")}
         >
           {withEmpty(
-            rows.map((w) => (
-              <>
-                <label className={cls("lgi-tm-check-label")}>
+            rows.map((w, _k) => (
+              <label key={_k} className={cls("lgi-tm-check-label")}>
                   <input
                     type={"checkbox"}
                     name={"workRefs"}
@@ -1040,16 +875,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   <span>
                     <strong>{esc(title(w))}</strong>
                     <br />
-                    {[
-                      esc(platformName(w.platform)),
-                      " · ",
-                      number(w.likes),
-                      "赞 · ",
-                      w.own ? "我方已发布" : "当前外部参考",
-                    ].join("")}
+                    {`${esc(platformName(w.platform))} · ${number(w.likes)}赞 · ${w.own ? "我方已发布" : "当前外部参考"}`}
                   </span>
                 </label>
-              </>
             )),
             empty("当前范围没有可加入的可读作品", "不从其他主题自动填充。"),
           )}
@@ -1067,11 +895,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const activeDialog = context.requireDialog();
     if (activeDialog.loading)
       return (
-        <>
-          <p role={"status"}>
+        <p role={"status"}>
             {"正在展开全部主题作对照，保留平台、时间、经历路径与覆盖层。"}
           </p>
-        </>
       );
     const source = activeDialog.snapshot,
       rowMode = activeDialog.rows || "leaves",
@@ -1087,49 +913,21 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     return (
       <>
         <p>
-          {[
-            "展开全部主题作对照 · ",
-            esc(context.scopeText()),
-            " · ",
-            metric === "main"
-              ? "每格独立作品数 ÷ 本行主题全部可读作品"
-              : "每格涉及作品数 ÷ 本行主题全部可读作品，允许重叠",
-            context.state.overlay ? " · 已应用跨阶段覆盖筛选" : "",
-          ].join("")}
+          {`展开全部主题作对照 · ${esc(context.scopeText())} · ${metric === "main" ? "每格独立作品数 ÷ 本行主题全部可读作品" : "每格涉及作品数 ÷ 本行主题全部可读作品，允许重叠"}${context.state.overlay ? " · 已应用跨阶段覆盖筛选" : ""}`}
         </p>
         <div className={cls("lgi-tm-toolbar")}>
           <label className={cls("lgi-tm-control")}>
             <span>{"主题行"}</span>
-            <select data-dialog-filter={"rows"}>
-              <option
-                value={"leaves"}
-                {...attributes(rowMode === "leaves" ? "selected" : "")}
-              >
-                {"全部细分主题"}
-              </option>
-              <option
-                value={"roots"}
-                {...attributes(rowMode === "roots" ? "selected" : "")}
-              >
-                {"一级主题"}
-              </option>
+            <select data-dialog-filter={"rows"} value={rowMode} onChange={() => {}}>
+              <option value={"leaves"}>{"全部细分主题"}</option>
+              <option value={"roots"}>{"一级主题"}</option>
             </select>
           </label>
           <label className={cls("lgi-tm-control")}>
             <span>{"统计口径"}</span>
-            <select data-dialog-filter={"metric"}>
-              <option
-                value={"main"}
-                {...attributes(metric === "main" ? "selected" : "")}
-              >
-                {"主阶段占比"}
-              </option>
-              <option
-                value={"involved"}
-                {...attributes(metric === "involved" ? "selected" : "")}
-              >
-                {"涉及率"}
-              </option>
+            <select data-dialog-filter={"metric"} value={metric} onChange={() => {}}>
+              <option value={"main"}>{"主阶段占比"}</option>
+              <option value={"involved"}>{"涉及率"}</option>
             </select>
           </label>
         </div>
@@ -1138,16 +936,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             <thead>
               <tr>
                 <th>{"主题 / 行分母"}</th>
-                {fallbackStages.map((s) => (
-                  <>
-                    <th>{esc(s.label)}</th>
-                  </>
+                {fallbackStages.map((s, _k) => (
+                  <th key={_k}>{esc(s.label)}</th>
                 ))}
                 <th>{"其他 / 未归主阶段"}</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => {
+              {rows.map((t, _k) => {
                 const j = t.journey,
                   entries = context.journeyEntries(j, metric),
                   otherEntries = list(j?.main).filter(
@@ -1158,8 +954,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   0,
                 );
                 return (
-                  <>
-                    <tr
+                  <tr key={_k}
                       className={cls(
                         t.topicRef === context.state.topicRef
                           ? "is-active"
@@ -1169,14 +964,13 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       <th>
                         <strong>{esc(t.displayName)}</strong>
                         <p>
-                          {[number(j?.denominator), " 篇可读作品"].join("")}
+                          {`${number(j?.denominator)} 篇可读作品`}
                         </p>
                       </th>
-                      {fallbackStages.map((s) => {
+                      {fallbackStages.map((s, _k) => {
                         const e = entries.find((e) => e.stage === s.stage);
                         return (
-                          <>
-                            <td>
+                          <td key={_k}>
                               {btn(
                                 <>
                                   <b>{number(e?.count)}</b>
@@ -1188,7 +982,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                                 `style="--topic-cell-strength:${known(e?.count) && j?.denominator > 0 ? Math.min(1, e.count / j.denominator) : 0}"`,
                               )}
                             </td>
-                          </>
                         );
                       })}
                       <td>
@@ -1204,21 +997,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                         )}
                         <details>
                           <summary>{"类别明细"}</summary>
-                          {otherEntries.map((e) => (
-                            <>
-                              <p>
-                                {[
-                                  esc(otherNames[e.stage] || e.stage),
-                                  " ",
-                                  number(e.count),
-                                ].join("")}
+                          {otherEntries.map((e, _k) => (
+                            <p key={_k}>
+                                {`${esc(otherNames[e.stage] || e.stage)} ${number(e.count)}`}
                               </p>
-                            </>
                           ))}
                         </details>
                       </td>
                     </tr>
-                  </>
                 );
               })}
             </tbody>
@@ -1227,11 +1013,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         {rows.length
           ? ""
           : empty("当前领域尚无可展开的主题行", "已读取材料仍可浏览。")}
-        <p className={cls("lgi-tm-note")}>
-          {
-            "主阶段模式包括五阶段与其他。涉及率可能超过100%，其他仍展示尚未归入五主阶段的材料。空格不表示现实中没有需求。"
-          }
-        </p>
+        {note("主阶段模式包括五阶段与其他。涉及率可能超过100%，其他仍展示尚未归入五主阶段的材料。空格不表示现实中没有需求。")}
       </>
     );
   }
@@ -1239,9 +1021,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const activeDialog = context.requireDialog();
     if (activeDialog.loading)
       return (
-        <>
-          <p role={"status"}>{"正在读取所选方向的同一范围统计。"}</p>
-        </>
+        <p role={"status"}>{"正在读取所选方向的同一范围统计。"}</p>
       );
     const source = activeDialog.snapshot,
       topics = list(source?.topics).filter((t) =>
@@ -1250,15 +1030,11 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     return (
       <>
         <p>
-          {[
-            esc(context.scopeText()),
-            " · 各平台分别比较，统计引用同一服务端集合。",
-          ].join("")}
+          {`${esc(context.scopeText())} · 各平台分别比较，统计引用同一服务端集合。`}
         </p>
         <div className={cls("lgi-tm-compare-grid")}>
-          {topics.map((t) => (
-            <>
-              <article className={cls("lgi-tm-panel")}>
+          {topics.map((t, _k) => (
+            <article key={_k} className={cls("lgi-tm-panel")}>
                 <h3>{esc(t.displayName)}</h3>
                 <p>{esc(t.definitionText)}</p>
                 {context.topicBoundary(t, source)}
@@ -1271,13 +1047,11 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     <dt>{"已观察作者"}</dt>
                     <dd>{number(t.statistics?.authorCount)}</dd>
                   </div>
-                  {platformStats(t.statistics).map((p) => (
-                    <>
+                  {platformStats(t.statistics).map((p, _k) => (
+                    <Fragment key={_k}>
                       <div>
                         <dt>
-                          {[esc(platformName(p.platform)), " 样本爆款"].join(
-                            "",
-                          )}
+                          {`${esc(platformName(p.platform))} 样本爆款`}
                         </dt>
                         <dd>
                           {p.highPerformanceThreshold == null
@@ -1287,61 +1061,33 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       </div>
                       <div>
                         <dt>
-                          {[
-                            esc(platformName(p.platform)),
-                            " 点赞中位数 / P90",
-                          ].join("")}
+                          {`${esc(platformName(p.platform))} 点赞中位数 / P90`}
                         </dt>
                         <dd>
-                          {[
-                            number(p.medianLikes),
-                            " / ",
-                            number(p.p90Likes),
-                          ].join("")}
+                          {`${number(p.medianLikes)} / ${number(p.p90Likes)}`}
                         </dd>
                       </div>
-                    </>
+                    </Fragment>
                   ))}
                 </dl>
                 <h4>{"主阶段分布"}</h4>
-                {list(t.journey?.main).map((e) => (
-                  <>
-                    <p>
-                      {[
-                        esc(
-                          stageNames[e.stage] || otherNames[e.stage] || e.stage,
-                        ),
-                        " ",
-                      ].join("")}
+                {list(t.journey?.main).map((e, _k) => (
+                  <p key={_k}>
+                      {`${esc( stageNames[e.stage] || otherNames[e.stage] || e.stage, )} `}
                       <span className={cls("lgi-tm-num")}>
-                        {[
-                          number(e.count),
-                          " · ",
-                          pct(e.count, t.journey.denominator),
-                        ].join("")}
+                        {`${number(e.count)} · ${pct(e.count, t.journey.denominator)}`}
                       </span>
                     </p>
-                  </>
                 ))}
                 <h4>{"我方与外部参考"}</h4>
                 <p>
-                  {[
-                    "已确认我方发布：",
-                    number(t.statistics?.ownHistoryPublishedCount),
-                    " · 手动爆款：",
-                    number(t.statistics?.ownHistoryBreakoutCount),
-                  ].join("")}
+                  {`已确认我方发布：${number(t.statistics?.ownHistoryPublishedCount)} · 手动爆款：${number(t.statistics?.ownHistoryBreakoutCount)}`}
                 </p>
                 <p>
-                  {[
-                    "独立外部近期低粉高赞 ",
-                    number(t.statistics?.recentLowFollowerHighLikeCount),
-                    " 篇",
-                  ].join("")}
+                  {`独立外部近期低粉高赞 ${number(t.statistics?.recentLowFollowerHighLikeCount)} 篇`}
                 </p>
                 {btn("打开判断", "judge", t.topicRef, "lgi-tm-quiet")}
               </article>
-            </>
           ))}
         </div>
       </>
@@ -1354,39 +1100,27 @@ export function createTopicDialogs(context: TopicDialogsContext) {
       authors = list(identitySource.sources).filter((s) => s.authorExternalId);
     return (
       <>
-        <div className={cls("lgi-tm-callout")}>
-          {
-            "我方身份由你显式指定，仅已确认发布的作品计入覆盖。当前材料仅是已观察范围，不能据此断言整个矩阵没做过。"
-          }
-        </div>
+        {callout("我方身份由你显式指定，仅已确认发布的作品计入覆盖。当前材料仅是已观察范围，不能据此断言整个矩阵没做过。")}
         <form data-form={"own-creator"} className={cls("lgi-tm-form")}>
           <h3>{"指定我方账号"}</h3>
           <label>
             <span>{"已有观察账号"}</span>
             <select name={"creator"} required={true}>
               <option value={""}>{"请选择账号"}</option>
-              {authors.map((a) => (
-                <>
-                  <option
+              {authors.map((a, _k) => (
+                <option key={_k}
                     value={
                       String(esc(a.platform) ?? "") +
                       "|" +
                       String(esc(a.authorExternalId) ?? "")
                     }
                   >
-                    {[
-                      esc(platformName(a.platform)),
-                      " · ",
-                      esc(a.creatorDisplayName || a.authorExternalId),
-                    ].join("")}
+                    {`${esc(platformName(a.platform))} · ${esc(a.creatorDisplayName || a.authorExternalId)}`}
                   </option>
-                </>
               ))}
             </select>
           </label>
-          <p className={cls("lgi-tm-note")}>
-            {"只有实际观察且身份已知的账号进入选择；不会自动推断账号归属。"}
-          </p>
+          {note("只有实际观察且身份已知的账号进入选择；不会自动推断账号归属。")}
           <TopicButton
             type={"submit"}
             className={cls("lgi-tm-button lgi-tm-primary")}
@@ -1401,21 +1135,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {withEmpty(
             rows
               .filter((r) => r.active)
-              .map((r) => (
-                <>
-                  <div className={cls("lgi-tm-list-row")}>
+              .map((r, _k) => (
+                <div key={_k} className={cls("lgi-tm-list-row")}>
                     <span>
-                      {[
-                        esc(platformName(r.platform)),
-                        " · ",
-                        esc(
-                          authors.find(
-                            (a) =>
-                              a.platform === r.platform &&
-                              a.authorExternalId === r.authorExternalId,
-                          )?.creatorDisplayName || r.authorExternalId,
-                        ),
-                      ].join("")}
+                      {`${esc(platformName(r.platform))} · ${esc( authors.find( (a) => a.platform === r.platform && a.authorExternalId === r.authorExternalId, )?.creatorDisplayName || r.authorExternalId, )}`}
                     </span>
                     {btn(
                       "移出我方矩阵",
@@ -1425,15 +1148,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       "data-mutation",
                     )}
                   </div>
-                </>
               )),
             empty("尚未指定我方矩阵"),
           )}
-          <p className={cls("lgi-tm-note")}>
-            {
-              "对标来源沿用采集目标的领域用途，不在这里自动建立监控或深度作者档案。"
-            }
-          </p>
+          {note("对标来源沿用采集目标的领域用途，不在这里自动建立监控或深度作者档案。")}
         </section>
       </>
     );
@@ -1452,25 +1170,19 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             "xhs",
             ...context.observedPlatforms().map((p) => p.platform),
           ]),
-        ].map((p) => {
+        ].map((p, _k) => {
           const stat = platformStats(activeSnapshot.statistics).find(
             (s) => s.platform === p,
           );
           return (
-            <>
-              <form
+            <form key={_k}
                 data-form={"rule"}
                 data-platform={p}
                 className={cls("lgi-tm-form")}
               >
                 <h3>{platformName(p)}</h3>
                 <p>
-                  {[
-                    "当前规则：",
-                    stat?.highPerformanceThreshold == null
-                      ? "未设置"
-                      : `点赞 ≥ ${number(stat.highPerformanceThreshold)} · 版本 ${esc(stat.highPerformanceRuleVersion)}`,
-                  ].join("")}
+                  {`当前规则：${stat?.highPerformanceThreshold == null ? "未设置" : `点赞 ≥ ${number(stat.highPerformanceThreshold)} · 版本 ${esc(stat.highPerformanceRuleVersion)}`}`}
                 </p>
                 <label>
                   <span>{"点赞阈值"}</span>
@@ -1492,7 +1204,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   {"保存本平台规则"}
                 </TopicButton>
               </form>
-            </>
           );
         })}
       </>
@@ -1502,9 +1213,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const activeDialog = context.requireDialog();
     if (activeDialog.loading)
       return (
-        <>
-          <p role={"status"}>{"正在取回后端已保存的备选与来源资格。"}</p>
-        </>
+        <p role={"status"}>{"正在取回后端已保存的备选与来源资格。"}</p>
       );
     const rows = list(activeDialog.snapshot?.alternatives).filter(
       (a) =>
@@ -1525,9 +1234,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           </TopicButton>
         </form>
         {rows.length
-          ? rows.map((a) => (
-              <>
-                <article className={cls("lgi-tm-saved")}>
+          ? rows.map((a, _k) => (
+              <article key={_k} className={cls("lgi-tm-saved")}>
                   <div className={cls("lgi-tm-row")}>
                     {badge(
                       a.methodVersion === "topic-map.manual.v1"
@@ -1549,16 +1257,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   <h3>{esc(a.title || "保存记录的来源资格已变化")}</h3>
                   <p>{esc(a.angle || "原保存文本需经来源资格复核后读取。")}</p>
                   <p>{esc(a.rationale)}</p>
-                  <p className={cls("lgi-tm-note")}>
-                    {[
-                      esc(a.createdAt),
-                      " · ",
-                      esc(a.methodVersion),
-                      " · ",
-                      list(a.evidenceWorkRefs).length,
-                      " 篇冻结作品引用",
-                    ].join("")}
-                  </p>
+                  {note(`${esc(a.createdAt)} · ${esc(a.methodVersion)} · ${list(a.evidenceWorkRefs).length} 篇冻结作品引用`)}
                   {btn("取回保存的原版本", "saved-materials", a.alternativeRef)}
                   {btn(
                     "导出引用与说明",
@@ -1567,7 +1266,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     "lgi-tm-quiet",
                   )}
                 </article>
-              </>
             ))
           : empty(
               "当前没有匹配的已保存备选",
@@ -1585,12 +1283,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     if (activeDialog.savedAlternativeRef)
       return (
         <>
-          <div className={cls("lgi-tm-callout")}>
-            {[
-              product ? "产品研究说明" : "内容角度",
-              "已获得后端保存回执。保存不启动监控、采集或业务实验。",
-            ].join("")}
-          </div>
+          {callout(`${product ? "产品研究说明" : "内容角度"}已获得后端保存回执。保存不启动监控、采集或业务实验。`)}
           <div className={cls("lgi-tm-row")}>
             {btn(
               "取回刚保存的原版本",
@@ -1615,26 +1308,16 @@ export function createTopicDialogs(context: TopicDialogsContext) {
               : "这个方向，先收下来"}
         </h3>
         {manual ? (
-          <>
-            <p className={cls("lgi-tm-analysis-note")}>
+          <p className={cls("lgi-tm-analysis-note")}>
               {
                 "人工提出 · 待归方向。保存不改变作品归属，不依赖模型研究。"
               }
             </p>
-          </>
         ) : (
           ""
         )}
         <p>
-          {[
-            product
-              ? "修改是人工研究说明，不改变模型原研究结果。"
-              : "内容备选不是已发布作品，不计入我方发布覆盖。",
-            manual
-              ? "保存人工说明与冻结的作者来源；无主题定义和模型结果引用。"
-              : "保存保留当前主题定义、研究版本与引用。",
-            "不自动持续跟踪。",
-          ].join("")}
+          {`${product ? "修改是人工研究说明，不改变模型原研究结果。" : "内容备选不是已发布作品，不计入我方发布覆盖。"}${manual ? "保存人工说明与冻结的作者来源；无主题定义和模型结果引用。" : "保存保留当前主题定义、研究版本与引用。"}不自动持续跟踪。`}
         </p>
         <form data-form={"save"} className={cls("lgi-tm-form")}>
           <label>
@@ -1678,9 +1361,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   "调整封面",
                   "切换场景",
                   "重新组织内容",
-                ].map((value) => (
-                  <>
-                    <label className={cls("lgi-tm-check-label")}>
+                ].map((value, _k) => (
+                  <label key={_k} className={cls("lgi-tm-check-label")}>
                       <input
                         type={"checkbox"}
                         name={"reuse"}
@@ -1688,7 +1370,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       />
                       <span>{value}</span>
                     </label>
-                  </>
                 ))}
               </fieldset>
               <label>
@@ -1713,13 +1394,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           <div className={cls("lgi-tm-callout")}>
             <strong>{"原始依据与人工说明一起保存"}</strong>
             <p>
-              {[
-                esc(title(context.work(a.workRef))),
-                " · ",
-                manual
-                  ? "保留已取得的标题、正文和媒体文本版本（每个字段最多前4,000字）；评论不会自动作为人工备选依据"
-                  : `${list(a.evidence).length} 条定位引用`,
-              ].join("")}
+              {`${esc(title(context.work(a.workRef)))} · ${manual ? "保留已取得的标题、正文和媒体文本版本（每个字段最多前4,000字）；评论不会自动作为人工备选依据" : `${list(a.evidence).length} 条定位引用`}`}
             </p>
             {comparisonScopeNote(a)}
             <p>
@@ -1750,8 +1425,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         </p>
         {opportunities.length
           ? opportunities.map((o, index) => (
-              <>
-                <article className={cls("lgi-tm-panel")}>
+              <article key={index} className={cls("lgi-tm-panel")}>
                   <h4>{"具体需求"}</h4>
                   <p>{esc(o.need)}</p>
                   <h4>{"可能的支持方式"}</h4>
@@ -1770,7 +1444,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     )}
                   </div>
                 </article>
-              </>
             ))
           : empty(
               "当前证据不足以提出可引用的产品机会",
@@ -1789,11 +1462,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const activeDialog = context.requireDialog();
     if (activeDialog.loading)
       return (
-        <>
-          <p role={"status"}>
+        <p role={"status"}>
             {"正在复核当前来源资格，并读取保存时的定义与引用版本…"}
           </p>
-        </>
       );
     const a = activeDialog.alternative;
     if (!context.alternativeAvailable(a))
@@ -1804,16 +1475,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             "原文本与引用片段不继续展示。历史引用记录保留，不能用当前作品替代原依据。",
           )}
           {
-            <>
-              <p className={cls("lgi-tm-note")}>
-                {[
-                  "记录 ",
-                  esc(a?.alternativeRef || activeDialog.alternativeRef),
-                  " · 方法 ",
-                  esc(a?.methodVersion || "未知"),
-                ].join("")}
-              </p>
-            </>
+            note(`记录 ${esc(a?.alternativeRef || activeDialog.alternativeRef)} · 方法 ${esc(a?.methodVersion || "未知")}`)
           }
         </>
       );
@@ -1822,21 +1484,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     return (
       <>
         {a.sourceState === "version_changed_available" ? (
-          <>
-            <div className={cls("lgi-tm-callout")}>
-              {
-                "来源或研究版本后来有变化。下方展示保存时的原定义、说明和已接纳原版本片段；当前来源限制已重新复核。原版本不代表当前判断。"
-              }
-            </div>
-          </>
+          callout("来源或研究版本后来有变化。下方展示保存时的原定义、说明和已接纳原版本片段；当前来源限制已重新复核。原版本不代表当前判断。")
         ) : (
-          <>
-            <div className={cls("lgi-tm-callout")}>
-              {
-                "下方为保存时的版本，当前来源资格已复核。查看与导出不启动研究、监控或采集。"
-              }
-            </div>
-          </>
+          callout("下方为保存时的版本，当前来源资格已复核。查看与导出不启动研究、监控或采集。")
         )}
         <div className={cls("lgi-tm-object-head")}>
           <div>
@@ -1865,7 +1515,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {d ? (
             <>
               <h4>
-                {[esc(d.displayName), " · 已保存的定义 v", number(d.version)].join("")}
+                {`${esc(d.displayName)} · 已保存的定义 v${number(d.version)}`}
               </h4>
               <p>{esc(d.definitionText)}</p>
               <small className={cls("lgi-tm-num")}>
@@ -1873,9 +1523,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
               </small>
             </>
           ) : a.topicRef == null ? (
-            <>
-              <p>{"人工备选，保存时未归方向；未生成主题定义或材料归属。"}</p>
-            </>
+            <p>{"人工备选，保存时未归方向；未生成主题定义或材料归属。"}</p>
           ) : (
             empty("原定义尚未返回", "不以当前主题定义代替原版本。")
           )}
@@ -1888,9 +1536,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             }
           </p>
           {withEmpty(
-            list(a.fragments).map((f) => (
-              <>
-                <article className={cls("lgi-tm-frozen-fragment")}>
+            list(a.fragments).map((f, _k) => (
+              <article key={_k} className={cls("lgi-tm-frozen-fragment")}>
                   <div className={cls("lgi-tm-row")}>
                     {badge(sourceKind(f.field))}
                     <span className={cls("lgi-tm-num")}>{esc(f.workRef)}</span>
@@ -1898,32 +1545,13 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   <blockquote>
                     {highlighted(f.text, list(f.citedRanges))}
                   </blockquote>
-                  <p className={cls("lgi-tm-note")}>
-                    {[
-                      "来源 ",
-                      esc(f.sourceRef),
-                      " · ",
-                      esc(f.sourceVersion || "来源版本未记录"),
-                      " · 字符 ",
-                      number(f.start),
-                      "–",
-                      number(f.end),
-                    ].join("")}
-                  </p>
+                  {note(`来源 ${esc(f.sourceRef)} · ${esc(f.sourceVersion || "来源版本未记录")} · 字符 ${number(f.start)}–${number(f.end)}`)}
                 </article>
-              </>
             )),
             empty("本记录没有可展示的冻结来源片段", "保留记录不补造来源内容。"),
           )}
         </section>
-        <p className={cls("lgi-tm-note")}>
-          {[
-            "记录 ",
-            esc(a.alternativeRef),
-            " · 原定义 ",
-            esc(a.definitionRef),
-          ].join("")}
-        </p>
+        {note(`记录 ${esc(a.alternativeRef)} · 原定义 ${esc(a.definitionRef)}`)}
       </>
     );
   }
@@ -1941,32 +1569,17 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           }
         </p>
         {changes.length
-          ? changes.map((c) => (
-              <>
-                <article className={cls("lgi-tm-list-row")}>
+          ? changes.map((c, _k) => (
+              <article key={_k} className={cls("lgi-tm-list-row")}>
                   <div>
                     <strong>{esc(context.topicName(c.topicRef))}</strong>
                     <p>
-                      {[
-                        c.notViewed
-                          ? "首次查看此主题定义"
-                          : "定义版本与上次查看不同",
-                        " · 定义 v",
-                        esc(c.definitionVersion),
-                      ].join("")}
+                      {`${c.notViewed ? "首次查看此主题定义" : "定义版本与上次查看不同"} · 定义 v${esc(c.definitionVersion)}`}
                     </p>
                     <p>
-                      {[
-                        "上次查看：",
-                        esc(c.lastViewedAt || "尚无记录"),
-                        " · ",
-                        list(c.unviewedWorkRefs).length,
-                        " 篇尚未记录为已读",
-                      ].join("")}
+                      {`上次查看：${esc(c.lastViewedAt || "尚无记录")} · ${list(c.unviewedWorkRefs).length} 篇尚未记录为已读`}
                     </p>
-                    <p className={cls("lgi-tm-note")}>
-                      {"材料补录或分类差异不等于市场变化。"}
-                    </p>
+                    {note("材料补录或分类差异不等于市场变化。")}
                   </div>
                   {btn("查看主题", "topic", c.topicRef)}
                   {btn(
@@ -1976,7 +1589,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     "lgi-tm-quiet",
                   )}
                 </article>
-              </>
             ))
           : empty("当前没有尚未查看的定义变化", "已有主题与历史材料继续可用。")}
       </>
@@ -2018,49 +1630,36 @@ export function createTopicDialogs(context: TopicDialogsContext) {
               name={"topicRef"}
               data-dialog-filter={"moveTopicRef"}
               required={true}
+              value={esc(ref)}
+              onChange={() => {}}
             >
               <option value={""}>{"选择主题"}</option>
               {choices.map((c) => (
-                <>
-                  <option
-                    value={esc(c.topicRef)}
-                    {...attributes(c.topicRef === ref ? "selected" : "")}
-                  >
-                    {esc(c.displayName)}
-                  </option>
-                </>
+                <option key={c.topicRef} value={esc(c.topicRef)}>
+                  {esc(c.displayName)}
+                </option>
               ))}
             </select>
           </label>
           <label>
             <span>{"新的父主题"}</span>
-            <select name={"parentTopicRef"}>
+            <select
+              key={ref}
+              name={"parentTopicRef"}
+              defaultValue={esc(t?.parentTopicRef || "")}
+            >
               <option value={""}>{"作为一级主题"}</option>
               {choices
                 .filter((c) => !descendants.has(c.topicRef))
                 .map((c) => (
-                  <>
-                    <option
-                      value={esc(c.topicRef)}
-                      {...attributes(
-                        t?.parentTopicRef === c.topicRef ? "selected" : "",
-                      )}
-                    >
-                      {esc(c.displayName)}
-                    </option>
-                  </>
+                  <option key={c.topicRef} value={esc(c.topicRef)}>
+                    {esc(c.displayName)}
+                  </option>
                 ))}
             </select>
           </label>
           <p>
-            {[
-              "当前父主题：",
-              t?.parentTopicRef
-                ? esc(context.topicName(t.parentTopicRef))
-                : "一级主题",
-              " · 归属版本 ",
-              t?.bindingVersion == null ? "尚未绑定" : number(t.bindingVersion),
-            ].join("")}
+            {`当前父主题：${t?.parentTopicRef ? esc(context.topicName(t.parentTopicRef)) : "一级主题"} · 归属版本 ${t?.bindingVersion == null ? "尚未绑定" : number(t.bindingVersion)}`}
           </p>
           <TopicButton
             type={"submit"}
@@ -2097,40 +1696,24 @@ export function createTopicDialogs(context: TopicDialogsContext) {
       if (!plan || !preview) return empty("结构预览尚未取得");
       return (
         <>
-          <div className={cls("lgi-tm-callout")}>
-            {
-              "确认后，旧主题保留历史引用，新主题仅采用你显式分配的作品；旧角度、判断与统计不会自动继承。新定义仍是候选。"
-            }
-          </div>
+          {callout("确认后，旧主题保留历史引用，新主题仅采用你显式分配的作品；旧角度、判断与统计不会自动继承。新定义仍是候选。")}
           <h3>
-            {[plan.kind === "merge" ? "合并" : "拆分", "影响预览"].join("")}
+            {`${plan.kind === "merge" ? "合并" : "拆分"}影响预览`}
           </h3>
-          {plan.sources.map((s) => (
-            <>
-              <p>
-                {[
-                  "旧主题：",
-                  esc(context.topicName(s.topicRef)),
-                  " · 定义 ",
-                  esc(s.definitionRef),
-                ].join("")}
+          {plan.sources.map((s, _k) => (
+            <p key={_k}>
+                {`旧主题：${esc(context.topicName(s.topicRef))} · 定义 ${esc(s.definitionRef)}`}
               </p>
-            </>
           ))}
-          {plan.destinations.map((d) => (
-            <>
-              <article className={cls("lgi-tm-panel")}>
+          {plan.destinations.map((d, _k) => (
+            <article key={_k} className={cls("lgi-tm-panel")}>
                 <h4>{esc(d.displayName)}</h4>
                 <p>{esc(d.definitionText)}</p>
-                <p>{[d.members.length, " 篇显式材料分配"].join("")}</p>
+                <p>{`${d.members.length} 篇显式材料分配`}</p>
               </article>
-            </>
           ))}
           <p>
-            {[
-              list(preview.impact?.unassignedWorkRefs).length,
-              " 篇未重新分配的材料保留旧历史归属。",
-            ].join("")}
+            {`${list(preview.impact?.unassignedWorkRefs).length} 篇未重新分配的材料保留旧历史归属。`}
           </p>
           <p>{esc(plan.rationale)}</p>
           <div className={cls("lgi-tm-row")}>
@@ -2158,19 +1741,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         <div className={cls("lgi-tm-toolbar")}>
           <label className={cls("lgi-tm-control")}>
             <span>{"调整方式"}</span>
-            <select data-dialog-filter={"kind"}>
-              <option
-                value={"merge"}
-                {...attributes(kind === "merge" ? "selected" : "")}
-              >
-                {"合并多个主题"}
-              </option>
-              <option
-                value={"split"}
-                {...attributes(kind === "split" ? "selected" : "")}
-              >
-                {"拆分一个主题"}
-              </option>
+            <select data-dialog-filter={"kind"} value={kind} onChange={() => {}}>
+              <option value={"merge"}>{"合并多个主题"}</option>
+              <option value={"split"}>{"拆分一个主题"}</option>
             </select>
           </label>
           {kind === "split"
@@ -2182,9 +1755,8 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             <legend>
               {kind === "merge" ? "选择至少两个旧叶主题" : "选择一个旧叶主题"}
             </legend>
-            {eligible.map((t) => (
-              <>
-                <label className={cls("lgi-tm-check-label")}>
+            {eligible.map((t, _k) => (
+              <label key={_k} className={cls("lgi-tm-check-label")}>
                   <input
                     type={"checkbox"}
                     data-structure-source={esc(t.topicRef)}
@@ -2195,21 +1767,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                     )}
                   />
                   <span>
-                    {[
-                      esc(t.displayName),
-                      " · ",
-                      number(t.statistics?.workCount),
-                      " 篇",
-                    ].join("")}
+                    {`${esc(t.displayName)} · ${number(t.statistics?.workCount)} 篇`}
                   </span>
                 </label>
-              </>
             ))}
           </fieldset>
           {Array.from({ length: count }, (_, i) => (
-            <>
-              <fieldset>
-                <legend>{["新方向 ", i + 1].join("")}</legend>
+            <fieldset>
+                <legend>{`新方向 ${i + 1}`}</legend>
                 <label>
                   <span>{"名称"}</span>
                   <input
@@ -2236,17 +1801,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                           !selected.includes(t.topicRef) &&
                           t.lifecycleState !== "superseded",
                       )
-                      .map((t) => (
-                        <>
-                          <option value={esc(t.topicRef)}>
+                      .map((t, _k) => (
+                        <option key={_k} value={esc(t.topicRef)}>
                             {esc(t.displayName)}
                           </option>
-                        </>
                       ))}
                   </select>
                 </label>
               </fieldset>
-            </>
           ))}
           <h3>{"逐篇显式分配"}</h3>
           <p>
@@ -2254,18 +1816,15 @@ export function createTopicDialogs(context: TopicDialogsContext) {
               "不分配的作品保留旧历史，不会自动带入新方向。每个新方向至少选择一篇实际作品。"
             }
           </p>
-          {ns.map((w) => (
-            <>
-              <fieldset>
+          {ns.map((w, _k) => (
+            <fieldset key={_k}>
                 <legend>{esc(title(w))}</legend>
                 <label>
                   <span>{"进入哪个新方向"}</span>
                   <select name={"member-" + String(w.workRef ?? "")}>
                     <option value={""}>{"本次不重新分配"}</option>
                     {Array.from({ length: count }, (_, i) => (
-                      <>
-                        <option value={i}>{["新方向 ", i + 1].join("")}</option>
-                      </>
+                      <option value={i}>{`新方向 ${i + 1}`}</option>
                     ))}
                   </select>
                 </label>
@@ -2286,7 +1845,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   />
                 </label>
               </fieldset>
-            </>
           ))}
           <label>
             <span>{"整体结构调整理由"}</span>
@@ -2311,20 +1869,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const activeDialog = context.requireDialog();
     if (activeDialog.loading)
       return (
-        <>
-          <p role={"status"}>{"正在读取已有执行范围与补采轮次…"}</p>
-        </>
+        <p role={"status"}>{"正在读取已有执行范围与补采轮次…"}</p>
       );
     const p = activeDialog.collection,
       search = activeDialog.search,
       deep = Boolean(activeDialog.workRef);
     return (
       <>
-        <div className={cls("lgi-tm-callout")}>
-          {
-            "详情每轮最多读取10篇新作品；临时搜索最多3个显式词、200篇候选，不建立长期监控。深入评论仅由显式点击追加，新增评论与回复合计最多30条。关闭弹窗不取消本轮。"
-          }
-        </div>
+        {callout("详情每轮最多读取10篇新作品；临时搜索最多3个显式词、200篇候选，不建立长期监控。深入评论仅由显式点击追加，新增评论与回复合计最多30条。关闭弹窗不取消本轮。")}
         <div className={cls("lgi-tm-row")}><span>本领域主题补采：{p?.policy.enabled ? '已允许' : '未允许'}；每轮仍需明确选择范围和已有采集授权。</span>{btn(p?.policy.enabled ? '暂停主题补采' : '允许本领域主题补采', 'capture-configure')}</div>
         <form data-form={"capture"} className={cls("lgi-tm-form")}>
           {deep ? (
@@ -2333,25 +1885,15 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                 <span>{"现有受控采集目标"}</span>
                 <select name={"targetRef"} required={true}>
                   <option value={""}>{"选择已有执行目标"}</option>
-                  {list(p?.targets).map((t) => (
-                    <>
-                      <option value={esc(t.targetRef)}>
-                        {[
-                          esc(t.displayName),
-                          " · ",
-                          t.kind === "keyword" ? "关键词目标" : "创作者目标",
-                        ].join("")}
+                  {list(p?.targets).map((t, _k) => (
+                    <option key={_k} value={esc(t.targetRef)}>
+                        {`${esc(t.displayName)} · ${t.kind === "keyword" ? "关键词目标" : "创作者目标"}`}
                       </option>
-                    </>
                   ))}
                 </select>
               </label>
               <p>
-                {[
-                  "深入讨论：",
-                  esc(title(context.work(activeDialog.workRef))),
-                  " · 最多新增30条评论与回复",
-                ].join("")}
+                {`深入讨论：${esc(title(context.work(activeDialog.workRef)))} · 最多新增30条评论与回复`}
               </p>
             </>
           ) : (
@@ -2360,18 +1902,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                 <span>{"现有关键词执行授权"}</span>
                 <select name={"authorizationRef"} required={true}>
                   <option value={""}>{"选择已有授权范围"}</option>
-                  {list(search?.authorizations).map((a) => (
-                    <>
-                      <option value={esc(a.authorizationRef)}>
-                        {[
-                          esc(a.purpose),
-                          " · 每目标最多 ",
-                          number(a.maxWorksPerTarget),
-                          " 篇 · 到期 ",
-                          esc(a.expiresAt),
-                        ].join("")}
+                  {list(search?.authorizations).map((a, _k) => (
+                    <option key={_k} value={esc(a.authorizationRef)}>
+                        {`${esc(a.purpose)} · 每目标最多 ${number(a.maxWorksPerTarget)} 篇 · 到期 ${esc(a.expiresAt)}`}
                       </option>
-                    </>
                   ))}
                 </select>
               </label>
@@ -2413,38 +1947,18 @@ export function createTopicDialogs(context: TopicDialogsContext) {
         <section className={cls("lgi-tm-section")}>
           <h3>{"临时搜索与详情补充"}</h3>
           {withEmpty(
-            list(search?.rounds).map((r) => (
-              <>
-                <article className={cls("lgi-tm-panel lgi-tm-section")}>
+            list(search?.rounds).map((r, _k) => (
+              <article key={_k} className={cls("lgi-tm-panel lgi-tm-section")}>
                   <div className={cls("lgi-tm-section-head")}>
                     <div>
                       <h4>
-                        {[
-                          esc(labelState(r.state)),
-                          " · ",
-                          r.phase === "search" ? "搜索阶段" : "详情阶段",
-                        ].join("")}
+                        {`${esc(labelState(r.state))} · ${r.phase === "search" ? "搜索阶段" : "详情阶段"}`}
                       </h4>
                       <p>
-                        {[
-                          list(r.searches)
-                            .map((s) => esc(s.keyword))
-                            .join("、"),
-                          " · 已发现候选 ",
-                          number(r.candidateCount),
-                          " / ",
-                          number(r.candidateLimit),
-                        ].join("")}
+                        {`${list(r.searches) .map((s) => esc(s.keyword)) .join("、")} · 已发现候选 ${number(r.candidateCount)} / ${number(r.candidateLimit)}`}
                       </p>
                       <p>
-                        {[
-                          "详情预留 ",
-                          number(r.detailSlotsReserved),
-                          " / 10 · 已取得合格详情 ",
-                          number(r.actualDetailsAcquired),
-                          " · 待取得 ",
-                          list(r.pendingDetailWorkRefs).length,
-                        ].join("")}
+                        {`详情预留 ${number(r.detailSlotsReserved)} / 10 · 已取得合格详情 ${number(r.actualDetailsAcquired)} · 待取得 ${list(r.pendingDetailWorkRefs).length}`}
                       </p>
                     </div>
                     {btn(
@@ -2458,8 +1972,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                   {r.phase === "search" &&
                   list(r.candidateWorkRefs).length &&
                   ["active", "partial"].includes(r.state) ? (
-                    <>
-                      <form
+                    <form
                         data-form={"freeze-details"}
                         data-round={esc(r.roundRef)}
                       >
@@ -2469,11 +1982,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                             "选择后停止继续搜索并冻结本轮详情身份；已有合格详情复用，不额外计新详情。"
                           }
                         </p>
-                        {list(r.candidateWorkRefs).map((ref) => {
+                        {list(r.candidateWorkRefs).map((ref, _k) => {
                           const w = context.work(ref);
                           return (
-                            <>
-                              <label className={cls("lgi-tm-check-label")}>
+                            <label key={_k} className={cls("lgi-tm-check-label")}>
                                 <input
                                   type={"checkbox"}
                                   name={"workRefs"}
@@ -2481,11 +1993,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                                   data-detail-choice={esc(r.roundRef)}
                                 />
                                 <span>
-                                  {[
-                                    esc(w ? title(w) : "作品标题尚未读取"),
-                                    " · ",
-                                    esc(ref),
-                                  ].join("")}
+                                  {`${esc(w ? title(w) : "作品标题尚未读取")} · ${esc(ref)}`}
                                 </span>
                                 {w
                                   ? btn(
@@ -2496,7 +2004,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                                     )
                                   : ""}
                               </label>
-                            </>
                           );
                         })}
                         <TopicButton
@@ -2507,17 +2014,11 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                           {"冻结所选详情集合"}
                         </TopicButton>
                       </form>
-                    </>
                   ) : (
                     ""
                   )}
-                  <p className={cls("lgi-tm-note")}>
-                    {
-                      "搜索为空不证明现实没有需求，平台执行与分析结果更新分别以真实回执为准。"
-                    }
-                  </p>
+                  {note("搜索为空不证明现实没有需求，平台执行与分析结果更新分别以真实回执为准。")}
                 </article>
-              </>
             )),
             empty(
               "当前没有临时搜索轮次",
@@ -2530,26 +2031,17 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {withEmpty(
             list(p?.collectionRounds)
               .filter((r) => r.kind !== "search")
-              .map((r) => (
-                <>
-                  <article className={cls("lgi-tm-run")}>
+              .map((r, _k) => (
+                <article key={_k} className={cls("lgi-tm-run")}>
                     <div>
                       <h4>
-                        {[
-                          esc(labelState(r.state)),
-                          " · ",
-                          r.kind === "comments" ? "评论追加" : "详情补充",
-                        ].join("")}
+                        {`${esc(labelState(r.state))} · ${r.kind === "comments" ? "评论追加" : "详情补充"}`}
                       </h4>
                       <p>
-                        {[
-                          "预留详情身份 ",
-                          number(r.detailSlotsReserved),
-                          " / 10",
-                        ].join("")}
+                        {`预留详情身份 ${number(r.detailSlotsReserved)} / 10`}
                       </p>
                       <p>
-                        {[esc(r.reason || ""), " · ", esc(r.roundRef)].join("")}
+                        {`${esc(r.reason || "")} · ${esc(r.roundRef)}`}
                       </p>
                     </div>
                     {btn(
@@ -2560,7 +2052,6 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       "data-mutation",
                     )}
                   </article>
-                </>
               )),
             empty(
               "当前没有已记录的详情或评论补采",

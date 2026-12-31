@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 pub(super) const FULL_MIGRATIONS: &str = concat!(
     "CREATE TABLE linggan_local_schema_migration (\n",
     "  migration_id text PRIMARY KEY,\n",
@@ -478,7 +479,13 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     include_str!("../../../../database/migrations/0314_insights_writing_assets.sql"),
     include_str!("../../../../database/migrations/0315_ops_locator_version.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0316_hot_table_read_indexes.sql"),
+    "\n",
+    include_str!("../../../../database/migrations/0317_optimize_collection_summary_views.sql"),
+    include_str!("../../../../database/migrations/0318_fix_collection_user_order_dedup.sql"),
+    "\n",
     include_str!("../../../../database/migrations/0319_writing_plan_visibility.sql"),
+    "\n",
     "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
@@ -727,5 +734,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0313_insights_writing_handoffs','20a9f01b28479690e9861228378b21fb42df7bfb763a8a9d59a112504b172ef8');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0314_insights_writing_assets','6bde349ab065095877ee9d9ee2005c34e32c3f447d99304e45aab788172c8c7a');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0315_ops_locator_version','0e2d360a5672d45746cec596c2088e3d713343dab05fc1fe094e846da594daf0');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0316_hot_table_read_indexes','5e67e1dace7798eb26fa50c2c9648e789aa8895fd3b7a871a07402245103001b');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0317_optimize_collection_summary_views','d6225d381bf742060a315a128ba4f5425181b8289634195f486878f8ffcde31f');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0318_fix_collection_user_order_dedup','a6dbb7ce3b412c5ad50c826f9a424de780d3e58592c919bfb4e3c5c25669b89e');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0319_writing_plan_visibility','89823675a340a36ceb52686cd6ab131adc029eaada9e762591c6fae92196e24d');\n",
 );

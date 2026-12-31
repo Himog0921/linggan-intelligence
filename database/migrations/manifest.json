@@ -1242,6 +1242,18 @@
       "sha256": "0e2d360a5672d45746cec596c2088e3d713343dab05fc1fe094e846da594daf0"
     },
     {
+      "id": "0316_hot_table_read_indexes",
+      "sha256": "5e67e1dace7798eb26fa50c2c9648e789aa8895fd3b7a871a07402245103001b"
+    },
+    {
+      "id": "0317_optimize_collection_summary_views",
+      "sha256": "d6225d381bf742060a315a128ba4f5425181b8289634195f486878f8ffcde31f"
+    },
+    {
+      "id": "0318_fix_collection_user_order_dedup",
+      "sha256": "a6dbb7ce3b412c5ad50c826f9a424de780d3e58592c919bfb4e3c5c25669b89e"
+    },
+    {
       "id": "0319_writing_plan_visibility",
       "sha256": "89823675a340a36ceb52686cd6ab131adc029eaada9e762591c6fae92196e24d"
     }
@@ -1540,6 +1552,9 @@
         "0313_insights_writing_handoffs",
         "0314_insights_writing_assets",
         "0315_ops_locator_version",
+        "0316_hot_table_read_indexes",
+        "0317_optimize_collection_summary_views",
+        "0318_fix_collection_user_order_dedup",
         "0319_writing_plan_visibility"
       ],
       "receipts": [
@@ -1803,6 +1818,9 @@
         "0313_insights_writing_handoffs",
         "0314_insights_writing_assets",
         "0315_ops_locator_version",
+        "0316_hot_table_read_indexes",
+        "0317_optimize_collection_summary_views",
+        "0318_fix_collection_user_order_dedup",
         "0319_writing_plan_visibility"
       ]
     },

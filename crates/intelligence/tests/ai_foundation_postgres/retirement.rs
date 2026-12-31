@@ -1,8 +1,6 @@
-//! Retired entry points fail before leases, credentials, a child process or a new ledger row.
+//! Retired entry points fail before leases, credentials, or a new ledger row.
 use super::*;
-use linggan_intelligence::{
-    model_secrets::ModelSecretStore, model_settings::ModelError, pi_adapter::PiAdapter,
-};
+use linggan_intelligence::{model_secrets::ModelSecretStore, model_settings::ModelError};
 use std::sync::atomic::{AtomicUsize, Ordering};
 struct NoSecrets(AtomicUsize);
 impl ModelSecretStore for NoSecrets {
@@ -20,23 +18,10 @@ impl ModelSecretStore for NoSecrets {
     }
 }
 #[tokio::test]
-#[ignore = "owned PostgreSQL and blocked local process proof only"]
-async fn ai_foundation_retired_handlers_cannot_read_a_secret_touch_work_or_spawn_any_runtime() {
+#[ignore = "owned PostgreSQL proof only"]
+async fn ai_foundation_retired_handlers_cannot_read_a_secret_or_write_ledger_rows() {
     use linggan_intelligence as ai;
     let db = fixture::proof_database("ai_legacy_cutoff").await;
-    let root = std::path::PathBuf::from(
-        std::env::var_os("LINGGAN_CREATION_ASSET_ROOT").expect("owned fixture root required"),
-    )
-    .join(format!("legacy-cutoff-{}", Uuid::new_v4()));
-    std::fs::create_dir(&root).unwrap();
-    let script = root.join("blocked-child.sh");
-    std::fs::write(&script, ": > \"${0%/*}/child-started\"\nexit 99\n").unwrap();
-    let adapter = PiAdapter::configured_with_test_runtimes(
-        "/bin/sh".into(),
-        script.clone(),
-        "/bin/sh".into(),
-        script,
-    );
     let secrets = NoSecrets(AtomicUsize::new(0));
     macro_rules! retired {
         ($future:expr) => {
@@ -65,11 +50,9 @@ async fn ai_foundation_retired_handlers_cannot_read_a_secret_touch_work_or_spawn
         Uuid::new_v4()
     ));
     assert_eq!(secrets.0.load(Ordering::SeqCst), 0);
-    assert!(!root.join("child-started").exists());
     let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_model_invocation")
         .fetch_one(db.pool())
         .await
         .unwrap();
     assert_eq!(calls, 0);
-    std::fs::remove_dir_all(root).unwrap();
 }

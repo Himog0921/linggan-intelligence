@@ -5,6 +5,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    path::{Path as FsPath, PathBuf},
+    sync::{OnceLock, RwLock},
+    time::SystemTime,
+};
+use tokio::io::AsyncReadExt;
 
 /// 静态资源只允许这些类型：Vite 产物的脚本、样式、图片和字体。入口 HTML 与构建信息不经这里。
 const ASSET_TYPES: &[(&str, &str)] = &[
@@ -43,6 +50,119 @@ const FONT_ASSETS: &[(&str, &str)] = &[
     ),
 ];
 
+#[derive(Clone, PartialEq, Eq)]
+struct AssetStamp {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl AssetStamp {
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        let modified = meta.modified().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                modified,
+                len: meta.len(),
+                ino: meta.ino(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                modified,
+                len: meta.len(),
+            })
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedEtag {
+    stamp: AssetStamp,
+    etag: HeaderValue,
+}
+
+fn asset_etag_cache() -> &'static RwLock<HashMap<PathBuf, CachedEtag>> {
+    static CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedEtag>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn cached_etag_for(path: &FsPath, stamp: &AssetStamp) -> Option<HeaderValue> {
+    let guard = asset_etag_cache().read().ok()?;
+    let entry = guard.get(path)?;
+    (entry.stamp == *stamp).then(|| entry.etag.clone())
+}
+
+fn store_cached_etag(path: PathBuf, stamp: AssetStamp, etag: HeaderValue) {
+    if let Ok(mut guard) = asset_etag_cache().write() {
+        guard.insert(path, CachedEtag { stamp, etag });
+    }
+}
+
+fn compute_etag(bytes: &[u8]) -> Option<HeaderValue> {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(18);
+    hex.push('"');
+    for byte in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex.push('"');
+    HeaderValue::from_str(&hex).ok()
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &HeaderValue) -> bool {
+    let Ok(expected) = etag.to_str() else {
+        return false;
+    };
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|candidate| {
+            candidate
+                .split(',')
+                .map(str::trim)
+                .any(|tag| tag == "*" || tag == expected || tag.strip_prefix("W/") == Some(expected))
+        })
+}
+
+fn finalize_asset_response(
+    mut response: Response,
+    file: &str,
+    content_type: Option<&'static str>,
+    etag: Option<HeaderValue>,
+) -> Response {
+    let response_headers = response.headers_mut();
+    if let Some(content_type) = content_type {
+        response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    }
+    if let Some(etag) = etag {
+        response_headers.insert(header::ETAG, etag);
+    }
+    // Vite 文件名带内容指纹，内容变了名字就变，可以长期缓存；旧名字在新构建里自然消失。
+    // 许可原件与原字体没有指纹，故不得标记 immutable，但支持 ETag / 304 条件复用。
+    response_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(asset_cache_control(file)),
+    );
+    response_headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 pub(super) async fn asset(
     State(config): State<WebAppConfig>,
     headers: HeaderMap,
@@ -51,55 +171,49 @@ pub(super) async fn asset(
     let Some(content_type) = asset_content_type(&file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(bytes) = std::fs::read(config.dist.join(&file)) else {
+    let path = config.dist.join(&file);
+    let Ok(mut opened) = tokio::fs::File::open(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let etag_value = {
-        let digest = Sha256::digest(&bytes);
-        let mut hex = String::with_capacity(18);
-        hex.push('"');
-        for byte in &digest[..8] {
-            use std::fmt::Write;
-            let _ = write!(&mut hex, "{byte:02x}");
-        }
-        hex.push('"');
-        HeaderValue::from_str(&hex).ok()
+    let Ok(meta) = opened.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
     };
-    let matched_etag = etag_value.as_ref().is_some_and(|etag| {
-        headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|candidate| {
-                candidate.split(',').map(str::trim).any(|tag| {
-                    tag == "*"
-                        || tag == etag.to_str().unwrap_or_default()
-                        || tag.strip_prefix("W/") == etag.to_str().ok()
-                })
-            })
-    });
-    let mut response = if matched_etag {
-        StatusCode::NOT_MODIFIED.into_response()
+    if !meta.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let stamp = AssetStamp::from_metadata(&meta);
+    if let Some(ref stamp_ref) = stamp
+        && let Some(etag) = cached_etag_for(&path, stamp_ref)
+        && etag_matches(&headers, &etag)
+    {
+        return finalize_asset_response(
+            StatusCode::NOT_MODIFIED.into_response(),
+            &file,
+            None,
+            Some(etag),
+        );
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    if opened.read_to_end(&mut bytes).await.is_err() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let etag = compute_etag(&bytes);
+    if let (Some(stamp), Some(etag_ref)) = (stamp, etag.as_ref())
+        && bytes.len() as u64 == stamp.len
+    {
+        store_cached_etag(path, stamp, etag_ref.clone());
+    }
+    let matched = etag.as_ref().is_some_and(|tag| etag_matches(&headers, tag));
+    if matched {
+        finalize_asset_response(
+            StatusCode::NOT_MODIFIED.into_response(),
+            &file,
+            None,
+            etag,
+        )
     } else {
-        bytes.into_response()
-    };
-    let response_headers = response.headers_mut();
-    if !matched_etag {
-        response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        finalize_asset_response(bytes.into_response(), &file, Some(content_type), etag)
     }
-    if let Some(etag) = etag_value {
-        response_headers.insert(header::ETAG, etag);
-    }
-    // Vite 文件名带内容指纹，内容变了名字就变，可以长期缓存；旧名字在新构建里自然消失。
-    // 许可原件与原字体没有指纹，故不得标记 immutable，但支持 ETag / 304 条件复用。
-    response_headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(asset_cache_control(&file)),
-    );
-    response_headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    response
 }
 
 /// 只接受单段文件名：字母、数字、短横线、下划线，用点分段且必须有扩展名。

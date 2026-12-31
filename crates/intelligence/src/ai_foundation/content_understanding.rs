@@ -40,27 +40,6 @@ use uuid::Uuid;
 async fn configuration(tx: &mut Transaction<'_, Postgres>) -> Result<(Uuid, i64), FoundationError> {
     Ok(sqlx::query_as("SELECT current_config_ref,revision FROM linggan_ai_task_setting WHERE task_key='content_understanding'").fetch_one(&mut **tx).await?)
 }
-#[cfg(test)]
-pub(crate) fn payload(p: &Packet, output_tokens: usize) -> Value {
-    let mut payload = json!({
-        "draftProtocol": contract::model_draft::PROTOCOL,
-        "material": contract::model_draft::material(&p.snapshot),
-        "imageInventory": p.inventory,
-        "resultSchema": contract::response_schema()
-    });
-    if let Some(max_chars) =
-        contract::image_reading_max_chars(p.snapshot.images.len(), output_tokens)
-    {
-        payload["imageReadingBudget"] = json!({
-            "maxCharsPerImage": max_chars,
-            "instruction": format!(
-                "{} 每张图的 imageReadings.text 最多 {} 字；无法完整记录整图时用 deferred，且 text 为空，不得截断冒充完整。",
-                contract::IMAGE_READING_ORDER, max_chars
-            )
-        });
-    }
-    payload
-}
 
 /// Send shared rules before any work-specific data so the provider can reuse the prefix.
 #[cfg(test)]

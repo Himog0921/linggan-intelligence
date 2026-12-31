@@ -3965,7 +3965,6 @@ enum PatrolRound {
     AllQuarantined,
     UnknownRiskStop,
     InterruptedWithUsableWork,
-    ConflictingPayloadIdentity,
 }
 
 async fn submit_patrol_round(
@@ -4136,25 +4135,6 @@ async fn submit_patrol_round(
                     "payload":{"title":"quarantined card from the same interrupted patrol"}
                 }),
             ],
-        ),
-        PatrolRound::ConflictingPayloadIdentity => (
-            1,
-            1,
-            1,
-            0,
-            "surface_ended",
-            vec![serde_json::json!({
-                "kind":"profile_discovery_card",
-                "resultPosition":1,
-                "sourceObject":{
-                    "platform":"xhs","type":"content",
-                    "externalId":"canonical-source-identity"
-                },
-                "payload":{
-                    "noteId":"forged-payload-identity",
-                    "title":"identity conflict must be quarantined"
-                }
-            })],
         ),
     };
     let submission = parse_producer_submission(

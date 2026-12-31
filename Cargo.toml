@@ -34,3 +34,8 @@ unsafe_code = "forbid"
 # SCOPE-001 file gate: a function longer than 100 lines fails the build. The 60-line warning
 # stays a review gate rather than a second, unreliable analyzer.
 too_many_lines = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

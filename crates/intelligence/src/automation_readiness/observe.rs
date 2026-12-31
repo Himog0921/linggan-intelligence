@@ -39,9 +39,10 @@ macro_rules! age_and_text {
     };
 }
 
+// A fixed statement cutoff lets PostgreSQL use the time indexes for range scans.
 const CAPTURE: &str = concat!(
     "SELECT (SELECT count(*) FROM linggan_runtime_capture_package \
-       WHERE accepted_at>=clock_timestamp()-make_interval(hours=>$1)) AS accepted, \
+       WHERE accepted_at>=statement_timestamp()-make_interval(hours=>$1)) AS accepted, \
      (SELECT to_jsonb(max(accepted_at))#>>'{}' FROM linggan_runtime_capture_package) AS last_at, ",
     schedulable_rules!(),
     " AS rules, \
@@ -70,7 +71,7 @@ const MEDIA: &str = concat!(
 const LIMIT_SKIPS: &str = "WITH grouped AS (SELECT b.task_key,b.kind,c.failure_code,count(*) AS n,min(c.finished_at) AS first_at \
      FROM linggan_ai_batch_item_control c JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) \
      WHERE c.state IN('skipped','failed') AND c.failure_code=ANY($1) AND b.kind<>'probe' \
-       AND c.finished_at>=clock_timestamp()-make_interval(hours=>$2) GROUP BY 1,2,3) \
+       AND c.finished_at>=statement_timestamp()-make_interval(hours=>$2) GROUP BY 1,2,3) \
    SELECT COALESCE(sum(n),0)::bigint AS total,to_jsonb(min(first_at))#>>'{}' AS first_at, \
      COALESCE((SELECT jsonb_agg(jsonb_build_object('taskKey',task_key,'kind',kind,'failureCode',failure_code,'count',n) \
        ORDER BY n DESC,task_key) FROM (SELECT * FROM grouped ORDER BY n DESC,task_key LIMIT 20) top),'[]'::jsonb) AS by_task \

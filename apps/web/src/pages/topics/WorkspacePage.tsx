@@ -193,9 +193,7 @@ function WorkspaceContents({ query, canonicalKey }: { query: ReturnType<typeof u
                 aria-pressed={filter === role}
                 onClick={() => chooseFilter(role)}
               >
-                {[role === "all" ? (machine ? "全部分类" : "全部裁定") : `${label(role)}材料`, " "].join(
-                  "",
-                )}
+                {`${role === "all" ? (machine ? "全部分类" : "全部裁定") : `${label(role)}材料`} `}
                 <b id={`topic-count-${role}`}>
                   {data
                     ? role === "all"

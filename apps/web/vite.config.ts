@@ -140,6 +140,9 @@ export default defineConfig({
     ...(devApiOrigin ? { proxy: { '/api': { target: devApiOrigin }, '/ops/api': { target: devApiOrigin } } } : {}),
   },
   test: {
+    pool: 'vmThreads',
+    // The title warning test needs real exports, including missing classes.
+    css: { include: [/WorkbenchPage\.module\.css$/] },
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],

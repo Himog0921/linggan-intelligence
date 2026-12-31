@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Approved reading demo replay, only in isolated tests. No recognizer is invoked.
 use linggan_evidence::{material_reading as reading, research_dossier as dossier};
 use linggan_storage_postgres::Database;

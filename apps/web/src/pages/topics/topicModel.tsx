@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ApiError } from "../../shared/api";
 import { c as cls } from "./styles";
 import type * as T from "./types";
@@ -118,15 +118,13 @@ export function readoutNumber(value: unknown) {
       ? `${(value / (Math.abs(value) >= 100000000 ? 100000000 : 10000)).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}${Math.abs(value) >= 100000000 ? "亿" : "万"}`
       : number(value);
   return (
-    <>
-      <span
+    <span
         className={cls("lgi-tm-reading-number")}
         title={number(value)}
         aria-label={number(value)}
       >
         {compact}
       </span>
-    </>
   );
 }
 export function platformName(id: string | undefined | null) {
@@ -354,14 +352,12 @@ export function highlighted(text: string, spans: T.Span[] = []) {
   const out: ReactNode[] = [];
   merged.forEach((s) => {
     out.push(
-      <>
+      <Fragment key={s.start}>
         {esc(chars.slice(position, s.start).join(""))}
         {
-          <>
-            <mark>{esc(chars.slice(s.start, s.end).join(""))}</mark>
-          </>
+          <mark>{esc(chars.slice(s.start, s.end).join(""))}</mark>
         }
-      </>,
+      </Fragment>,
     );
     position = s.end;
   });

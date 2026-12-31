@@ -282,8 +282,16 @@ try {
     const desktop = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "mobile detail has no sideways overflow");
-    const title = await detail.getByRole("heading", { level: 2 }).boundingBox();
-    const close = await detail.getByRole("button", { name: "关闭详情" }).boundingBox();
+    // The responsive shell can move the whole drawer between two boundingBox calls.
+    // Read both positions in the same layout frame.
+    const heading = detail.getByRole("heading", { level: 2 });
+    const dismiss = detail.getByRole("button", { name: "关闭详情" });
+    const [title, close] = await heading.or(dismiss).evaluateAll(elements =>
+      elements.map(element => {
+        const { y, height } = element.getBoundingClientRect();
+        return { y, height };
+      }),
+    );
     assert.ok(title && close && close.y < title.y + Math.min(title.height, 44), "close stays beside a long title");
     await page.screenshot({ path: path.join(dir, "390-publication-detail.png") });
     await page.setViewportSize(desktop);
