@@ -34,9 +34,9 @@ export function parseCommand(value: string, caret: number) {
   if (!match || /[a-z0-9.:/／@＠]/i.test(value.charAt(match.index - 1))) return null;
   const word = match[2]!;
   const personal = /[@＠]/.test(match[1]!);
-  const label = personal ? '积累' : commands.find(k => word.startsWith(k));
+  const label = personal ? '积累' : commands.find(k => word.includes(k));
   const command = label ?? (/瞬间|案例|细节/.test(word) ? '现场' : '相似');
-  const query = word.slice(!personal && label ? label.length : 0).replace(/给个|找个|具体|来个|帮我找|找一下|瞬间|案例|细节/g, '');
+  const query = word.replace(!personal && label ? label : '', '').replace(/给个|找个|具体|来个|帮我找|找一下|瞬间|案例|细节/g, '');
   return { start: match.index, end: caret, menu: !personal && !word, command, query };
 }
 

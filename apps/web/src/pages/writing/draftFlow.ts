@@ -84,3 +84,19 @@ export function dropOffset(field: HTMLTextAreaElement, x: number, y: number) {
   mirror.remove();
   return offset;
 }
+
+export function tidyParagraphs(paragraphs: Paragraph[]) {
+  return paragraphs.flatMap(p => {
+    if (p.material_id || !p.text.trim()) return [p];
+    const parts = p.text.trim().split(/\n+/).flatMap(s => {
+      if (s.length <= 90) return [s];
+      const lines: string[] = [];
+      for (const sentence of s.match(/[^。！？]*[。！？]+|[^。！？]+$/gu) ?? [s]) {
+        if (lines.length && lines.at(-1)!.length + sentence.length <= 72) lines[lines.length-1] += sentence;
+        else lines.push(sentence);
+      }
+      return lines;
+    });
+    return parts.map((text, i) => i ? {id: crypto.randomUUID(), text} : {...p, text});
+  });
+}

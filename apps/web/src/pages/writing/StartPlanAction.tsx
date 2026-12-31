@@ -3,12 +3,14 @@ import { useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { createPlan, getPlan, writingUrl } from './api';
-import styles from './CreationList.module.css';
+import { HubDialog } from './HubShared';
+import { StudioIcon } from './StudioIcon';
+import s from './WritingHub.module.css';
 import { publicationTitle } from './creationRows';
 import type { Publication } from './library/publications';
 import { hasStatus, writingError } from './presentation';
 
-export function StartPlanAction({ domain, publication }: { domain: string; publication?: Publication }) {
+export function StartPlanAction({ domain, publication, variant }: { domain: string; publication?: Publication; variant?: 'topic' }) {
   const navigate = useNavigate();
   const { state } = useLocation();
   const [editing, setEditing] = useState(false);
@@ -46,26 +48,31 @@ export function StartPlanAction({ domain, publication }: { domain: string; publi
     } finally { setBusy(false); }
   }
 
-  if (!publication && editing) return <form className={styles.start} onSubmit={event => {
-    event.preventDefault();
-    void start();
-  }}>
-    <input autoFocus required maxLength={200} aria-label="新写案标题" placeholder="写下选题或暂定标题"
-      disabled={busy || !!pending} value={subject} onChange={event => setSubject(event.target.value)} />
-    <ActionButton variant="primary" type="submit" disabled={!subject.trim()} busy={busy}>
-      {pending && error ? '重试新建' : '开始写'}
-    </ActionButton>
-    <ActionButton variant="quiet" disabled={busy} onClick={() => {
-      setEditing(false); setPending(null); setSubject(''); setError('');
-    }}>取消</ActionButton>
-    {error && <InlineNotice tone="error">{error}</InlineNotice>}
-  </form>;
+  if (!publication) {
+    const close = () => { setEditing(false); setPending(null); setSubject(''); setError(''); };
+    return <>
+      <button className={s.btn + (variant ? ' ' + s.sm : '')} aria-label={variant ? '自拟选题' : '自己起题'}
+        type="button" onClick={() => setEditing(true)}><StudioIcon name="plus" />{variant ? '自拟选题' : '空白起稿'}</button>
+      {editing && <HubDialog title="自拟选题" close={close} busy={busy}>
+        <form onSubmit={event => { event.preventDefault(); void start(); }}>
+          <label>这篇想写什么？<input className={s.control} required maxLength={200}
+            aria-label="新写案标题" placeholder="写下一个标题或读者关心的问题"
+            disabled={busy || !!pending} value={subject} onChange={event => setSubject(event.target.value)} /></label>
+          {error && <p role="alert" className={s.error}>{error}</p>}
+          <div className={s.end}>
+            <button type="button" className={s.quiet} onClick={close} disabled={busy}>取消</button>
+            <button type="submit" disabled={busy || !subject.trim()} aria-label={pending && error ? '重试新建' : '开始写'}
+              className={s.primary}>{busy ? '正在新建' : pending && error ? '重试新建' : '开始写作'}<StudioIcon name="arrow" /></button>
+          </div>
+        </form>
+      </HubDialog>}
+    </>;
+  }
 
   return <>
-    <ActionButton variant={publication ? 'outline' : 'primary'} size={publication ? 'compact' : 'default'}
-      title={publication ? '新建个人写案，只沿用标题，在参考栏查看原作' : undefined}
-      busy={busy} onClick={() => publication ? void start() : setEditing(true)}>
-      {busy ? '正在新建' : error && pending ? '重试新建' : publication ? '另写一版' : '自己起题'}
+    <ActionButton variant="outline" size="compact" title="新建个人写案，只沿用标题，在参考栏查看原作"
+      busy={busy} onClick={() => void start()}>
+      {busy ? '正在新建' : error && pending ? '重试新建' : '另写一版'}
     </ActionButton>
     {error && <InlineNotice tone="error">{error}</InlineNotice>}
   </>;

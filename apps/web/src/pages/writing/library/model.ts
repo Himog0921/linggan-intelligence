@@ -2,7 +2,7 @@ import { authorOrUnknown } from '../../../shared/formatting';
 import type { Detail } from '../../insights/api';
 import type { ReaderMaterial } from '../../insights/materialsApi';
 import type { Experience } from '../../workbench/assets/assetsModel';
-import { sourceKey, writingUrl, type Plan } from '../api';
+import { sourceKey, writingUrl, type Plan, type Material } from '../api';
 import type { EvidenceItem } from '../evidence/model';
 import { readableParagraphs } from '../presentation';
 import { fromQuote, fromWork } from './candidate';
@@ -14,6 +14,7 @@ export type LibraryItem = EvidenceItem & {
   saved?: boolean;
   date?: string | null;
   held?: boolean;
+  heldMaterial?: Material;
   oldPlan?: string;
   manual?: boolean;
   lastUse?: { href: string; label: string };
@@ -45,7 +46,7 @@ export function materialItems(plan: Plan): LibraryItem[] {
       id: reader ? sourceKey(material.source) : JSON.stringify([material.source, pin]),
       text, title: source.title || '作品标题待补', kind: reader ? 'reader' : 'work',
       label: reader ? '读者原话' : material.source.kind === 'work' ? '作品参考' : '选题素材',
-      context: source.context ?? undefined, candidate: { material, source, pin }, held: true,
+      context: source.context ?? undefined, candidate: { material, source, pin }, held: true, heldMaterial: material,
     }];
   });
 }

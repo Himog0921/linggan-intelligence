@@ -103,3 +103,28 @@
 .cover { float:inline-start; margin-inline-end:var(--lgi-space-4); width:var(--lgi-space-24); }
 .cover > span { display:block; width:100%; aspect-ratio:3 / 4; overflow:hidden; }
 .cover img { width:100%; height:100%; object-fit:cover; border-radius:var(--lgi-radius-sm); }
+.dialog[data-variant] {
+  width: min(94vw, calc(540 * var(--lgi-v13-unit)));
+  padding: var(--lgi-space-6);
+  background: var(--lgi-v13-surface);
+  color: var(--lgi-v13-ink);
+  font: 400 var(--lgi-text-body)/1.68 var(--lgi-v13-font);
+  border: none;
+  border-radius: var(--lgi-v13-radius-lg);
+  box-shadow: var(--lgi-v13-shadow-lg);
+  max-height: 90dvh;
+  animation: openDialog .18s var(--lgi-v13-ease);
+}
+.dialog[data-variant]::backdrop { background:var(--lgi-v13-backdrop); backdrop-filter:blur(calc(6 * var(--lgi-v13-unit))); }
+.dialog[data-variant="versions"] {width:min(94vw,calc(920 * var(--lgi-v13-unit)));}
+.dismiss {border:none; background:none; color:var(--lgi-v13-muted); font:inherit; font-size:var(--lgi-text-section); width:var(--lgi-action-quiet-height); height:var(--lgi-action-quiet-height); border-radius:var(--lgi-v13-radius-xs); cursor:pointer}
+.dismiss:hover {background:var(--lgi-v13-tint)}
+@keyframes openDialog {from{opacity:0; transform:translateY(var(--lgi-space-1)) scale(.98)}}
+.docked {color:var(--lgi-v13-ink);font-size:var(--lgi-text-body);padding:0 var(--lgi-space-5) var(--lgi-space-12)}
+.docked > header{display:flex;align-items:center;justify-content:space-between;min-height:var(--lgi-space-12);position:sticky;top:0;z-index:1;background:var(--lgi-v13-rail)}
+.docked .dialogBody > article{border:none;background:var(--lgi-v13-paper);border-radius:var(--lgi-v13-radius-sm);padding:var(--lgi-space-4)}
+.docked textarea {width:100%;font:inherit;border:none;border-radius:var(--lgi-v13-radius-xs);padding:var(--lgi-space-2)}
+
+.dialog[data-variant="revise"]{width:min(94vw,calc(780 * var(--lgi-v13-unit)))}
+.dialog[data-variant]{padding:var(--lgi-space-4) calc(22 * var(--lgi-v13-unit)) var(--lgi-space-6);max-height:88dvh}
+.dialog[data-variant] h2{font-size:calc(17 * var(--lgi-v13-unit))}

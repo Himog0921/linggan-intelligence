@@ -2,32 +2,37 @@ import { originalReference, recordUse, rememberOriginal } from './library/lastUs
 import { useHandoffs, workHref } from './handoffHistory';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import { printable, prepareSplit } from './editions/graphics';
+import { printable, prepareSplit, readDeck } from './editions/graphics';
 import { ActionButton } from '../../shared/ActionButton';
 import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
-import { SelectField } from '../../shared/SelectField';
+import { MaterialCard } from './MaterialCard';
 import { useDiscoveryReturn } from '../insights/discoveryReturn';
 import type { Spot } from '../workbench/deskLayout';
-import { ReviewPanel } from '../workbench/review/ReviewPanel';
-import type { DraftLine, ReviewFinding } from '../workbench/review/inspectDraft';
-import { pickKey, writingUrl, type Material, type Paragraph, type Plan, type Resolved, type Slot } from './api';
-import { combination, orderedMaterials, organize, type Suggestion } from './organize';
-import { displayLimits, materialLabel, readableParagraphs, recheckedSources, slotLabel } from './presentation';
+import { StudioReview } from './StudioReview';
+import { StudioTitles } from './StudioTitles';
+import { StudioLab } from './StudioLab';
+import { key, readLocal } from './editions/editions';
+import { pickKey, type Material, type Paragraph, type Plan, type Slot } from './api';
+import { combination, orderedMaterials, organize } from './organize';
+import { readableParagraphs, recheckedSources, slotLabel } from './presentation';
 import { WritingCanvas } from './WritingCanvas';
-import { FocusDesk } from '../../shared/FocusDesk';
-import { EditionMenu, GraphicDelivery, MemoAction } from './editions';
+import { StudioDesk } from './StudioDesk';
+import { StudioSearch } from './StudioSearch';
+import editionStyle from './editions/Editions.module.css';
+import { StudioIcon } from './StudioIcon';
+import { EditionMenu, GraphicChecks, GraphicDelivery } from './editions';
 import { WritingMethods } from './methods/WritingMethods';
 import { useWritingAssets } from './useWritingAssets';
 import { describe, type Guide } from './methods/guides';
 import methodCss from './methods/Methods.module.css';
+import { useHubNavigation } from './hubData';
 import { QuickSwitch } from './QuickSwitch';
 import { ImmersiveFeed, useLibrary, WritingLibrary, type LibraryItem } from './library';
 import { EvidenceCount, EvidenceProvider, EvidenceToolbar, rankEvidence, useEvidence } from './evidence';
 import { sceneTerms } from './library/model';
 import { FlowPaper } from './FlowPaper';
-import { insertExtract, type Cursor } from './draftFlow';
+import { insertExtract, tidyParagraphs, type Cursor } from './draftFlow';
 import css from './Studio.module.css';
 import { WritingSourceIndex } from './WritingSourceIndex';
 import { RelatedMaterials, type Candidate } from './RelatedMaterials';
@@ -37,10 +42,13 @@ import { useWritingEditor } from './useWritingEditor';
 import styles from './Writing.module.css';
 
 type Pane = 'write' | 'materials' | 'preview' | 'canvas';
-const positions = (Object.keys(slotLabel) as Slot[]).map(value => ({ value, label: slotLabel[value] }));
-const slots = [{ value: '' as const, label: '待用' }, ...positions];
-const referenceSlots = [{ value: '' as const, label: '表达参考' }, ...positions];
-const saveLabel = { saved: '已保存', dirty: '未保存', saving: '正在保存', failed: '保存未完成', conflict: '版本冲突' };
+const saveLabel = { saved: '已自动保存', dirty: '未保存', saving: '正在保存', failed: '保存未完成', conflict: '版本冲突' };
+
+const slots = (row: {id:string; text:string},order=-1)=>Array.from(row.text.matchAll(/【[^】\n]+】/g),m=>({id:row.id,text:m[0],start:m.index,order}));
+function deckMarks(deck: ReturnType<typeof readDeck>) {
+  return [deck.heading,deck.subtitle,deck.tags,...deck.pages.flatMap(page=>[page.title??'',page.body??''])]
+    .flatMap(text=>slots({id:'graphics',text}));
+}
 
 function afterParagraph(paragraphs: Paragraph[], id: string, direction: -1 | 1) {
   const index = paragraphs.findIndex(paragraph => paragraph.id === id);
@@ -49,45 +57,6 @@ function afterParagraph(paragraphs: Paragraph[], id: string, direction: -1 | 1) 
   const [paragraph] = next.splice(index, 1);
   next.splice(index + direction, 0, paragraph!);
   return next;
-}
-
-function ReviewReference({ item, topic }: { item: ReviewFinding; topic: string }) {
-  const { library, onRequestLibrary, inspect, paragraphs } = useEvidence();
-  const [open, setOpen] = useState(false);
-  const command = item.kind === '执行条件' ? '边界' : item.kind === '承诺兑现' ? '反例' : '追问';
-  const matches = open ? rankEvidence(library.items, command, topic + ' ' + item.quote).slice(0, 3) : [];
-  return <details onToggle={event => {
-    setOpen(event.currentTarget.open);
-    if (event.currentTarget.open) onRequestLibrary?.();
-  }}>
-    <summary>查读者原话 · {command}</summary>
-    <p>仅供核对，不参与审稿判断。</p>
-    {matches.length ? matches.map(row => <button className={css.citation} key={row.id}
-      onClick={() => inspect(item.anchor === 'title' ? paragraphs[0]!.id : item.anchor, row.id)}>{row.text}<small>查看出处 · {row.title}</small></button>) :
-      <p>{library.readerLoading ? '正在核对读者原话…' : library.readerError || '已加载的原话中没有合适片段，可到评论库按场景查找。'}</p>}
-  </details>;
-}
-
-function PlanReview({ draft, onLocate, onClose }: {
-  draft: Plan;
-  onLocate: (anchor: string) => void;
-  onClose: () => void;
-}) {
-  const readable = new Set(readableParagraphs(draft));
-  const hidden: string[] = [];
-  const lines: DraftLine[] = [{ id: 'title', kind: 'title', text: draft.title }];
-  for (const paragraph of draft.document.paragraphs) {
-    const visible = readable.has(paragraph) && (!paragraph.material_id ||
-      draft.document.materials.some(material => material.id === paragraph.material_id));
-    if (!visible) hidden.push(paragraph.id);
-    // Blank placeholders preserve the editor's paragraph numbering.
-    lines.push({ id: paragraph.id, kind: 'body', text: visible ? paragraph.text : '' });
-  }
-  return <>
-    <p className={styles.status}>仅含可见段落，素材批注和画布不参与审稿。{hidden.length > 0 && '已跳过来源不可用的段落。'}</p>
-    {/* Drop the old quotations as soon as a source becomes unavailable. */}
-    <ReviewPanel textOnly key={JSON.stringify([draft.plan_ref, hidden])} lines={lines} reference={item => <ReviewReference item={item} topic={draft.title} />} onLocate={onLocate} onClose={onClose} />
-  </>;
 }
 
 export function WritingEditor({ initial, role, onSaved, memberRef }: { initial: Plan; role: string; memberRef: string; onSaved: (plan: Plan) => void }) {
@@ -100,7 +69,7 @@ export function WritingEditor({ initial, role, onSaved, memberRef }: { initial: 
     if (requested) rememberOriginal(memberRef,initial,requested);
   }, [memberRef,initial,requested]);
   const focusAsset = query.get('collect') || undefined;
-  const [active, setActive] = useState(!!requested || !!focusAsset);
+  const [active, setActive] = useState(!!requested || !!focusAsset || query.has('delivery'));
   const library = useLibrary(editor.checking || editor.sourceFailed ? null : editor.draft, active, memberRef, role, { publication, focusAsset });
   function activate() {
     if (active) return;
@@ -108,7 +77,7 @@ export function WritingEditor({ initial, role, onSaved, memberRef }: { initial: 
     const term = sceneTerms([library.topic, ...readableParagraphs(editor.draft).slice(1, 3).map(row => row.text)].join(' '))[0];
     if (term) library.search(term);
   }
-  return <EvidenceProvider draft={editor.draft} library={library} owner={memberRef} onRequestLibrary={activate}>
+  return <EvidenceProvider save={editor.save} recheck={editor.recheck} docked draft={editor.draft} library={library} owner={memberRef} onRequestLibrary={activate}>
     <WritingSurface memberRef={memberRef} role={role} editor={editor} library={library} activate={activate} />
   </EvidenceProvider>;
 }
@@ -129,7 +98,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const [materialFocus, setMaterialFocus] = useState<string | null>(requestedMaterial);
   const [retired, setRetired] = useState<string[]>([]);
   const [replacement, setReplacement] = useState<Material | null>(null);
-  const [handoff, setHandoff] = useState(false);
+  const [handoff, setHandoff] = useState<'copy' | 'delivery' | null>(null);
   const [compare, setCompare] = useState(false);
   const [copied, setCopied] = useState<{ text: string; ids: string[] } | null>(null);
   const [notice, setNotice] = useState('');
@@ -155,12 +124,15 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   }, [forkDestination, navigate, pendingEdits, routeState]);
   const { plan_ref: planId, domain_ref: domain, document: doc } = draft;
   const assets = useWritingAssets(memberRef, domain);
+  const go = useHubNavigation(domain);
   const guide = assets.items.find(item => item.kind === 'guide' && item.key === planId);
+  const [showGuide,revealGuide] = useState(!doc.paragraphs.some(p=>p.text.trim()));
   const method = guide?.kind === 'guide' ? guide.value : undefined;
 
   async function applyMethod(next?: Guide) {
     const ok = next ? await assets.put({kind:'guide',key:planId,value:next}) : await assets.remove('guide',planId);
     setTool(null);
+    if(ok) revealGuide(!!next);
     if (!ok) setNotice('本篇写法未能同步，请重新打开写法库后重试。');
   }
   async function collect(text: string) {
@@ -193,20 +165,37 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     setTool(null);
     setTargetSlot(undefined);
     setPane(next);
-    if (next !== 'write') { setReviewOpen(false); setShelf(null); }
-    panel.current?.parentElement?.scrollTo?.(0, 0);
+    if (next==='write' && pane!=='write' && preferFocus.current) setShelf(null);
+    if (next !== 'write') {
+      setReviewOpen(false);
+      closeDock?.();
+      if (pane === 'write') lastScroll.current = panel.current?.parentElement?.scrollTop ?? 0;
+      if (next === 'preview') activate();
+    }
+    if (next !== 'write') panel.current?.parentElement?.scrollTo?.(0, 0);
     setNotice('');
     setCopied(null);
     if (next === 'preview') void editor.recheck();
   }
 
-  function locateReview(anchor: string) {
+  function locateReview(anchor: string, text?: string) {
     if (editor.composing) return;
     const field = anchor === 'title' ? titleInput.current :
       Array.from(panel.current?.querySelectorAll('textarea') ?? []).find(item => item.id === 'writing-paragraph-' + anchor);
     field?.focus();
-    field?.select();
+    const start = text ? field?.value.indexOf(text) : undefined;
+    if (start != null && start >= 0 && text) field?.setSelectionRange(start, start + text.length);
+    else field?.select();
     field?.scrollIntoView?.({ block: 'center' });
+  }
+
+  function jumpToEdit(anchor?: string, text?: string) {
+    show('write');
+    if (anchor) {
+      setTool('checks');
+      if(text)setStudioToast('已选中待改写的部分');
+      requestAnimationFrame(() => locateReview(anchor, text));
+    }
   }
 
   function source(id: string) {
@@ -383,39 +372,94 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const usedProfiles = new Set(draft.sources.filter(item => item.profile_ref && adopted.has(item.material_id)).map(item => item.profile_ref));
   const title = draft.title.trim() || '未命名写案';
   const count = readableParagraphs(draft).reduce((total, p) => total + Array.from(p.text.trim()).length, 0);
-  const [activeParagraph, setActiveParagraph] = useState<string>();
+  const [activeParagraph, setActiveParagraph] = useState(()=>readableParagraphs(draft).at(-1)?.id);
   const cursor = useRef<Cursor | undefined>(undefined);
   const [help, setHelp] = useState(false);
-  const [shelf, setShelf] = useState<'search' | 'feed' | 'collection' | 'history' | null>(params.has('collect') ? 'collection' : params.get('publication') ? 'history' : null);
-  const { attach, fields, unlink } = useEvidence();
-  const [tool, setTool] = useState<'titles' | 'graphics' | 'methods' | null>(null);
+  const [shelf, setShelf] = useState<'search' | 'reader' | 'feed' | 'collection' | 'history' | null>(params.has('collect') ? 'collection' : params.get('publication') ? 'history' : null);
+  const { attach, fields, unlink, dock, closeDock, insertRef } = useEvidence();
+  const [tool, setTool] = useState<'titles' | 'graphics' | 'methods' | 'checks' | null>(null);
   const [prepared, setPrepared] = useState<ReturnType<typeof prepareSplit>>();
   const [immersive, setImmersive] = useState(false);
   function immerse() {
     activate();
     setImmersive(true);
   }
+  const [graphicMarks,setGraphicMarks] = useState(()=>deckMarks(readDeck(draft)));
   function openTool(next: typeof tool, split = false) {
-    setPrepared(split ? prepareSplit(draft) : undefined);
+    closeDock?.();
+    if (next === 'graphics' || next === 'checks') activate();
+    const result = split ? prepareSplit(draft) : undefined;
+    // The paper shortcut keeps the current focus mode. Replacing existing
+    // manual pages still goes through the confirmation in GraphicDelivery.
+    if (result && !result.replacing && !result.localFailed && !shelf && !tool && !reviewOpen && !dock) {
+      setGraphicMarks(deckMarks(result.deck));
+      setPageCount(1 + result.deck.pages.length);
+      setStudioToast('已从正文自动拆出 ' + result.deck.pages.length + ' 张内页卡片');
+      return;
+    }
+    setPrepared(result);
     if (!pageOpen) show('write');
     setReviewOpen(false);
     setShelf(null);
-    if (next === 'titles') setProposed(draft.title);
-    setTool(next === tool ? null : next);
+    if (split) setSplitKey(n=>n+1);
+    setTool(next);
   }
-  const [titleIdeas, setTitleIdeas] = useState<string[]>([]);
+  const [noteCount,setNoteCount] = useState(()=>readLocal(key(draft,'board'),{notes:[]}).notes.length);
+  const cardCount=doc.materials.length + noteCount;
+  const [studioToast,setStudioToast]=useState('');
+  useEffect(()=>{
+    if(!studioToast) return;
+    const timeout=window.setTimeout(()=>setStudioToast(''),2100);
+    return ()=>window.clearTimeout(timeout);
+  },[studioToast]);
+  const [splitKey,setSplitKey] = useState(0);
+  const [lab,setLab] = useState(false);
+  function openLab() { activate(); library.openFeed(true); setLab(true); }
+  const ideasKey = key(draft,'titles:'+memberRef);
+  const [titleIdeas, updateIdeas] = useState<string[]>(()=>readLocal(ideasKey,[]));
+  function setTitleIdeas(values: string[]) {
+    updateIdeas(values);
+    try {localStorage.setItem(ideasKey, JSON.stringify(values));}
+    catch {setNotice('备选标题仅在本次编辑期间保留。');}
+  }
   const [shortView, setShortView] = useState(false);
-  const [proposed, setProposed] = useState('');
-  const [wide, setWide] = useState(false);
-  const [lastShelf, setLastShelf] = useState<'search' | 'feed' | 'collection' | 'history'>(library.history.publication ? 'history' : 'search');
+  const [command, setCommand] = useState(false);
+  const [pageCount, setPageCount] = useState(() => 1 + readDeck(draft).pages.length);
+  const hintKey = 'writing.v13.intro:'+memberRef;
+  const [dismissed, setDismissed] = useState(()=>readLocal(hintKey,false));
+  const lastScroll = useRef(0);
+  const [titleFocus, setTitleFocus] = useState(false);
+  const queryCommand = () => { activate(); setCommand(true); };
+  useLayoutEffect(() => {
+    if (pane !== 'write') return;
+    const page = panel.current?.parentElement;
+    const saved = cursor.current;
+    const field = saved && fields.current.get(saved.id);
+    if (field && saved) {
+      field.focus({preventScroll:true});
+      field.setSelectionRange(saved.start,saved.end);
+    }
+    if (page) page.scrollTo?.(0, lastScroll.current);
+  }, [pane, fields]);
+
+  const [lastShelf, setLastShelf] = useState<'search' | 'reader' | 'feed' | 'collection' | 'history'>(library.history.publication ? 'history' : 'reader');
   const pageOpen = pane === 'write';
 
+  const preferFocus=useRef(true);
+  function toggleFocus() {
+    if(dock){closeDock?.();return;}
+    if(reviewOpen){setReviewOpen(false);return;}
+    preferFocus.current=!!(shelf||tool);
+    openShelf(shelf||tool?null:lastShelf);
+  }
   function openShelf(mode: typeof shelf) {
+    closeDock?.();
+    setTool(null);
+    setReviewOpen(false);
+
     if (mode) {
-      setTool(null);
       activate();
       setLastShelf(mode);
-      setReviewOpen(false);
       if (!pageOpen) show('write');
     }
     if (!mode) {
@@ -425,6 +469,15 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     setShelf(mode);
   }
 
+  const visibleRows = readableParagraphs(draft);
+  const editRows = (paragraphs: Paragraph[]) => edit(current => ({ ...current, document: { ...current.document, paragraphs } }));
+  const { receipts, unavailable } = useHandoffs(memberRef, domain, pane === 'preview');
+  const transfers = receipts.filter(row => row.plan === planId);
+  const contextIndex = visibleRows.findIndex(row=>row.id === activeParagraph);
+  const stage = titleFocus ? '标题' : contextIndex <= 0 ? '开头' : contextIndex===visibleRows.length-1 ? '结尾' : '正文';
+  const tooLong = visibleRows.filter(row=>row.text.length>95 && !row.material_id);
+  const gaps = visibleRows.flatMap(slots);
+  const raw = [...slots({id:'title',text:draft.title}), ...gaps, ...graphicMarks, ...visibleRows.filter(row=>row.material_id && row.text && sources.get(row.material_id)?.text === row.text)];
   function attachHere(item: LibraryItem) {
     const id = cursor.current?.id;
     const target = visibleRows.find(p => p.id === id) ?? visibleRows.at(-1);
@@ -448,120 +501,142 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     });
   }
 
+  useLayoutEffect(()=>{ if (insertRef) insertRef.current=item=>insert(item); });
   function audit() {
+    closeDock?.();
     setTool(null);
-    setShelf(null);
     if (!pageOpen) show('write');
     setReviewOpen(!reviewOpen);
   }
 
+  const peek = useRef<number | 'open' | null>(null);
+  useEffect(()=>()=>{if(typeof peek.current==='number') window.clearTimeout(peek.current);},[]);
   useEffect(() => {
-    let alt = false;
+    function cancelPeek() {
+      if (typeof peek.current==='number') window.clearTimeout(peek.current);
+      peek.current=null;
+    }
     function keys(event: KeyboardEvent) {
+      if (event.key !== 'Alt' && typeof peek.current==='number') cancelPeek();
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor.composing ||
           document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="listbox"]')) return;
       const meta = event.metaKey || event.ctrlKey;
-      if (event.key === 'Alt' && !event.repeat && pageOpen) { alt = true; return; }
-      if (event.key !== 'Alt') alt = false;
-      if (meta && event.key.toLowerCase() === 'k') openShelf('search');
+      if (event.key === 'Alt' && !event.repeat && pageOpen && !meta && !event.shiftKey) {
+        peek.current=window.setTimeout(()=>{peek.current='open';immerse();},185);
+        return;
+      }
+      if (event.key==='Tab' && !event.shiftKey && event.target instanceof HTMLTextAreaElement && gaps.length) {
+        const field=event.target;
+        const start=visibleRows.findIndex(row=>fields.current.get(row.id)===field);
+        const gap=gaps.find(item=>item.order>start || item.order===start && item.start>=field.selectionEnd) ?? gaps[0]!;
+        const target=fields.current.get(gap.id);
+        if(target){event.preventDefault();target.focus();target.setSelectionRange(gap.start,gap.start+gap.text.length);}
+        return;
+      }
+      if (meta && event.key.toLowerCase()==='j' && pageOpen) {
+        event.preventDefault();
+        const item=rankEvidence(library.items,'下一段',draft.title+' '+(visibleRows[contextIndex]?.text??''))[0];
+        if(item)insert(item);else openShelf('reader');
+        return;
+      }
+      if (meta && event.key.toLowerCase() === 'k') queryCommand();
       else if (meta && event.key.toLowerCase() === 's') void editor.save();
-      else if (meta && event.shiftKey && event.key === 'Enter') openShelf(shelf ? null : lastShelf);
+      else if (meta && event.shiftKey && event.key === 'Enter') toggleFocus();
+      else if (event.key === 'Escape' && dock) closeDock?.();
+      else if (event.key === 'Escape' && immersive) return;
+      else if (event.key === 'Escape' && reviewOpen) setReviewOpen(false);
       else if (event.key === 'Escape' && tool) setTool(null);
       else if (event.key === 'Escape' && shelf) openShelf(null);
       else return;
       event.preventDefault();
     }
     function up(event: KeyboardEvent) {
-      if (alt && event.key === 'Alt') { alt = false; immerse(); }
+      if (event.key !== 'Alt' || peek.current===null) return;
+      if(peek.current==='open') setImmersive(false);
+      else immerse();
+      cancelPeek();
     }
     window.addEventListener('keydown', keys);
     window.addEventListener('keyup', up);
     return () => { window.removeEventListener('keydown', keys); window.removeEventListener('keyup', up); };
   });
-  const visibleRows = readableParagraphs(draft);
-  const editRows = (paragraphs: Paragraph[]) => edit(current => ({ ...current, document: { ...current.document, paragraphs } }));
-  const { receipts, unavailable } = useHandoffs(memberRef, domain, pane === 'preview');
-  const transfers = receipts.filter(row => row.plan === planId);
+  function tidy() {
+    const next = tidyParagraphs(doc.paragraphs);
+    if (next.length>256) {setNotice('拆分后超过 256 段，请先缩短正文。');return;}
+    if (next.length === doc.paragraphs.length && next.every((p,i)=>p.text===doc.paragraphs[i]!.text)) {setNotice('没有需要整理的长段落。');return;}
+    editRows(next);
+    setNotice('已按阅读节奏整理分段，可撤销。');
+  }
   const header = <>
-    <Link className={css.brand} to={writingUrl(domain)} state={routeState}><b aria-hidden>LI</b><span>我的创作</span></Link>
     <QuickSwitch memberRef={memberRef} plan={draft} />
-    <button className={css.topic} aria-label="素材" title={title + ' · 本题材料'} onClick={() => show(pane === 'materials' ? 'write' : 'materials')}>
-      <span>本篇素材</span> {doc.materials.length}
-    </button>
-    <EditionMenu plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
+    <EditionMenu accountName={library.account?.name} plan={draft} save={editor.save} recheck={editor.recheck} onCreated={setForkDestination} />
   </>;
   const tabs = <>
     <button aria-pressed={pageOpen} onClick={() => show('write')}>写作</button>
-    <button aria-label="看画布" aria-pressed={pane === 'canvas'} onClick={() => show('canvas')}>画布 <small>{doc.materials.length}</small></button>
-    <button aria-label="预览写案" aria-pressed={pane === 'preview'} onClick={() => show('preview')}>预览</button>
+    <button aria-label="看画布" aria-pressed={pane === 'canvas'} onClick={() => show('canvas')}>画布{!!cardCount && <small>{cardCount}</small>}</button>
+    <button aria-label="预览写案" aria-pressed={pane === 'preview'} onClick={() => show('preview')}>预览<small>{pageCount}</small></button>
   </>;
   const actions = <>
-    <button className={css.small} onClick={() => openShelf('search')}><IntelligenceIcon name="search" size={14} />速搜 <kbd>⌘K</kbd></button>
-    <button ref={reviewTrigger} className={css.audit} data-review-toggle="" aria-expanded={reviewOpen} disabled={editor.composing} onClick={audit}><IntelligenceIcon name="check" size={14} />发布前审稿</button>
-    <button className={css.small} aria-label={editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : '保存'}
+    <button className={css.command} title="全局指令与语义搜索" onClick={queryCommand}><StudioIcon name="search" size={13} /><span>速搜</span><kbd>⌘K</kbd></button>
+    <button ref={reviewTrigger} className={css.audit} data-review-toggle="" aria-expanded={reviewOpen} disabled={editor.composing} onClick={audit}><StudioIcon name="talk" />发布前审稿</button>
+    <button className={css.saved} aria-label={editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : '保存'}
       disabled={editor.composing || (!editor.dirty && !editor.needsCheck) || !!editor.conflict || editor.status === 'saving'}
-      onClick={() => void editor.save()}><span role="status">{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : saveLabel[editor.status]}</span></button>
-    <button className={css.help} aria-label="快捷键与使用指南" onClick={() => setHelp(true)}>?</button>
-    <button className={css.deliver} onClick={() => {
-      if (pane === 'preview') panel.current?.querySelector<HTMLElement>('[data-delivery-download]')?.focus();
+      onClick={() => void editor.save()}><span role="status">{editor.status === 'saved' && <StudioIcon name="check" size={13} />}{editor.needsCheck ? '核实保存结果' : editor.status === 'failed' ? '重试保存' : saveLabel[editor.status]}</span></button>
+    <button className={css.help} aria-label="快捷键与使用指南" onClick={() => setHelp(true)}><StudioIcon name="help" /></button>
+    <button className={css.deliver} aria-label={pane === 'preview' ? '确认交付' : '交付 →'} onClick={() => {
+      if (pane === 'preview') panel.current?.querySelector<HTMLElement>('[data-delivery-confirm]')?.click();
       else show('preview');
-    }}>{pane === 'preview' ? '定位下载 ↓' : '交付 →'}</button>
+    }}>{pane === 'preview' ? '确认交付' : '交付'}<StudioIcon name="arrow" /></button>
   </>;
-  const rail = tool ? <div key={tool} className={css.tray}>
-    <div className={css.meta}>
-      <button className={css.small} onClick={() => setTool(null)}>← 回到写作</button>
+  const rail = !pageOpen ? undefined : dock ? dock : tool ? <div key={tool} className={css.tray}>
+    <div className={css.sideHeader}>
+      <button className={css.small} onClick={() => openShelf(lastShelf)}><StudioIcon name="back" />返回参考</button>
       <div className={css.group}>
-        <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}><IntelligenceIcon name="list" size={14} />写法</button>
-        <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}><IntelligenceIcon name="edit" size={14} />标题</button>
-        <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}><IntelligenceIcon name="grid" size={14} />图文</button>
+        {([['titles','标题'],['graphics','图文'],['checks','检查']] as const).map(([key,name])=>
+          <button key={key} className={css.small} aria-pressed={tool===key} onClick={()=>openTool(key)}>{name}</button>)}
+
       </div>
     </div>
+    {tool === 'checks' && <GraphicChecks plan={draft} library={library} onAdjust={()=>openTool('graphics')} onWrite={jumpToEdit} onPreview={()=>show('preview')} />}
     {tool === 'methods' && <><h2>写法库</h2>
+      {method && <button className={css.small} onClick={()=>{revealGuide(true);setTool(null);}}>展开本篇提示 · {method.name}</button>}
       <WritingMethods memberRef={memberRef} domain={domain} role={role} onApply={applyMethod} />
     </>}
-    {tool === 'graphics' && <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} compact prepared={prepared} />}
-    {tool === 'titles' && <>
-      <h2>备选标题</h2>
-      <label className={styles.formField}>本次写作的标题草案
-        <input value={proposed} maxLength={200} onChange={event => setProposed(event.target.value)} />
-      </label>
-      {titleIdeas.map(value => <button className={css.idea} key={value} onClick={() => setProposed(value)}>{value}</button>)}
-      <div className={styles.actions}>
-        <ActionButton disabled={!proposed.trim()} onClick={() => {
-          setTitleIdeas([...new Set([...titleIdeas, draft.title, proposed].filter(Boolean))]);
-          edit(current => ({ ...current, title: proposed.trim() })); setTool(null);
-        }}>用作标题</ActionButton>
-        <ActionButton variant="quiet" disabled={!proposed.trim()} onClick={() => {
-          setTitleIdeas([...new Set([...titleIdeas, proposed.trim()])]); setProposed('');
-        }}>留作备选</ActionButton>
-      </div>
-      <small>备选仅在本次编辑期间保留，选用后随正文保存。</small>
-    </>}
-  </div> : reviewOpen ? <div className={css.review}>
-    <h2>发布前审稿</h2>
-    <PlanReview draft={draft} onLocate={locateReview} onClose={() => {
-      if (document.activeElement?.closest('[aria-label="发布前审稿"]')) reviewTrigger.current?.focus();
-      setReviewOpen(false);
-    }} />
-    <MemoAction plan={draft} />
-  </div> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onImmerse={immerse} focusAsset={params.get('collect') || undefined} onClose={() => openShelf(null)}
+    {tool === 'graphics' && <GraphicDelivery key={splitKey} plan={draft} save={editor.save} recheck={editor.recheck} compact library={library} onDeck={deck=>setGraphicMarks(deckMarks(deck))} onPageCount={setPageCount} prepared={prepared} />}
+    {tool === 'titles' && <StudioTitles draft={draft} memberRef={memberRef} ideas={titleIdeas} setIdeas={setTitleIdeas}
+      apply={title=>{edit(current=>({...current,title}));setNotice('已应用标题');}} />}
+  </div> : reviewOpen ? <StudioReview draft={draft} onLocate={locateReview} onLab={openLab} write={editRows}
+    cover={()=>setGraphicMarks(deckMarks(readDeck(draft)))} shared={id=>{
+      const row=library.items.find(item=>item.id===id);
+      if (!row?.candidate || row.referenceOnly) {setNotice('原话已不可用，请重新核对。');return;}
+      if (row.held) {setNotice('已在本篇材料中，可在同题版本中选择共享。');return;}
+      if (doc.materials.length>=64) {setNotice('本篇材料已满，请先移除不需要的条目。');return;}
+      addMaterial(row.candidate);
+    }}
+    onChange={(anchor,value)=>edit(current=>anchor==='title' ? {...current,title:value} : {...current,document:{...current.document,
+      paragraphs:current.document.paragraphs.map(row=>row.id===anchor?{...row,text:value}:row)}})}
+    onClose={() => {reviewTrigger.current?.focus();setReviewOpen(false);}} /> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onDropHeld={removeMaterial} adopted={adopted}
+    onCommand={queryCommand} onCanvas={()=>show('canvas')} onMethods={()=>openTool('methods')}
+    contextStage={stage} onResearch={()=>show('materials')} onImmerse={immerse} focusAsset={params.get('collect') || undefined} onClose={toggleFocus}
     contextText={visibleRows.find(p => p.id === activeParagraph)?.text} onPick={addMaterial} onInsert={item => insert(item)} onAttach={attachHere} /> : undefined;
-  const footer = <>
-    <div className={css.group}>
-      <span>{count} 字</span>
-      <button className={css.small} disabled={!editor.canUndo || editor.composing} onClick={editor.undo}>撤销</button>
-      <Link className={css.secondary} {...discovery}>回发现找素材</Link>
+  const footer = pageOpen && <>
+    <div className={css.stats}>
+      <span>{count} 字 · 约 {Math.max(1,Math.round(count/280))} 分钟读完{pageCount>1 && ' · '+pageCount+' 张图'}</span>
+      {raw.length>0 && <button className={css.warn} onClick={()=>raw[0]!.id==='graphics'?openTool('graphics'):locateReview(raw[0]!.id,raw[0]!.text)}>待改写原话 {raw.length}</button>}
+      {!!gaps.length && <button className={css.small} onClick={()=>locateReview(gaps[0]!.id,gaps[0]!.text)}>空位 {gaps.length}</button>}
+      {tooLong.length>0 && <button className={css.small} onClick={tidy}><StudioIcon name="align" />{tooLong.length} 段偏长 · 整理</button>}
+      {editor.canUndo && <button className={css.small} disabled={editor.composing} onClick={editor.undo}>撤销</button>}
     </div>
-    <div className={css.group}>
-      {shelf && <button className={css.small} onClick={() => setWide(!wide)}>{wide ? '还原宽度' : '放大参考'}</button>}
+    <div className={css.keys} data-focus={!rail}>
       <EvidenceCount />
-      <button className={css.small} aria-pressed={shortView} onClick={() => { show('write'); setShortView(!shortView); }}>前三行</button>
+      <button className={css.small} title="显示小红书首屏 3 行折叠参考线" aria-pressed={shortView} onClick={() => setShortView(!shortView)}>3行线</button>
       <button className={css.small} onClick={immerse}><kbd>⌥</kbd> 刷对标</button>
-      <button className={css.small} onClick={() => openShelf(shelf ? null : lastShelf)}><kbd>⌘⇧↵</kbd> {shelf ? '专注' : lastShelf === 'history' && library.history.publication ? '查看原作' : '展开参考'}</button>
+      <button className={css.small} onClick={() => toggleFocus()}><kbd>⌘⇧↵</kbd> {rail ? '专注' : lastShelf === 'history' && library.history.publication ? '查看原作' : '展开参考'}</button>
+      <button className={css.small} aria-label="同行盲测验证" onClick={openLab}><StudioIcon name="grid"/>盲测</button>
     </div>
   </>;
   return <>
-    <FocusDesk label="写案编辑区" heading={header} tabs={tabs} actions={actions} aside={rail} paired={!!shelf || tool === 'graphics'} expanded={!!shelf && wide}
+    <StudioDesk heading={header} tabs={tabs} actions={actions} aside={rail} panel={!!dock || reviewOpen}
       asideLabel={reviewOpen ? '审稿建议' : '写作参考'} footer={footer} notices={<>
     {editor.message && <InlineNotice tone="error">{editor.message}</InlineNotice>}
     {editor.conflict && <InlineNotice tone="warning" action={<ActionButton onClick={() => setCompare(true)}>比较版本</ActionButton>}>
@@ -574,11 +649,12 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
         部分旧积累未能同步，已保留在本机。
         <button type="button" className={css.small} onClick={assets.retry}>重新导入</button>
       </div>}
+      {studioToast && <div className={editionStyle.toast} role="status">{studioToast}</div>}
       {notice && <div className={css.notice} role="status">{notice}<button className={css.small} aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
     </>}>
-      <div ref={panel} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
+      <div ref={panel} data-layout={!rail?'focus':reviewOpen || dock?'panel':'paired'} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
         {pane === 'canvas' && <section aria-label="写案无限画布">
-          <WritingCanvas plan={draft} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
+          <WritingCanvas onNoteCount={setNoteCount} plan={draft} library={library} onChange={edit} onRemove={removeMaterial} onNotice={setNotice} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
             onSlot={(id, slot) => changeMaterial(id, { slot })} onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} onSelectSlot={slot => {
               show('materials');
               setTargetSlot(slot);
@@ -586,24 +662,25 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
         </section>}
         {pageOpen && <>
           <div className={css.meta}>
-            <div className={css.identity}><span>小红书图文</span>
-              {library.accounts.length ? <SelectField compact label="参考账号经历" value={library.account?.ref || ''}
-                options={[{ value: '', label: '个人写案' }, ...library.accounts.map(a => ({ value: a.ref, label: a.name }))]} onChange={library.setAccount} /> :
-                <button className={css.small} onClick={() => openShelf('collection')}>个人写案 · 看积累 ⌄</button>}
+            <div className={css.identity}>
+              <button className={css.badge} aria-label="素材" title="本篇素材" onClick={()=>show('materials')}>小红书图文</button>
+              <select aria-label="参考账号经历" value={library.account?.ref || ''} onFocus={activate} onChange={e=>library.setAccount(e.target.value)}>
+                <option value="">个人写案</option>{library.accounts.map(a=><option key={a.ref} value={a.ref}>{a.name}</option>)}
+              </select>
             </div>
             <div className={css.group}>
               <EvidenceToolbar />
-              <button className={css.small} aria-pressed={tool === 'methods'} onClick={() => openTool('methods')}><IntelligenceIcon name="list" size={14} />写法</button>
-              <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}><IntelligenceIcon name="edit" size={14} />标题</button>
-              <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}><IntelligenceIcon name="grid" size={14} />图文</button>
+              <button className={css.small} aria-pressed={tool === 'titles'} onClick={() => openTool('titles')}><StudioIcon name="write" size={13}/>标题</button>
+              <button className={css.small} aria-pressed={tool === 'graphics'} onClick={() => openTool('graphics')}><StudioIcon name="pic" size={13}/>图文</button>
+              <button className={css.small} aria-pressed={tool === 'checks'} onClick={() => openTool('checks')}><StudioIcon name="check" size={13}/>检查</button>
             </div>
           </div>
           <div className={css.titleRow}>
-            <h1 aria-label={title}><textarea rows={1} ref={titleInput} aria-label="写案标题" value={draft.title} placeholder="写个标题" maxLength={200}
+            <h1 aria-label={title}><textarea rows={1} ref={titleInput} aria-label="写案标题" value={draft.title} placeholder="写下吸引点开的笔记标题…" onFocus={()=>setTitleFocus(true)} maxLength={200}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
-                  if (!doc.paragraphs.length) addParagraph();
+                  if (!doc.paragraphs.length) fields.current.values().next().value?.focus();
                   else fields.current.get(visibleRows[0]?.id ?? '')?.focus();
                 }
               }}
@@ -613,23 +690,40 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           <div className={css.metrics}>
             <progress aria-label="标题字数" max={20} value={Array.from(draft.title).length} />
             <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
-            <button className={css.small} onClick={() => openTool('titles')}><IntelligenceIcon name="refresh" size={13} />备选标题 {titleIdeas.length || ''}</button>
-            {tool !== 'graphics' && <button className={css.small} disabled={!printable(draft).some(row => row.text.trim())}
-              onClick={() => openTool('graphics', true)}><IntelligenceIcon name="frame-add" size={13} />一键拆图</button>}
+            {Array.from(draft.title).length>20 && <span className={css.excess}>超出 {Array.from(draft.title).length-20} 字，双列将截断</span>}
+            {titleIdeas.some(value=>value!==draft.title) && <button className={css.small} onClick={()=>{
+              const next = titleIdeas.find(value=>value!==draft.title);
+              if (!next) {openTool('titles');return;}
+              setTitleIdeas([...titleIdeas.filter(v=>v!==next && v!==draft.title),draft.title].filter(Boolean));
+              edit(current=>({...current,title:next}));
+            }}><StudioIcon name="fresh" size={12}/>换备选标题</button>}
+            <button className={css.small} disabled={!printable(draft).some(row => row.text.trim())}
+              onClick={() => openTool('graphics', true)}><StudioIcon name="spark" size={12}/>一键拆图</button>
           </div>
-          {shortView && <div className={css.lead}><b>前三行预览</b><p>{visibleRows.map(p => p.text).join('\n') || '开始写作后在这里预览。'}</p></div>}
-          {method && <div className={methodCss.guide}>
+          {method && (showGuide || tool==='methods') && <div className={methodCss.guide}>
             <strong>{method.name}</strong><span>{describe(method)}</span>
             <button className={css.small} disabled={assets.busy} aria-label="收起写法提示" onClick={() => applyMethod()}>×</button>
           </div>}
-          <FlowPaper onCollect={library.pocket.loading || assets.busy ? undefined : collect} draft={draft} cursor={cursor} onActive={setActiveParagraph} onEdit={editRows} checking={editor.checking}
+          <div className={css.bodyStage} onClick={e=>{
+            if(e.target !== e.currentTarget) return;
+            const last=visibleRows.at(-1);
+            if (!last) { if(!doc.paragraphs.length) fields.current.values().next().value?.focus();return; }
+            const field=fields.current.get(last.id);
+            field?.focus();field?.setSelectionRange(last.text.length,last.text.length);
+          }}>
+          {shortView && <div className={css.foldGuide}><span>小红书首屏 3 行折叠线</span></div>}
+          <FlowPaper active={activeParagraph} onCollect={library.pocket.loading || assets.busy ? undefined : collect} draft={draft} cursor={cursor} onActive={id=>{setActiveParagraph(id);setTitleFocus(false);}} onEdit={editRows} checking={editor.checking}
             onCompose={editor.compose} onInsert={insert} onNotice={setNotice} onSource={material => source(material.id)}
             onRemove={removeParagraph} onMove={(id, direction) => editRows(afterParagraph(doc.paragraphs, id, direction))} />
-          <button className={doc.paragraphs.length ? css.add : css.begin} disabled={doc.paragraphs.length >= 256}
-            onClick={() => addParagraph()}>{doc.paragraphs.length ? '＋ 我来补写' : '写下第一句话，输入 / 找原声，@ 找积累…'}</button>
+          </div>
+          {!dismissed && count<230 && <div className={css.firstHint}>
+            <kbd>/</kbd> 找原话&emsp;<kbd>@</kbd> 找积累&emsp;<kbd>Tab</kbd> 挂在段旁
+            <button className={css.small} aria-label="知道了" onClick={()=>{setDismissed(true);try {localStorage.setItem(hintKey, "true");} catch {return;}}}>×</button>
+          </div>}
         </>}
         {pane === 'materials' && <div className={styles.panel}>
-            <div className={styles.rowHeader}><h2>这篇的素材</h2><Link {...discovery}>继续选材</Link></div>
+            <div className={styles.rowHeader}><h2>这篇的素材</h2>
+              {editor.canUndo && <button className={css.small} onClick={editor.undo} disabled={editor.composing}>撤销</button>}<Link {...discovery}>继续选材</Link></div>
             {targetSlot && <div className={styles.rowHeader}>
               <strong>为「{slotLabel[targetSlot]}」选材料</strong>
               <ActionButton size="compact" variant="quiet" onClick={() => show('canvas')}>返回画布</ActionButton>
@@ -662,23 +756,19 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
             {retired.length > 0 && <ActionButton variant="quiet" onClick={() => setRetired([])}>显示收起的素材</ActionButton>}
             {!targetSlot && <RelatedMaterials plan={draft} onPick={addMaterial} />}
           </div>}
-          {pane === 'preview' && <>
-            <div className={styles.rowHeader}>
-              <h2>预览与交付</h2>
-              <div className={styles.actions}>
-                <ActionButton variant="quiet" onClick={() => show('write')}>返回修改</ActionButton>
-                <ActionButton variant="outline" title="复制写案包含可见的关联段落" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
-                <ActionButton variant={transfers.length ? 'outline' : 'primary'} disabled={editor.checking || editor.composing || !!editor.conflict}
-                  onClick={async () => { if (await editor.save()) setHandoff(true); }}>{transfers.length ? '再交付一份副本' : '另存成稿'}</ActionButton>
-              </div>
-            </div>
+          {pane === 'preview' && <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck}
+            library={library} checking={editor.checking} onDeck={deck=>setGraphicMarks(deckMarks(deck))} onPageCount={setPageCount} onAdjust={() => openTool('graphics')} onBack={jumpToEdit}
+            onConfirm={async mode => {if (await editor.save()) setHandoff(mode);}}
+            disabled={editor.checking || editor.composing || !!editor.conflict} repeat={!!transfers.length}>
+            <ActionButton variant="quiet" aria-label="素材" onClick={()=>show('materials')}>本篇素材</ActionButton>
+            <ActionButton variant="outline" title="复制写案包含可见的关联段落" busy={copying} disabled={editor.checking} onClick={() => void copy()}>复制写案</ActionButton>
             {transfers.length > 0 && <div className={css.receipts}>
               <span>{unavailable ? '仅显示本机交接记录' : '已交接'} · 后续修改独立保存</span>
               {transfers.map(({ work, revision }, i) => <Link key={work} to={workHref(domain, work)}>
                 {transfers.length === 1 ? '打开交付稿' : '交付稿 ' + (i + 1)} · 原稿第 {revision} 版 ↗
               </Link>)}
             </div>}
-            <GraphicDelivery plan={draft} save={editor.save} recheck={editor.recheck} onAdjust={() => openTool('graphics')} />
+
             <p className={styles.status}>复制写案包含可见的关联段落。交接运营稿件时，只带入你确认的自写正文。</p>
             {editor.checking ? <p role="status">正在核对出处…</p> : <>
               <div className={styles.paper} aria-label="写案内容">
@@ -688,21 +778,59 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
               <WritingSourceIndex plan={draft} open={source} />
             </>}
             {copied && !editor.checking && !editor.sourceFailed && copied.ids.every(id => sources.get(id)?.state === 'available') && <textarea className={styles.copied} value={copied.text} onFocus={event => event.target.select()} readOnly rows={5} aria-label="手工复制写案" />}
-          </>}
+          </GraphicDelivery>}
       </div>
-    </FocusDesk>
-    {immersive && <ImmersiveFeed library={library} onInsert={item => insert(item)} onClose={inserted => {
+    </StudioDesk>
+    {command && <StudioSearch memberRef={memberRef} domain={domain} library={library}
+      close={()=>setCommand(false)} text={title+' '+(visibleRows[contextIndex]?.text ?? '')}
+      choose={(item,shift)=>{
+        if (!pageOpen) show('write');
+        if (shift) insert(item);
+        else {
+          if (item.candidate) addMaterial(item.candidate);
+          else attachHere(item);
+          if (!item.saved && !item.manual) void library.clip(item);
+        }
+      }}
+      actions={[
+        {title:rail?'切换到专注写作':'展开写作参考',sub:'在纸面和并排参考间切换',tag:'⌘⇧↵',icon:'expand',run:()=>toggleFocus()},
+        {title:'沉浸刷对标（大图模式）',sub:'对照原文和真实读者评论',tag:'⌥',icon:'eye',run:immerse},
+        {title:'从正文一键拆出图文内页',sub:'自动按段落生成小红书 3:4 卡片',tag:'图文',icon:'spark',run:()=>openTool('graphics',true)},
+        {title:'智能整理段落节奏',sub:'拆分过长段落，更适合小红书阅读',tag:'排版',icon:'align',run:tidy},
+        {title:(shortView?'隐藏':'显示')+'小红书 3 行折叠线',sub:'检查前 3 行黄金钩子',tag:'写作',icon:'target',run:()=>{show('write');setShortView(!shortView);}},
+        {title:'打开素材画布',sub:'空间拖拽排大纲',tag:'画布',icon:'grid',run:()=>show('canvas')},
+        {title:'打开双视角预览与交付',sub:'详情页和发现页双列测眼缘',tag:'预览',icon:'phone',run:()=>show('preview')},
+        {title:'打开选题池',sub:'按读者原话和选题研究起稿',tag:'研究',icon:'stack',run:()=>go('pool')},
+        {title:'回发现找素材',sub:'选题研究与同行作品',tag:'研究',icon:'stack',run:()=>void navigate(discovery.to,{state:discovery.state})},
+        {title:'本篇素材',sub:'核对出处和素材用途',tag:'素材',icon:'book',run:()=>show('materials')},
+        {title:'历史稿件',sub:'切换运营稿、已发布作品与个人旧稿',tag:'历史',icon:'clock',run:()=>openShelf('history')},
+        {title:'写法库',sub:'查看和套用个人写法',tag:'积累',icon:'write',run:()=>openTool('methods')},
+      ]} />}
+    {immersive && <ImmersiveFeed library={library} onInsert={item => insert(item)} onClose={(inserted,held) => {
       setImmersive(false);
+      if (held) {library.rail.navigate('held');openShelf('reader');}
       if (inserted) return;
       requestAnimationFrame(() => {
         if (cursor.current) fields.current.get(cursor.current.id)?.focus({ preventScroll: true });
       });
     }} />}
-    {help && <WritingDialog title="快捷键与使用指南" onClose={() => setHelp(false)}>
-      <p>输入 / 挑下一段的走法，输入 @ 查个人积累。用 ↑ ↓ 选择，Tab 挂段旁，回车看出处，Esc 收起。</p>
-      <p>回车分段，Shift + 回车在段内换行。拖动参考中的句子到正文，会按落点保留出处。</p>
-      <p>轻按 ⌥ 刷对标，⌘ K 速搜，⌘ ⇧ 回车展开或收起参考。也可用 Ctrl 代替 ⌘。</p>
-      <p>写案自动保存，⌘ S 手动保存。交付时可下载图文包或另存运营稿件，不会自动发布。</p>
+    {help && <WritingDialog variant="v13" title="灵感 Intelligence V13 · 快捷键与小巧思" onClose={() => setHelp(false)}>
+      <div className={css.helpBody}>
+        <p>写作时默认收起参考。<b>配证据</b>可以给粗纲逐段挂出处。写完后点<b>发布前审稿</b>，核对承诺兑现、执行条件和关键信息。点左上角的版本名，可以并排比较同一题的三种写法。</p>
+        {[
+          ['/ 或 @','找原话或个人积累。↑ ↓ 选一条，Tab 挂出处，回车看原文'],
+          ['Esc','收起检索或预演，继续写作'],
+          ['⌘ K / Ctrl K','唤出全局指令与本地速搜（支持 ⇧↵ 直接插入）'],
+          ['⌥ / Alt','轻按进入沉浸刷对标，按住临时速览、松开回稿'],
+          ['⌥ ↑ ↓ / ⌥ ← →','分栏模式下快捷切换对标作品与翻页'],
+          ['⌘ J / Ctrl J','插入当前匹配素材，Tab 在【空位】间跳转'],
+          ['⌘ ⇧ ↵','进入 / 退出专注写作模式'],
+          ['双击画布空白','在画布新建灵感便签，支持一键按顺序拼入正文']
+        ].map(([keys,label])=><div key={keys}><kbd>{keys}</kbd><span>{label}</span></div>)}
+        <div><button className={css.small} onClick={()=>{setHelp(false);openLab();}}><StudioIcon name="grid"/>查看 V13 审稿盲测</button>
+          <button className={css.deliver} onClick={()=>setHelp(false)}>开始创作</button></div>
+        <small>按账号权限读取素材，在本机匹配。写案、手记和摘录随账号同步。图文排版和置顶备忘保存在本机。</small>
+      </div>
     </WritingDialog>}
     {sourceId && <SourceDetails material={doc.materials.find(item => item.id === sourceId)} source={sources.get(sourceId)} checking={editor.checking}
       pinned={draft.expression_pins?.some(pin => pin.material_id === sourceId)}
@@ -713,7 +841,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       pending={!editor.sourceFailed && !sources.has(sourceId) && doc.materials.some(material => material.id === sourceId)}
       domain={domain} plan={planId} onClose={() => setSourceId(null)} />}
     {replacement && <ReplaceMaterial plan={draft} material={replacement} close={() => setReplacement(null)} replace={replaceMaterial}/>}
-    {handoff && <HandoffDialog memberRef={memberRef} plan={draft} role={role} onClose={() => setHandoff(false)} onWrite={() => { setHandoff(false); addParagraph(); }} />}
+    {lab && <StudioLab library={library} onClose={()=>setLab(false)} />}
+    {handoff && <HandoffDialog mode={handoff} accountName={library.account?.name} memberRef={memberRef} plan={draft} role={role} onClose={() => setHandoff(null)} onWrite={() => { setHandoff(null); addParagraph(); }} />}
     {compare && editor.conflict && <WritingDialog title="比较写案版本" onClose={() => setCompare(false)}>
       <p>当前编辑 · {title}</p>
       <div className={styles.paper}>{readableParagraphs(draft).map(paragraph => <p key={paragraph.id}>{paragraph.text}</p>)}</div>
@@ -732,46 +861,4 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       </div>
     </WritingDialog>}
   </>;
-}
-
-function MaterialCard({ material, source, suggestion, pending, linked, supplemental, canAdd,
-  onWrite, onReplace, onChange, onSource, onHide, onRemove, onCompose }: {
-  material: Material; source?: Resolved; suggestion?: Suggestion; pending: string | undefined; linked: boolean; supplemental: boolean;
-  canAdd: boolean; onWrite: () => void; onReplace: () => void; onChange: (change: Partial<Material>) => void;
-  onSource: () => void; onHide: () => void; onRemove: () => void; onCompose: (active: boolean) => void;
-}) {
-  const available = source?.state === 'available';
-  const reference = material.usage === 'reference_only' || source?.expression_only;
-  const used = material.usage === 'adopted' || linked;
-  const title = available ? source.title || materialLabel(material) : pending ?? '来源暂不可用';
-  return <article className={styles.card} tabIndex={-1} data-writing-material={material.id} aria-label={title}>
-    <div className={styles.rowHeader}>
-      <span className={styles.status}>{reference ? '只作参考' : used ? '已采用' : supplemental ? '同篇补充' : '备选素材'} · {materialLabel(material)}</span>
-      <ActionButton size="compact" variant="quiet" onClick={onSource}>看出处</ActionButton>
-    </div>
-    <h3>{title}</h3>
-    {!available && !pending && <p className={styles.status}>关联内容已隐藏。</p>}
-    {available && !reference && source.text && <blockquote className={styles.quote}>{source.text}</blockquote>}
-    {available && source.editorial_use && <p>{source.editorial_use}</p>}
-    {available && source.limits && <p className={styles.status}>{displayLimits(source.limits)}</p>}
-    {suggestion?.mode === 'duplicate' && <p className={styles.status}>{suggestion.title}，可作为替换项比较。</p>}
-    {available && source.newer_expression_pin && <p className={styles.status}>有可核对的新修订。</p>}
-    <div className={styles.slot}>
-      <SelectField compact label="移到" value={material.slot ?? ''} options={reference ? referenceSlots : slots} onChange={value => onChange({ slot: value || null })} />
-    </div>
-    {available && <label className={styles.formField}>材料思路
-      <textarea rows={2} maxLength={2000} value={material.note ?? ''} onCompositionStart={() => onCompose(true)} onCompositionEnd={() => onCompose(false)}
-        placeholder="记下这张素材怎么用" onChange={event => onChange({ note: event.target.value })} />
-    </label>}
-    <div className={styles.actions}>
-      {available && !reference && <>
-        {!linked && <ActionButton size="compact" variant="quiet" aria-pressed={used}
-          onClick={() => onChange({ usage: used ? 'candidate' : 'adopted' })}>{used ? '放回备选' : '采用素材'}</ActionButton>}
-        <ActionButton size="compact" variant="outline" disabled={!canAdd} onClick={onWrite}>关联后写一段</ActionButton>
-      </>}
-      <ActionButton size="compact" variant="outline" disabled={!!pending} onClick={onReplace}>替换素材</ActionButton>
-      {!linked && <ActionButton size="compact" variant="quiet" onClick={onRemove}>移出这篇</ActionButton>}
-      <ActionButton size="compact" variant="quiet" onClick={onHide}>收起</ActionButton>
-    </div>
-  </article>;
 }

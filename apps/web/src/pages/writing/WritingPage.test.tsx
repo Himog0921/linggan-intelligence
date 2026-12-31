@@ -82,7 +82,7 @@ it('复用真实无限画布，键盘移动卡片并通过私有写案保存布�
   expect(first).toHaveStyle({ left: '240px', top: '108px' });
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({ document: expect.objectContaining({ layout: { [sourceA.id]: { x: 240, y: 108 } } }) })));
-  expect(await screen.findByText('已保存')).toBeVisible();
+  expect(await screen.findByText('已自动保存')).toBeVisible();
   expect(deskPositions).not.toHaveBeenCalled();
   expect(deskCardPositions).not.toHaveBeenCalled();
   expect(saveDeskCardPosition).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ it('替换选中素材后保留文字、解除旧出处并保存，撤销可恢�
   expect(modal.getByText(fromB.text!)).toBeVisible();
   fireEvent.click(modal.getByRole('button', { name: '保留文字并解除关联后替换' }));
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(persisted.document.paragraphs).toEqual([{ id: uuid(13), text: fromA.text, material_id: null }, plan.document.paragraphs[1]]);
   const replacement = persisted.document.materials.find(material => material.slot === 'opening')!;
   expect(replacement.source).toEqual(sourceB.source);
@@ -118,7 +118,7 @@ it('替换选中素材后保留文字、解除旧出处并保存，撤销可恢�
   expect(persisted.document.materials[1]).toEqual(sourceB);
   fireEvent.click(editor.getByRole('button', { name: '撤销' }));
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(persisted.document.paragraphs).toEqual(plan.document.paragraphs);
   expect(persisted.document.materials).toEqual(plan.document.materials);
 });
@@ -139,17 +139,17 @@ it('移出并保存后撤销会重新校验材料，完整保存批注', async (
   const note = '复核标记 · 只借开场';
   fireEvent.change(editor.getAllByRole('textbox', { name: '材料思路' })[1]!, { target: { value: note } });
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
 
   fireEvent.click(editor.getByRole('button', { name: '移出这篇' }));
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(persisted.sources.map(source => source.material_id)).toEqual([sourceA.id]);
 
   fireEvent.click(editor.getByRole('button', { name: '撤销' }));
   expect(editor.getByText('等待保存时核对来源')).toBeVisible();
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(persisted.document.materials.find(card => card.id === sourceB.id)?.note).toBe(note);
   expect(editor.getByDisplayValue(note)).toBeVisible();
 
@@ -275,7 +275,7 @@ it('回执丢失时先核对已写入的版本，不重复提交', async () => {
   fireEvent.change(editor.getByRole('textbox', { name: '写案标题' }), { target: { value: '已在服务器的新标题' } });
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
   fireEvent.click(await editor.findByRole('button', { name: '核实保存结果' }));
-  expect(await editor.findByText('已保存')).toBeVisible();
+  expect(await editor.findByText('已自动保存')).toBeVisible();
   expect(savePlan).toHaveBeenCalledTimes(1);
   expect(editor.getByRole('textbox', { name: '写案标题' })).toHaveValue('已在服务器的新标题');
 });
@@ -446,7 +446,7 @@ it('旧精确片段可核对，主动比较并替换新修订后才写入新绑�
   expect(savePlan).not.toHaveBeenCalled();
   fireEvent.click(replace.getByRole('button', { name: '确认替换' }));
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   const written = vi.mocked(savePlan).mock.calls[0]?.[0];
   const updated = written?.document.materials[0];
   expect(updated?.id).not.toBe(work.id);
@@ -508,7 +508,7 @@ it('失效精确绑定隐藏关联内容，保存另一段时提交原关联与�
   expect(editor.getByText('关联内容已隐藏。')).toBeVisible();
   fireEvent.change(editor.getByRole('textbox', { name: '第 2 段' }), { target: { value: '更新我自己的正文。' } });
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(vi.mocked(savePlan).mock.calls[0]?.[0]).toMatchObject({
     expression_pins: [pin], document: { paragraphs: [
       { material_id: work.id, text: '' }, { id: bodyId, text: '更新我自己的正文。' },
@@ -531,8 +531,8 @@ it('本机审稿按写案的当前标题和可见正文定位，不改素材关�
   const loads = vi.mocked(getPlan).mock.calls.length;
   fireEvent.click(trigger);
   const review = within(editor.getByRole('region', { name: '发布前审稿' }));
-  expect(editor.getByText(/素材批注和画布不参与审稿/)).toBeVisible();
-  expect(review.getByText(/不含封面、内页和图片/)).toBeVisible();
+  expect(review.getByText(/仅核对可编辑文字/)).toBeVisible();
+  expect(review.getByText(/2 段正文 · 1 处标题与图文/)).toBeVisible();
   const promise = within(review.getByRole('article', { name: '承诺兑现' }));
   const condition = within(review.getByRole('article', { name: '执行条件' }));
   expect(condition.getByText('第 2 段')).toBeVisible();
@@ -548,7 +548,7 @@ it('本机审稿按写案的当前标题和可见正文定位，不改素材关�
   expect(getPlan).toHaveBeenCalledTimes(loads);
   expect(savePlan).not.toHaveBeenCalled();
   fireEvent.click(editor.getByRole('button', { name: '保存' }));
-  await editor.findByText('已保存');
+  await editor.findByText('已自动保存');
   expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({
     title: '出门前核对三件事', document: {
       ...plan.document, paragraphs: [plan.document.paragraphs[0], { id: bodyId, text: '家长下班晚时，孩子自己先核对。', material_id: null }],
@@ -596,7 +596,10 @@ it('选区只允许收下自写内容，挂有原话的段落保留来源', asyn
 
 it('应用写法后离开纸面，交付不含写法提示', async () => {
   open();
-  fireEvent.click(await screen.findByRole('button',{name:'写法'}));
+  fireEvent.keyDown(await screen.findByRole('textbox',{name:'写案标题'}),{key:'k',metaKey:true});
+  const commands=within(await screen.findByRole('dialog',{name:'全局指令与语义搜索'}));
+  fireEvent.click(commands.getByRole('button',{name:'快捷指令'}));
+  fireEvent.click(commands.getByRole('button',{name:/写法库/}));
   fireEvent.click(await screen.findByRole('button',{name:'用于本篇'}));
   await screen.findByRole('button',{name:'收起写法提示'});
   expect(changeWritingAssets).toHaveBeenCalledWith(domain,'put',[expect.objectContaining({kind:'guide',key:planId})]);
@@ -637,16 +640,56 @@ it('没有手排布局时展示分段画布，各列的取材入口记住目标�
   expect(savePlan).not.toHaveBeenCalled();
 });
 
-it('纸面一键拆图直接打开第一张内页，再次拆图先确认替换', async () => {
+it('专注写作中一键拆图不离开纸面，内页可编辑，再次拆图先确认替换', async () => {
   open();
   fireEvent.click(await screen.findByRole('button', { name: '一键拆图' }));
+  expect(screen.queryByRole('complementary',{name:'写作参考'})).not.toBeInTheDocument();
+  expect(screen.getByText(/已从正文自动拆出/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'图文'}));
+  fireEvent.click(screen.getByRole('button',{name:'内页 1'}));
   expect(screen.getByLabelText('内页正文')).toBeVisible();
   fireEvent.change(screen.getByLabelText('内页正文'), { target: { value: '手动调整的内页' } });
-  fireEvent.click(screen.getByRole('button', { name: '← 回到写作' }));
+  fireEvent.click(screen.getByRole('button', { name: /专注$/ }));
   fireEvent.click(screen.getByRole('button', { name: '一键拆图' }));
   const modal = within(screen.getByRole('dialog', { name: '重新拆出图文内页' }));
   fireEvent.click(modal.getByRole('button', { name: '关闭' }));
   fireEvent.click(screen.getByRole('button', { name: '内页 1' }));
   expect(screen.getByLabelText('内页正文')).toHaveValue('手动调整的内页');
   expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('空白稿可直接落笔，聚焦白纸和取消行内命令都不创建空段',async()=>{
+  vi.mocked(getPlan).mockResolvedValue({...plan,document:{...plan.document,paragraphs:[]}});
+  open();
+  const input=await screen.findByRole('textbox',{name:'第 1 段'});
+  input.focus();
+  fireEvent.change(input,{target:{value:'/',selectionStart:1}});
+  expect(screen.getByRole('listbox')).toBeVisible();
+  fireEvent.keyDown(input,{key:'Escape'});
+  expect(input).toHaveValue('');
+  expect(savePlan).not.toHaveBeenCalled();
+  fireEvent.change(input,{target:{value:'从第一句话开始'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  await waitFor(()=>expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({document:expect.objectContaining({
+    paragraphs:[expect.objectContaining({text:'从第一句话开始',material_id:null})],
+  })})));
+});
+
+it('显式列项与口语步骤分开核对，原句可在审稿侧栏略过、恢复、就地修改并复查',async()=>{
+  vi.mocked(getPlan).mockResolvedValue({...plan,title:'出门前核对三步',document:{...plan.document,paragraphs:[
+    {id:bodyId,material_id:null,text:'先看作业单，再把纸翻到背面，最后装进书包。'},
+  ]}});
+  open();
+  fireEvent.click(await screen.findByRole('button',{name:'发布前审稿'}));
+  const review=within(screen.getByRole('region',{name:'发布前审稿'}));
+  fireEvent.click(review.getByRole('button',{name:'略过'}));
+  expect(review.getByText('待核对 0')).toBeVisible();
+  fireEvent.click(review.getByRole('button',{name:'已略过 · 恢复'}));
+  fireEvent.click(review.getByRole('button',{name:'就地修改'}));
+  const dialog=within(screen.getByRole('dialog',{name:'标题 · 承诺兑现'}));
+  expect(savePlan).not.toHaveBeenCalled();
+  fireEvent.change(dialog.getByRole('textbox'),{target:{value:'出门前这样核对'}});
+  fireEvent.click(dialog.getByRole('button',{name:'应用并复查'}));
+  expect(review.getByText('暂未发现明确缺口')).toBeVisible();
+  expect(screen.getByRole('textbox',{name:'写案标题'})).toHaveValue('出门前这样核对');
 });

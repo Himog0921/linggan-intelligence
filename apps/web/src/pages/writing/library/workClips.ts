@@ -38,7 +38,7 @@ export function selectedClip(note: Detail, lines: LibraryItem[], article: HTMLEl
     const before = document.createRange();
     before.selectNodeContents(nodes[index]!);
     before.setEnd(node, position);
-    return lines.slice(0, index).reduce((n, line) => n + line.text.length + 1, 0) + before.toString().length;
+    return Number(nodes[index]!.getAttribute('data-work-line')) + before.toString().length;
   }
   const start = offset(range.startContainer, range.startOffset);
   const end = offset(range.endContainer, range.endOffset);

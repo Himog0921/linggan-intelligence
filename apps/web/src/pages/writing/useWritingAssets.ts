@@ -16,22 +16,23 @@ export function useWritingAssets(member?: string, domain?: string) {
   });
   const mutation = useMutation({
     mutationKey: queryKey,
-    mutationFn: async (command: { action:'put' | 'remove'; item:Asset | AssetKey }) => {
+    mutationFn: async (command: { action:'put' | 'remove'; items:(Asset | AssetKey)[] }) => {
       await client.cancelQueries({queryKey});
-      return changeWritingAssets(domain!,command.action,[command.item]);
+      return changeWritingAssets(domain!,command.action,command.items);
     },
     onSuccess: items => client.setQueryData(queryKey,{items,importFailed:!!query.data?.importFailed}),
   });
   const busy = useIsMutating({mutationKey:queryKey}) > 0;
-  async function save(action: 'put' | 'remove', item: Asset | AssetKey) {
+  async function save(action: 'put' | 'remove', items: (Asset | AssetKey)[]) {
     if (!enabled || busy || query.isPending) return false;
-    try { await mutation.mutateAsync({action,item}); return true; }
+    try { await mutation.mutateAsync({action,items}); return true; }
     catch { return false; }
   }
   return {
     items:query.data?.items ?? [], isPending: enabled && query.isPending, error:query.isError, busy,
     importFailed:!!query.data?.importFailed, retry:() => { void query.refetch(); },
-    put:(item:Asset) => save('put',item),
-    remove:(kind:Asset['kind'],key:string) => save('remove',{kind,key}),
+    put:(item:Asset) => save('put',[item]),
+    putMany:(items:Asset[]) => save('put',items),
+    remove:(kind:Asset['kind'],key:string) => save('remove',[{kind,key}]),
   };
 }

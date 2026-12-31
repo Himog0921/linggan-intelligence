@@ -34,7 +34,7 @@ const readPage = (items: ReaderMaterial[]) => ({ items, next: null, coverage: nu
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 
-function open(mode: 'feed' | 'search' = 'search', owner?: string) {
+function open(mode: 'reader' | 'feed' | 'search' = 'search', owner?: string) {
   const actions = { onInsert: vi.fn(), onAttach: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
   function Harness() {
     const library = useLibrary(draft, true, owner);
@@ -248,4 +248,97 @@ it('运营稿的对标及原评只供浏览摘藏，不能直接写进正文或�
   click('评论库');
   expect(screen.getByText('周一没有带课本。')).toBeVisible();
   expect(screen.queryByRole('button', { name: /插入|挂到本段|加入画布/ })).toBeNull();
+});
+
+it('评论库随文跟随、锁定阶段、略过恢复与原评溯源，翻页按原作品及领域取数', async () => {
+  vi.mocked(readMaterialPage).mockImplementation(async (scope, filters) => {
+    if (scope.profile) return readPage([{ ...reader, ref: 'second', quotes: [{ ...reader.quotes[0]!, text: '你有什么办法吗？' }] }]);
+    return readPage(filters.bookmarked ? [] : [reader]);
+  });
+  const actions = open('reader', 'member');
+  await screen.findByText('周一没有带课本。');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(button('随文')).toHaveAttribute('aria-pressed','true');
+  click('跟随光标');
+  expect(button('已锁段')).toHaveAttribute('aria-pressed','true');
+  fireEvent.change(screen.getByRole('combobox', {name:'写作阶段'}), {target:{value:'结尾'}});
+  click('本篇略过此评论');
+  expect(screen.queryByText('周一没有带课本。')).toBeNull();
+  click('恢复 1');
+  click('学期记录');
+  click('继续看同作品评论');
+  expect(await within(screen.getByRole('region',{name:'评论溯源'})).findByText('你有什么办法吗？')).toBeVisible();
+  expect(readMaterialPage).toHaveBeenCalledWith({domain:'domain',profile:'profile'},expect.anything(),null,expect.any(AbortSignal));
+  click('返回');
+  click('追问');
+  click('插入');
+  expect(actions.onInsert).toHaveBeenCalledWith(expect.objectContaining({id:'reader_quote:second:version:quotation'}));
+  expect(actions.onPick).not.toHaveBeenCalled();
+});
+
+it('批量积累提交到当前账号，插入时不带分类、使用时机和出处', async () => {
+  const actions = open('reader','member');
+  click('记一条语料或句式');
+  fireEvent.change(screen.getByLabelText('积累内容'),{target:{value:'周一把书包打开。\n翻到课本最后一页。'}});
+  fireEvent.change(screen.getByLabelText('使用时机'),{target:{value:'写作开头'}});
+  fireEvent.change(screen.getByLabelText('素材出处'),{target:{value:'一线采访'}});
+  fireEvent.click(screen.getByRole('checkbox'));
+  await waitFor(() => expect(button('保存积累')).toBeEnabled());
+  click('保存积累');
+  const row = (await screen.findByText('翻到课本最后一页。')).closest('article')!;
+  expect(screen.getByText('周一把书包打开。')).toBeVisible();
+  expect(changeWritingAssets).toHaveBeenCalledWith('domain','put', [expect.objectContaining({kind:'note'}), expect.objectContaining({kind:'note'})]);
+  expect(within(row).getByText('写作开头')).toBeVisible();
+  fireEvent.click(within(row).getByRole('button',{name:'插入'}));
+  expect(actions.onInsert).toHaveBeenCalledWith(expect.objectContaining({text:'翻到课本最后一页。',title:'一线采访',label:'原话'}));
+});
+
+it('单图作品翻页使用标明来源的真实正文重排与原评论，保留句子原作位置', async () => {
+  const note = {ref:'profile',title:'观察',evaluation:'rev',domain:'domain',workSummary:{allowedUse:'content'},
+    body:'反复检查。这个例子只是每天的一种情况，我们每天都会查看时间表。'.repeat(4),
+    images:['一'], author:'作者',likes:null,saves:null,comments:null} as unknown as Detail;
+  vi.mocked(page).mockResolvedValue({ notes: [note], next: null, asOf: null, building: false, progress: null });
+  vi.mocked(detail).mockResolvedValue(note);
+  const actions = open('feed','member');
+  await screen.findByAltText('观察 · 第 1 张');
+  click('下一张');
+  expect(screen.getByText('正文重排 · 非原图')).toBeVisible();
+  click('上一张');
+  click('上一张');
+  expect(screen.getByText('评论摘选 · 非原图')).toBeVisible();
+  click('下一张');
+  const row = screen.getAllByText('反复检查。')[0]!.parentElement!;
+  fireEvent.click(within(row).getByRole('button',{name:'插入正文'}));
+  expect(actions.onInsert).toHaveBeenCalledWith(expect.objectContaining({text:'反复检查。',id:'work:profile:rev:3.8'}));
+});
+
+it('V13 的本篇和积累分开保存，移出本篇不移除收藏，切预览再回来保留当前标签', async () => {
+  const drop = vi.fn();
+  vi.mocked(page).mockResolvedValue({ notes: [], next: null, asOf: null, building: false, progress: null });
+  const saved = {...reader, bookmarked:true};
+  vi.mocked(readMaterialPage).mockResolvedValue(readPage([saved]));
+  const entry = {id:'linked',usage:'candidate' as const,source:{kind:'reader_quote' as const,
+    material_ref:'material',revision_ref:'version',evidence_ref:'quotation'}};
+  const plan = {...draft,document:{...draft.document,materials:[entry]},sources:[{material_id:'linked',state:'available' as const,
+    title:'学期记录',text:'周一没有带课本。',context:null,profile_ref:'profile'}]};
+  function Harness({show}: {show:boolean}) {
+    const library = useLibrary(plan,true,'member');
+    return show ? <WritingLibrary library={library} onInsert={vi.fn()} onAttach={vi.fn()} onCommand={vi.fn()}
+      onClose={vi.fn()} onDropHeld={drop} adopted={new Set()}/> : null;
+  }
+  const client = new QueryClient();
+  const mount = (show:boolean) => <QueryClientProvider client={client}><Harness show={show}/></QueryClientProvider>;
+  const view = render(mount(true));
+  click('本篇');
+  click('移出本篇，保留积累');
+  expect(drop).toHaveBeenCalledWith(entry);
+  expect(bookmarkMaterial).not.toHaveBeenCalled();
+  click('积累');
+  expect(await screen.findByRole('article')).toHaveTextContent('周一没有带课本。');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  view.rerender(mount(false));
+  view.rerender(mount(true));
+  expect(button('积累')).toHaveAttribute('aria-pressed','true');
+  click('更多积累筛选');
+  expect(screen.getByRole('searchbox')).toBeVisible();
 });

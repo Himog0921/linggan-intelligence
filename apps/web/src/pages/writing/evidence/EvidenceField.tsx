@@ -1,10 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from 'react';
+import { StudioIcon } from '../StudioIcon';
+import { Quote } from './SourceCard';
 import { createPortal } from 'react-dom';
 import type { Paragraph } from '../api';
-import { mirrorType } from '../draftFlow';
 import { useEvidence } from './context';
-import { commands, parseCommand, rankEvidence } from './model';
+import { parseCommand, rankEvidence } from './model';
 import styles from './Evidence.module.css';
+
+const commands = ['下一段','现场','反例','边界','追问','做法','数字','相似','积累'] as const;
 
 type Props = Omit<ComponentPropsWithRef<'textarea'>, 'value' | 'onChange' | 'onCompositionStart' | 'onCompositionEnd'> & {
   paragraph: Paragraph;
@@ -19,35 +22,37 @@ type Search = NonNullable<ReturnType<typeof parseCommand>> & {
 };
 
 // Mirror only the text before the trigger to anchor the choices to a wrapped line.
-function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number) {
+function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number, preceding: HTMLTextAreaElement[]) {
   const rect = field.getBoundingClientRect();
   const style = getComputedStyle(field);
   const mirror = document.createElement('div');
   Object.assign(mirror.style, {
     position: 'fixed', visibility: 'hidden', top: '0', left: '0', whiteSpace: 'pre-wrap', boxSizing: 'border-box',
     overflowWrap: 'break-word', width: field.clientWidth + 'px', padding: style.padding,
-    ...mirrorType(style),
+    // V13 mirrors the computed font shorthand. With variable numerals the
+    // shorthand can be empty, in which case its mirror inherits the studio font.
+    fontFamily:style.fontFamily, fontVariantNumeric:style.fontVariantNumeric,
+    fontWeight:style.fontWeight,
+    fontSize:style.font ? style.fontSize : getComputedStyle(menu).fontSize,
+    lineHeight:style.lineHeight,letterSpacing:style.letterSpacing,
   });
-  mirror.textContent = field.value.slice(0, start);
+  // V13 measures one continuous textbox, including the blank lines between paragraphs.
+  mirror.textContent = [...preceding.map(p => p.value), field.value.slice(0, start)].join('\n\n');
   const cursor = document.createElement('span');
   cursor.textContent = '\u200b';
   mirror.append(cursor);
   document.body.append(mirror);
   const x = rect.left + cursor.offsetLeft;
-  const y = rect.top + cursor.offsetTop - field.scrollTop;
-  const below = y + cursor.offsetHeight + 8;
+  const y = (preceding[0]?.getBoundingClientRect().top ?? rect.top) + cursor.offsetTop - field.scrollTop;
   mirror.remove();
-  const aboveSpace = y - 16;
-  const belowSpace = window.innerHeight - below - 16;
-  const above = menu.scrollHeight > belowSpace && aboveSpace > belowSpace;
-  menu.style.maxHeight = Math.min(window.innerHeight * .65, Math.max(120, above ? aboveSpace : belowSpace)) + 'px';
-  const top = above ? y - menu.offsetHeight - 8 : below;
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
-  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  const height = menu.offsetHeight;
+  const top = y + height + 44 > window.innerHeight && y > height ? y - height - 8 : y + 34;
+  menu.style.top = Math.max(8,Math.min(top,window.innerHeight-height-12))+'px';
+  menu.style.left = Math.max(12,Math.min(x-5,window.innerWidth-menu.offsetWidth-12))+'px';
 }
 
 export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, onKeyDown, ref, ...props }: Props) {
-  const { library, draft, paragraphs, attach, inspect, focus, fields, onRequestLibrary } = useEvidence();
+  const { docked, library, draft, paragraphs, attach, inspect, focus, fields, onRequestLibrary } = useEvidence();
   const [pending, setPending] = useState<Search | null>(null);
   const [composing, setComposing] = useState(false);
   const menu = useRef<HTMLElement>(null);
@@ -79,7 +84,9 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
     }
     const target = menu.current;
     if (!open || !target) return;
-    const position = () => place(field, target, open.start);
+    const preceding = docked ? paragraphs.slice(0, Math.max(0, paragraphs.findIndex(p => p.id === paragraph.id)))
+      .map(p => fields.current.get(p.id)).filter((p): p is HTMLTextAreaElement => !!p) : [];
+    const position = () => place(field, target, open.start, preceding);
     position();
     window.addEventListener('resize', position);
     document.addEventListener('scroll', position, true);
@@ -87,7 +94,7 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
       window.removeEventListener('resize', position);
       document.removeEventListener('scroll', position, true);
     };
-  }, [open, fields, paragraph.id, count, loading, error, first]);
+  }, [open, fields, paragraph.id, count, loading, error, first, docked, paragraphs, selected]);
 
   function change(value: string, end: number, plain = false) {
     const command = !plain && parseCommand(value, end);
@@ -169,8 +176,8 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
     {open && createPortal(<section ref={menu} className={styles.popover} aria-label="行内找素材"
       onMouseDown={event => event.preventDefault()}>
       <div className={styles.head}>
-        <strong>{open.menu ? '想找什么？' : open.command === '下一段' ? '下一段 · 随文推进' : open.command}</strong>
-        <button type="button" className={styles.control} tabIndex={-1} onClick={cancel}>关闭</button>
+        <strong>{open.menu ? '想找什么？' : open.command+' · '+(loading ? '本机检索中…' : Math.min(3,rows.length-first)+' 条')}</strong>
+        <button type="button" className={styles.control} tabIndex={-1} aria-label="关闭" onClick={cancel}><StudioIcon name="x"/></button>
       </div>
       <div id={list} role="listbox" aria-label={open.menu ? '检索方式' : '候选素材'} className={open.menu ? styles.commands : styles.results}>
         {open.menu ? commands.map((label, i) => <button type="button" key={label} role="option" tabIndex={-1}
@@ -179,12 +186,13 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
         </button>) : rows.slice(first, first + 3).map((row, i) => <button type="button" key={row.id} role="option" tabIndex={-1}
           id={list + '-' + (first + i)} aria-selected={selected === first + i} aria-posinset={first + i + 1} aria-setsize={rows.length}
           onClick={() => pick(first + i)}>
-          <small>{row.label} · {row.title}</small><span>{row.text}</span>
+          <small>{row.label} · {row.title.length>29 ? row.title.slice(0,29)+'…' : row.title}</small>
+          <span>{docked ? <Quote text={row.text.length>66 ? row.text.slice(0,66)+'…' : row.text}/> : row.text}</span>
         </button>)}
       </div>
       {!open.menu && !rows.length && <p role="status">{loading ? '正在读取素材…' : error ||
         (personal ? '没有匹配的材料，试试其他关键词。' : '没有贴合的原话，试试 /相似 加关键词。')}</p>}
-      <small>{rows.length > 3 && `${selected + 1}/${rows.length} · `}↑ ↓ 选择 {open.menu ? 'Tab 或回车进入' : 'Tab 挂到段旁 回车看出处'} Esc 关闭</small>
+      <small>{rows.length > 3 && `${selected + 1}/${rows.length} · `}↑ ↓ 选择&emsp;Tab {open.menu ? '进入' : '挂到段旁'}&emsp;↵ {open.menu ? '进入' : '看出处'}&emsp;Esc 关闭</small>
     </section>, document.body)}
   </>;
 }

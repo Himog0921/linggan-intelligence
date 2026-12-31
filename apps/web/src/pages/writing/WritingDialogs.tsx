@@ -1,4 +1,8 @@
 import { rememberHandoff } from './handoffHistory';
+import { HubReceipt } from './HubRecords';
+import { count, readDeck } from './editions/graphics';
+import { StudioIcon } from './StudioIcon';
+import edition from './editions/Editions.module.css';
 import { SourceJudgment } from './SourceJudgment';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -13,26 +17,31 @@ import { useDiscoveryReturn } from '../insights/discoveryReturn';
 import { displayLimits, hasStatus, writingError } from './presentation';
 import styles from './Writing.module.css';
 
-export function WritingDialog({ title, onClose, busy = false, children }: {
-  title: string; onClose: () => void; busy?: boolean; children: ReactNode;
+export function WritingDialog({ title, onClose, busy = false, variant, docked, children }: {
+  title: string; onClose: () => void; variant?: 'v13' | 'versions' | 'revise'; docked?: boolean; busy?: boolean; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     const trigger = document.activeElement;
     dialog?.showModal();
+    if(variant==='revise') dialog?.querySelector('textarea')?.focus();
     return () => {
       dialog?.close();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, []);
-  return <dialog ref={ref} className={styles.dialog} aria-label={title} onCancel={event => {
+  }, [variant]);
+  if (docked) return <section className={styles.docked} role="dialog" aria-label={title}>
+    <header><strong>{title}</strong><button className={styles.dismiss} onClick={onClose} aria-label="收起面板">×</button></header>
+    <div className={styles.dialogBody}>{children}</div>
+  </section>;
+  return <dialog ref={ref} className={styles.dialog} data-variant={variant} onClick={e => { if (variant && !busy && e.target === e.currentTarget) { const box = e.currentTarget.getBoundingClientRect(); if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) onClose(); } }} aria-label={title} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
   }}>
     <div className={styles.rowHeader}>
       <h2>{title}</h2>
-      <ActionButton variant="quiet" disabled={busy} onClick={onClose}>关闭</ActionButton>
+      {variant ? <button className={styles.dismiss} disabled={busy} aria-label="关闭" onClick={onClose}>×</button> : <ActionButton variant="quiet" disabled={busy} onClick={onClose}>关闭</ActionButton>}
     </div>
     <div className={styles.dialogBody}>{children}</div>
   </dialog>;
@@ -87,7 +96,10 @@ export function SourceDetails({ material, source, checking, pending, domain, pla
   </WritingDialog>;
 }
 
-export function HandoffDialog({ plan, role, memberRef, onClose, onWrite }: { memberRef: string; plan: Plan; role: string; onClose: () => void; onWrite: () => void }) {
+export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, accountName }: {
+  memberRef: string; plan: Plan; role: string; onClose: () => void; onWrite: () => void;
+  mode?: 'copy' | 'delivery'; accountName?: string;
+}) {
   const { state } = useLocation();
   const [title, setTitle] = useState(plan.title);
   const [include, setInclude] = useState(false);
@@ -115,6 +127,27 @@ export function HandoffDialog({ plan, role, memberRef, onClose, onWrite }: { mem
       setMessage(rejected ? writingError(cause) : '成稿的建立结果尚未确认。请沿用原请求重试。');
     } finally { setBusy(false); }
   };
+  if (mode === 'delivery') {
+    if (work) return <HubReceipt current={plan} receipt={{ plan: plan.plan_ref, revision: plan.revision, work }}
+      close={onClose} accountName={accountName} done titleOnly={!include} notice={message} />;
+    return <WritingDialog variant="v13" title="确认本次交付" busy={busy || !!command.current} onClose={onClose}>
+      <h2>{title}</h2>
+      <p>{accountName}&emsp;·&emsp;{count(authored.map(p => p.text).join(''))} 字&emsp;·&emsp;{1 + readDeck(plan).pages.length} 张图</p>
+      <p>交付会建立运营稿件并保留原稿回链。图文包可在交付后下载，不会自动发布。</p>
+      <label className={edition.include}>
+        <input type="checkbox" checked={include} disabled={busy || !!command.current} onChange={event => setInclude(event.target.checked)} />
+        带入自写正文
+        <small>{include ? '素材和原话留在个人写案' : '当前只将标题写入运营稿件'}</small>
+      </label>
+      {message && <InlineNotice tone="error">{message}</InlineNotice>}
+      <div className={edition.end}>
+        <button className={edition.btn} disabled={busy || !!command.current} onClick={onClose}>继续核对</button>
+        <button className={edition.primary} disabled={busy || !title.trim()} onClick={() => void submit()}>
+          {busy ? '正在建立' : command.current ? '沿用原请求重试' : '生成交付记录'}<StudioIcon name="arrow" />
+        </button>
+      </div>
+    </WritingDialog>;
+  }
   return <WritingDialog title="另存成稿" busy={busy || !!command.current} onClose={onClose}>
     {work ? <>
       <p role="status">已建立运营稿件。</p>

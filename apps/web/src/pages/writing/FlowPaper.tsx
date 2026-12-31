@@ -7,7 +7,8 @@ import { dropOffset, splitLines, type Cursor } from './draftFlow';
 import { readableParagraphs, slotLabel } from './presentation';
 import css from './Studio.module.css';
 
-export function FlowPaper({ draft, cursor, onActive, onEdit, onCompose, onInsert, onSource, onRemove, onMove, onNotice, onCollect, checking }: {
+export function FlowPaper({ active, draft, cursor, onActive, onEdit, onCompose, onInsert, onSource, onRemove, onMove, onNotice, onCollect, checking }: {
+  active?: string;
   draft: Plan;
   cursor: RefObject<Cursor | undefined>;
   onActive: (id: string) => void;
@@ -23,7 +24,10 @@ export function FlowPaper({ draft, cursor, onActive, onEdit, onCompose, onInsert
 }) {
   const [selection, setSelection] = useState<{ id: string; text: string }>();
   const { fields, library, unlink } = useEvidence();
-  const { paragraphs, materials } = draft.document;
+  // The first field is editable before the first keystroke without saving a placeholder.
+  const [empty] = useState<Paragraph>(()=>({id:crypto.randomUUID(),text:'',material_id:null}));
+  const { materials } = draft.document;
+  const paragraphs = draft.document.paragraphs.length ? draft.document.paragraphs : [empty];
   const readable = new Set(readableParagraphs(draft));
   useLayoutEffect(() => {
     if (window.CSS?.supports?.('field-sizing', 'content')) return;
@@ -36,7 +40,7 @@ export function FlowPaper({ draft, cursor, onActive, onEdit, onCompose, onInsert
     resize();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
-  }, [fields, paragraphs]);
+  }, [fields, draft.document.paragraphs]);
 
   function focus(id: string, offset: number) {
     requestAnimationFrame(() => {
@@ -73,8 +77,8 @@ export function FlowPaper({ draft, cursor, onActive, onEdit, onCompose, onInsert
       onActive(p.id);
       cursor.current = { id: p.id, start: field.selectionStart, end: field.selectionEnd };
     };
-    return <article key={p.id} className={css.paragraph}>
-      <div className={css.tools}>
+    return <article key={p.id} data-current={active===p.id && !!p.text} className={css.paragraph}>
+      {p!==empty && <div className={css.tools}>
         <button type="button" aria-label={`第 ${index + 1} 段操作`}>⋮</button>
         <div>
           <ActionButton size="compact" variant="quiet" disabled={!index} aria-label={`上移第 ${index + 1} 段`} onClick={() => onMove(p.id, -1)}>上移</ActionButton>
@@ -82,13 +86,13 @@ export function FlowPaper({ draft, cursor, onActive, onEdit, onCompose, onInsert
           {!p.material_id && onCollect && !!p.text.trim() && <ActionButton size="compact" variant="quiet" onClick={() => onCollect(p.text)}>存整段</ActionButton>}
           <ActionButton size="compact" variant="quiet" onClick={() => onRemove(p)}>{material ? '放回备选' : '移除此段'}</ActionButton>
         </div>
-      </div>
+      </div>}
       {selection?.id === p.id && onCollect && <button className={css.collect} type="button"
         onMouseDown={e => e.preventDefault()} onClick={() => { onCollect(selection.text); setSelection(undefined); }}>存到积累</button>}
       {material && <button className={css.from} onClick={() => onSource(material)}>看出处</button>}
-      {!readable.has(p) ? <p>{checking ? '正在核对关联来源…' : '关联内容已隐藏。'}</p> :
+      {p!==empty && !readable.has(p) ? <p>{checking ? '正在核对关联来源…' : '关联内容已隐藏。'}</p> :
         <EvidenceField id={'writing-paragraph-' + p.id} paragraph={p} aria-label={label} rows={1}
-          placeholder={index === 0 ? '写下第一句话，输入 / 找原声，@ 找积累…' : '继续写…'}
+          placeholder={index === 0 ? '从这里开始写。输入 / 找原话，@ 找积累。' : '继续写…'}
           maxLength={20000} onCompose={onCompose} className={css.prose}
           onBlur={() => setSelection(undefined)}
           onSelect={event => remember(event.currentTarget)} onFocus={event => remember(event.currentTarget)}

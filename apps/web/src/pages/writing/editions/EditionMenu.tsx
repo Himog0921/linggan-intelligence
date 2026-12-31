@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActionButton } from '../../../shared/ActionButton';
+import { StudioIcon as Icon } from '../StudioIcon';
 import { getPlan, writingUrl, type Plan } from '../api';
 import { ForkWritingAction } from '../ForkWritingAction';
 import { hasStatus, readableParagraphs, writingError } from '../presentation';
 import { WritingDialog } from '../WritingDialogs';
-import { angles, choices, createEdition, editions, label, remember, type Edition, type EditorProps } from './editions';
-import { artwork, initDeck, readDeck } from './graphics';
+import { angles, choices, createEdition, editions, key, label, readLocal, remember, type Edition, type EditorProps } from './editions';
+import { studioArtwork, initDeck, readDeck } from './graphics';
 import { Preview } from './Preview';
 import styles from './Editions.module.css';
 
-type Props = EditorProps & { onCreated: (href: string) => void };
+type Props = EditorProps & { accountName?: string; onCreated: (href: string) => void };
 type Loaded = { plan: Plan } | { error: string };
 
 export function EditionMenu(props: Props) {
@@ -17,14 +17,14 @@ export function EditionMenu(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const current = editions(props.plan).find(row => row.id === props.plan.plan_ref)?.kind ?? 'original';
   return <>
-    <ActionButton ref={trigger} size="compact" variant="soft" aria-expanded={compare} aria-label={label(current) + ' · 同题版本'}
-      onClick={() => setCompare(true)}>{label(current)} <span aria-hidden>⌄</span></ActionButton>
+    <button ref={trigger} className={styles.version} title="同题版本与共享材料" aria-expanded={compare} aria-label={label(current) + ' · 同题版本'}
+      onClick={() => setCompare(true)}>{label(current)} <Icon name="right" size={12} /></button>
     {compare && <Comparison {...props} onClose={() => { setCompare(false); trigger.current?.focus(); }} />}
   </>;
 }
 
 type Request = { id: string; kind: 'copy' | keyof typeof angles; retry?: boolean };
-async function write(plan: Plan, item: Request) {
+async function write(plan: Plan, item: Request, omitted: string[]) {
   if (item.retry) {
     try {
       const existing = await getPlan(item.id);
@@ -34,11 +34,14 @@ async function write(plan: Plan, item: Request) {
       if (!hasStatus(error, 404)) throw error;
     }
   }
-  return createEdition(plan, item.kind, item.id);
+  return createEdition(plan, item.kind, item.id, omitted);
 }
 
-function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClose: () => void }) {
+function Comparison({ plan, save, recheck, onCreated, onClose, accountName }: Props & { onClose: () => void }) {
+  const [shared, setShared] = useState(false);
   const [group, setGroup] = useState(() => editions(plan));
+  const sharingKey = key({ ...plan, plan_ref: group[0]!.id }, 'omitted-materials');
+  const [omitted, setOmitted] = useState(() => readLocal<string[]>(sharingKey, []));
   const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -71,7 +74,7 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
       if (!await save()) { setMessage('请先完成当前写案的保存。'); return; }
       const latest = await recheck();
       if (!latest) { setMessage('未能核对来源，请重试。'); return; }
-      const results = await Promise.allSettled(requests.map(item => write(latest, item)));
+      const results = await Promise.allSettled(requests.map(item => write(latest, item, omitted)));
       const failed: Request[] = [];
       const notices: string[] = [];
       results.forEach((result, index) => {
@@ -102,29 +105,56 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
   });
   const starts = documents.flatMap(({ lines }) => lines?.[0] ? [lines[0]] : []);
   const disabled = busy || retry.length > 0;
-  return <WritingDialog title="一题多稿" busy={busy} onClose={onClose}>
+  const materials = plan.sources.filter(row => row.state === 'available');
+  const sharedCount = materials.filter(row => !omitted.includes(row.material_id)).length;
+  const topic = documents[0]?.other?.document.materials.some(m=>m.source.kind==='selection_fragment') ? documents[0].other.title || '同题写案' : '自拟选题';
+  if (shared) return <WritingDialog variant="versions" title={'本题材料 · ' + topic} onClose={onClose}>
     <div className={styles.comparison}>
-      <div className={styles.row}>
-        <h3>{documents[0]?.other?.title || '同题写案'}</h3>
-        <details><summary>本篇可带入素材 · {plan.sources.filter(s => s.state === 'available').length}</summary>
-          {plan.sources.filter(s => s.state === 'available').map(s => <p key={s.material_id}>{s.title || '已核对来源'}</p>)}
-        </details>
+      <div className={styles.between}>
+        <small>题内共享 {sharedCount} 条，其他为本篇候选</small>
+        <button className={styles.minor} onClick={() => setShared(false)}>版本比较</button>
+      </div>
+      <p className={styles.hint}>新切口会带上共享的材料。已有稿件和完整副本保留各自的来源。共享选择仅保存在本机。</p>
+      {materials.length ? materials.map(row => {
+        const id = row.material_id;
+        const selected = !omitted.includes(id);
+        return <div className={styles.quote} key={id}>
+          <div className={styles.between}>
+            <b>{row.title || '已核对来源'}</b>
+            <button disabled={disabled} className={selected ? styles.minor : styles.green} onClick={() => {
+              const next = selected ? [...omitted, id] : omitted.filter(item => item !== id);
+              setOmitted(next);
+              try { localStorage.setItem(sharingKey, JSON.stringify(next)); setMessage(''); }
+              catch { setMessage('共享选择仅对本次打开的窗口生效。'); }
+            }}>{selected ? '从本题移除' : '共享到本题'}</button>
+          </div>
+          <p>{row.text || row.editorial_use}</p>
+        </div>;
+      }) : <p>还没有可带入的材料。可在正文展开参考，选入本篇。</p>}
+      {message && <p role="status">{message}</p>}
+    </div>
+  </WritingDialog>;
+  return <WritingDialog variant="versions" title="一题多稿" busy={busy} onClose={onClose}>
+    <div className={styles.comparison}>
+      <div className={styles.between}>
+        <h3>{topic}</h3>
+        <button className={styles.minor} onClick={() => setShared(true)}><Icon name="link" />共享材料 {sharedCount}</button>
       </div>
       <div className={styles.cards}>
         {documents.map(({ item, other, lines, error }) => {
           const here = item.id === plan.plan_ref;
-          const card = other && artwork(other, readDeck(other))[0];
+          const card = other && studioArtwork(other, readDeck(other), here ? accountName : undefined)[0];
           return <article key={item.id} className={styles.card} aria-current={here}>
             {card && <Preview art={card} />}
-            <small>{label(item.kind)}{other && ' · 修订 ' + other.revision}</small>
+            <div><small>{label(item.kind)}{other && ' · 修订 ' + other.revision}</small>
             {other && lines ? <>
-              <strong>{other.title || '未命名写案'}</strong>
-              <p className={styles.excerpt}>{lines.join(' ') || '正文待写'}</p>
+              <h4>{other.title || '未命名写案'}</h4>
+              <p>{lines.length ? Array.from(lines.join(' ')).slice(0, 70).join('') + (lines.join(' ').length > 70 ? '…' : '') : '正文待写'}</p>
               {other.document.paragraphs.length !== readableParagraphs(other).length && <small>来源不可用的段落已隐藏</small>}
               <small>{Array.from(lines.join('')).length} 字 · {card?.total} 图 {item.kind !== 'copy' && item.kind !== 'original' && ' · 目标为' + angles[item.kind].goal}</small>
-              <ActionButton size="compact" variant="quiet" aria-label={here ? '正在编辑' : '切到这版 · ' + label(item.kind)} disabled={here || busy} onClick={() => void select(item)}>
-                {here ? '正在编辑' : '切到这版'}</ActionButton>
-            </> : <p role="status">{error || '正在读取写案…'}</p>}
+              <p><button className={styles.green} aria-label={here ? '正在编辑' : '切到这版 · ' + label(item.kind)} disabled={here || busy} onClick={() => void select(item)}>
+                {here ? '正在编辑' : <>切到这版 <Icon name="arrow" /></>}</button></p>
+            </> : <p role="status">{error || '正在读取写案…'}</p>}</div>
           </article>;
         })}
       </div>
@@ -137,8 +167,14 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
         </div>)}
         {new Set(starts).size < starts.length && <p>有两版开头相同。可以保留作封面测试，或调整第一段。</p>}
       </details>}
-      <div className={styles.row}>
+      <div className={styles.between}>
         <h3>另开切口</h3>
+        <button className={styles.minor} disabled={disabled} onClick={() => void start([{ id: crypto.randomUUID(), kind: 'copy' }])}>复制当前稿</button>
+        <button className={styles.green} disabled={disabled} onClick={() => void start(choices.map(kind => ({ id: crypto.randomUUID(), kind })))}>一次开三版</button>
+      </div>
+      <div className={styles.choices}>{choices.map(kind => <button key={kind} className={styles.choice} disabled={disabled}
+        onClick={() => void start([{ id: crypto.randomUUID(), kind }])}><strong><Icon name="plus" />{angles[kind].name}</strong><small>{angles[kind].route}</small></button>)}</div>
+      <div className={styles.hint}><span>共享原声，各版独立编辑。分组仅存本机，新增草案需核实后再交付。</span>
         <ForkWritingAction plan={plan} save={save} recheck={recheck} onCreated={href => {
           const id = new URLSearchParams(href.split('?')[1]).get('plan');
           try { if (id) remember(plan, { id, kind: 'copy' }); }
@@ -146,15 +182,10 @@ function Comparison({ plan, save, recheck, onCreated, onClose }: Props & { onClo
           onCreated(href);
         }} />
 
-        <ActionButton variant="quiet" size="compact" disabled={disabled} onClick={() => void start([{ id: crypto.randomUUID(), kind: 'copy' }])}>复制当前稿</ActionButton>
-        <ActionButton variant="primary" size="compact" disabled={disabled} onClick={() => void start(choices.map(kind => ({ id: crypto.randomUUID(), kind })))}>一次开三版</ActionButton>
       </div>
-      <div className={styles.choices}>{choices.map(kind => <button key={kind} className={styles.choice} disabled={disabled}
-        onClick={() => void start([{ id: crypto.randomUUID(), kind }])}><strong>＋ {angles[kind].name}</strong><small>{angles[kind].route}</small></button>)}</div>
-      <small>先保存本篇，再带入可用素材。各版独立编辑，分组仅存本机浏览器。新切口为提纲，交付前请补齐空位。</small>
       {busy && <p role="status">正在核对写案…</p>}
       {message && <p role="status">{message}</p>}
-      {!!retry.length && <ActionButton disabled={busy} onClick={() => void start(retry)}>仅核实并重试未确认的版本</ActionButton>}
+      {!!retry.length && <button className={styles.green} disabled={busy} onClick={() => void start(retry)}>仅核实并重试未确认的版本</button>}
     </div>
   </WritingDialog>;
 }
