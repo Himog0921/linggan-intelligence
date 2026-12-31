@@ -860,16 +860,9 @@ export function createTopicEngine(
       <>
         {esc(operation)}
         {counts ? (
-          <>
-            <small className={cls("lgi-tm-operation-counts")}>
-              {[
-                "失败 ",
-                number(counts.failedStageCount),
-                " · 待完成 ",
-                number(counts.pendingStageCount),
-              ].join("")}
+          <small className={cls("lgi-tm-operation-counts")}>
+              {`失败 ${number(counts.failedStageCount)} · 待完成 ${number(counts.pendingStageCount)}`}
             </small>
-          </>
         ) : (
           ""
         )}
@@ -922,51 +915,37 @@ export function createTopicEngine(
   function getContent(noticeText = notice) {
     const busy = loading || Boolean(readError) || !snapshot;
     const body = readError ? (
-      <>
-        <div className={cls("lgi-tm-read-error")} role={"alert"}>
+      <div className={cls("lgi-tm-read-error")} role={"alert"}>
           <strong>{"当前读取未成功"}</strong>
           <p>{esc(readError)}</p>
           {btn("重新读取", "refresh")}
           {snapshot ? (
-            <>
-              <p>{"旧结果保留在会话中，不混入当前未成功读取的范围。"}</p>
-            </>
+            <p>{"旧结果保留在会话中，不混入当前未成功读取的范围。"}</p>
           ) : (
             ""
           )}
         </div>
-      </>
     ) : loading ? (
-      <>
-        <div className={cls("lgi-tm-summary-loading")} role={"status"}>
+      <div className={cls("lgi-tm-summary-loading")} role={"status"}>
           {"正在读取当前范围的已有材料与统计…"}
         </div>
-      </>
     ) : snapshot ? (
       <>
         {topicOverview.summary()}
         {materialsLoading ? (
-          <>
-            <section aria-label={"首批材料"}>
+          <section aria-label={"首批材料"}>
               <p role={"status"}>
-                {[
-                  "完整统计已读取，已载入 ",
-                  list(snapshot.works).length,
-                  " 篇首批材料；正在载入其余材料与讨论…",
-                ].join("")}
+                {`完整统计已读取，已载入 ${list(snapshot.works).length} 篇首批材料；正在载入其余材料与讨论…`}
               </p>
               {topicOverview.materialRows(
                 topicOverview.workspaceWorks().slice(0, 12),
               )}
             </section>
-          </>
         ) : materialsError ? (
-          <>
-            <div role={"alert"}>
-              <p>{["材料读取未成功：", esc(materialsError)].join("")}</p>
+          <div role={"alert"}>
+              <p>{`材料读取未成功：${esc(materialsError)}`}</p>
               {btn("重新读取", "refresh")}
             </div>
-          </>
         ) : state.view === "overview" ? (
           topicOverview.overview()
         ) : (
@@ -1007,20 +986,13 @@ export function createTopicEngine(
           </main>
         </div>
         {list(state.compare).length ? (
-          <>
-            <div className={cls("lgi-tm-compare-dock")}>
+          <div className={cls("lgi-tm-compare-dock")}>
               <span>
-                {[
-                  "已选 ",
-                  state.compare.length,
-                  " 个方向 · ",
-                  state.compare.map(topicName).map(esc).join(" / "),
-                ].join("")}
+                {`已选 ${state.compare.length} 个方向 · ${state.compare.map(topicName).map(esc).join(" / ")}`}
               </span>
               {btn("并排比较", "compare", "", "lgi-tm-primary")}
               {btn("清空", "compare-clear", "", "lgi-tm-quiet")}
             </div>
-          </>
         ) : (
           ""
         )}
@@ -1180,12 +1152,7 @@ export function createTopicEngine(
               <h3>{esc(t.displayName)}</h3>
               <p>{esc(t.definitionText || "定义文字尚未取得")}</p>
               <p>
-                {[
-                  "定义 v",
-                  esc(t.definitionVersion),
-                  " · ",
-                  esc(labelState(t.lifecycleState)),
-                ].join("")}
+                {`定义 v${esc(t.definitionVersion)} · ${esc(labelState(t.lifecycleState))}`}
               </p>
               <div className={cls("lgi-tm-row")}>
                 {list(t.aliases).map((alias) => badge(alias))}
@@ -1252,9 +1219,7 @@ export function createTopicEngine(
     if (type === "compare") return topicDialogs.compareDialog();
     if (type === "identity")
       return activeDialog.loading ? (
-        <>
-          <p role={"status"}>{"正在读取领域账号与完整我方范围。"}</p>
-        </>
+        <p role={"status"}>{"正在读取领域账号与完整我方范围。"}</p>
       ) : (
         topicDialogs.identityDialog()
       );
