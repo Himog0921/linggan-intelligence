@@ -342,3 +342,43 @@ it('V13 的本篇和积累分开保存，移出本篇不移除收藏，切预览
   click('更多积累筛选');
   expect(screen.getByRole('searchbox')).toBeVisible();
 });
+
+it('只为同一运营、域和稿件恢复仍有权限的发布账号，清空后不再恢复', async () => {
+  const scope = {...draft,plan_ref:'restore-account'};
+  const account = {ref:'permitted', name:'写作甲', platform:'xhs' as const, canPublish:true};
+  vi.mocked(readWorkspace).mockResolvedValue({works:[],ideas:[],accounts:[account]});
+  function Harness({ owner, plan }: {owner:string; plan:Plan}) {
+    const {account, accounts, setAccount, workspace} = useLibrary(plan,false,owner);
+    return <>
+      {accounts.map(a=><button key={a.ref} onClick={()=>setAccount(a.ref)}>选择甲</button>)}
+      <button onClick={()=>setAccount('')}>清空选择</button>
+      <span>{account?.name ?? (workspace.isSuccess && !accounts.length?'无权查看':'未选择')}</span>
+    </>;
+  }
+  function mount(owner='qa-account',plan=scope) {
+    return render(<QueryClientProvider client={new QueryClient()}><Harness owner={owner} plan={plan}/></QueryClientProvider>);
+  }
+  const initial = mount();
+  fireEvent.click(await screen.findByRole('button',{name:'选择甲'}));
+  expect(await screen.findByText('写作甲')).toBeVisible();
+  initial.unmount();
+  for (const other of [
+    () => mount('other'), () => mount(undefined,{...scope,domain_ref:'other'}), () => mount(undefined,{...scope,plan_ref:'other'}),
+  ]) {
+    const view = other();
+    await screen.findByRole('button',{name:'选择甲'});
+    expect(screen.getByText('未选择')).toBeVisible();
+    view.unmount();
+  }
+  vi.mocked(readWorkspace).mockResolvedValueOnce({works:[],ideas:[],accounts:[]});
+  const restricted = mount();
+  expect(await screen.findByText('无权查看')).toBeVisible();
+  restricted.unmount();
+  const restored = mount();
+  expect(await screen.findByText('写作甲')).toBeVisible();
+  click('清空选择');
+  restored.unmount();
+  mount();
+  await screen.findByRole('button',{name:'选择甲'});
+  expect(screen.getByText('未选择')).toBeVisible();
+});

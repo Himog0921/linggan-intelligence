@@ -1,8 +1,14 @@
 import { rememberHandoff } from './handoffHistory';
 import { HubReceipt } from './HubRecords';
-import { count, readDeck } from './editions/graphics';
+import { count } from './editions/graphics';
+import { deliveryMemories, saveDelivery, snapshot } from './editions/delivered';
+import type { Library } from './library/useLibrary';
+import { HubDialog } from './HubShared';
+import hub from './WritingHub.module.css';
+import { useQueryClient } from '@tanstack/react-query';
+import { writingUrl } from './api';
 import { StudioIcon } from './StudioIcon';
-import edition from './editions/Editions.module.css';
+
 import { SourceJudgment } from './SourceJudgment';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -96,11 +102,14 @@ export function SourceDetails({ material, source, checking, pending, domain, pla
   </WritingDialog>;
 }
 
-export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, accountName }: {
+export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, accountName, accountRef, pocket }: {
   memberRef: string; plan: Plan; role: string; onClose: () => void; onWrite: () => void;
-  mode?: 'copy' | 'delivery'; accountName?: string;
+  mode?: 'copy' | 'delivery'; accountName?: string; accountRef?: string; pocket?: Library['pocket'];
 }) {
   const { state } = useLocation();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [delivery] = useState(() => snapshot(plan, accountName));
   const [title, setTitle] = useState(plan.title);
   const [include, setInclude] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -111,16 +120,38 @@ export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, a
   const submit = async () => {
     if (busy || !title.trim()) return;
     const document = newDocument(title.trim());
-    if (include) document.paragraphs = authored.map(paragraph => ({ id: crypto.randomUUID(), text: paragraph.text }));
+    if (mode === 'delivery') {
+      document.accountRef = accountRef ?? null;
+      document.tags = delivery.tags.split('#').map(s=>s.trim()).filter(Boolean);
+    }
+    if (include || mode === 'delivery') document.paragraphs = authored.map(paragraph => ({ id: crypto.randomUUID(), text: paragraph.text }));
     command.current ??= { requestId: crypto.randomUUID(), domainRef: plan.domain_ref, document };
     setBusy(true);
     setMessage('');
     try {
       const receipt = await (role === 'admin' ? createAdminWork : createMemberWork)(command.current, { plan: plan.plan_ref, revision: plan.revision });
-      const stored = rememberHandoff(memberRef, plan.domain_ref, { work: receipt.workId, plan: plan.plan_ref, revision: plan.revision });
-      setMessage(stored ? '' : '本机未能保留回链，可通过我的创作重新打开原稿。');
-      setWork(receipt.workId);
+      const link = { work: receipt.workId, plan: plan.plan_ref, revision: plan.revision };
       command.current = null;
+      const notices: string[] = [];
+      if (!rememberHandoff(memberRef, plan.domain_ref, link)) notices.push('本机未能保留回链，可通过我的创作重新打开原稿。');
+      void client.invalidateQueries({queryKey:['writing',memberRef,'handoffs',plan.domain_ref]});
+      if (mode === 'delivery') {
+        const saved = saveDelivery(memberRef, plan.domain_ref, link, delivery);
+        if (!saved) notices.push('图文快照未能保存到本机，请立即下载交付包。');
+        if (pocket) {
+          const items = deliveryMemories(delivery,pocket.manual);
+          if (items.length && !await pocket.writeMemory(items).catch(()=>false))
+            notices.push('运营稿件已生成，积累未能同步。可在原稿里选中段落手动收藏。');
+        }
+        if (saved && pocket) {
+          void navigate(writingUrl(plan.domain_ref)+'&hub=records', {
+            state:{ ...state, completedWork:receipt.workId, deliveryNotice:notices.join(' ') },
+          });
+          return;
+        }
+      }
+      setMessage(notices.join(' '));
+      setWork(receipt.workId);
     } catch (cause) {
       const rejected = [400, 401, 403, 404, 409, 422].some(status => hasStatus(cause, status));
       if (rejected) command.current = null;
@@ -129,24 +160,20 @@ export function HandoffDialog({ plan, role, memberRef, onClose, onWrite, mode, a
   };
   if (mode === 'delivery') {
     if (work) return <HubReceipt current={plan} receipt={{ plan: plan.plan_ref, revision: plan.revision, work }}
-      close={onClose} accountName={accountName} done titleOnly={!include} notice={message} />;
-    return <WritingDialog variant="v13" title="确认本次交付" busy={busy || !!command.current} onClose={onClose}>
+      close={onClose} edition={delivery} done notice={message} />;
+    return <HubDialog title="确认本次交付" busy={busy || !!command.current} close={onClose}>
       <h2>{title}</h2>
-      <p>{accountName}&emsp;·&emsp;{count(authored.map(p => p.text).join(''))} 字&emsp;·&emsp;{1 + readDeck(plan).pages.length} 张图</p>
-      <p>交付会建立运营稿件并保留原稿回链。图文包可在交付后下载，不会自动发布。</p>
-      <label className={edition.include}>
-        <input type="checkbox" checked={include} disabled={busy || !!command.current} onChange={event => setInclude(event.target.checked)} />
-        带入自写正文
-        <small>{include ? '素材和原话留在个人写案' : '当前只将标题写入运营稿件'}</small>
-      </label>
+      <p>{accountName}&emsp;·&emsp;{count(delivery.body)} 字&emsp;·&emsp;{delivery.images.length} 张图</p>
+      <p>账号、标题、自写正文与话题将写入运营稿件。图文包保存在本机，不会自动发布。</p>
+      <p>标题、开头与结尾会存入个人积累，素材原话和备注留在原稿。</p>
       {message && <InlineNotice tone="error">{message}</InlineNotice>}
-      <div className={edition.end}>
-        <button className={edition.btn} disabled={busy || !!command.current} onClick={onClose}>继续核对</button>
-        <button className={edition.primary} disabled={busy || !title.trim()} onClick={() => void submit()}>
+      <div className={hub.end}>
+        <button className={hub.btn} disabled={busy || !!command.current} onClick={onClose}>继续核对</button>
+        <button className={hub.primary} disabled={busy || !title.trim()} onClick={() => void submit()}>
           {busy ? '正在建立' : command.current ? '沿用原请求重试' : '生成交付记录'}<StudioIcon name="arrow" />
         </button>
       </div>
-    </WritingDialog>;
+    </HubDialog>;
   }
   return <WritingDialog title="另存成稿" busy={busy || !!command.current} onClose={onClose}>
     {work ? <>

@@ -204,7 +204,7 @@
   transition:box-shadow .16s var(--lgi-v13-ease),background .16s;
 }
 .dc .control{background:var(--lgi-v13-rail);box-shadow:none}
-.control:focus{background:var(--lgi-v13-surface);box-shadow:0 0 0 calc(2 * var(--lgi-v13-unit)) color-mix(in srgb,var(--lgi-v13-green) 18%,transparent),var(--lgi-v13-shadow-sm)}
+.dc input.control:focus{background:var(--lgi-v13-surface);box-shadow:0 0 0 calc(2 * var(--lgi-v13-unit)) color-mix(in srgb,var(--lgi-v13-green) 18%,transparent),var(--lgi-v13-shadow-sm)}
 .mat{
   border-radius:var(--lgi-v13-radius-md);background:var(--lgi-v13-surface);
   padding:calc(14 * var(--lgi-v13-unit)) calc(15 * var(--lgi-v13-unit)) var(--lgi-space-3);margin-bottom:calc(10 * var(--lgi-v13-unit));display:flex;flex-direction:column;min-width:0;
@@ -290,7 +290,7 @@
 
 .crumb select{max-width:28vw}
 .mark{display:flex;flex:none}
-.topicSwitch{font-size:calc(14 * var(--lgi-v13-unit))}
+.topicSwitch{font-size:calc(12.5 * var(--lgi-v13-unit))}
 .topicSwitch em{min-width:0;overflow:hidden;text-overflow:ellipsis;font-style:normal}
 .topic>span{min-width:0}
 .topic small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

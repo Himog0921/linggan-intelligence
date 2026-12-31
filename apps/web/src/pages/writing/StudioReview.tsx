@@ -1,3 +1,4 @@
+import { useVectorQuery } from './evidence/useVectorQuery';
 import { StudioVoices } from './StudioVoices';
 import { useState } from 'react';
 import { inspectDraft, type DraftLine, type ReviewFinding } from '../workbench/review/inspectDraft';
@@ -47,9 +48,10 @@ export function StudioReview(props: Props) {
 function Voices({ line, mode, onLocate }: {line: DraftLine; mode: '反例' | '边界' | '现场' | '追问'; onLocate: Props['onLocate']}) {
   const {library,paragraphs,inspect,attach,notes}=useEvidence();
   const [index,setIndex]=useState(0);
-  const rows=rankEvidence(library.items.filter(item=>item.kind==='reader'),mode,line.text).slice(0,5);
+  const semantic=useVectorQuery(library,line.text);
+  const rows=rankEvidence(library.items.filter(item=>item.kind==='reader'),mode,line.text,'',semantic.scores).slice(0,5);
   const item=rows[index%rows.length];
-  if (!item) return <p className={s.note}>{library.readerLoading?'正在核对读者原话…':library.readerError||'暂无贴合原声'}</p>;
+  if (!item) return <p className={s.note}>{library.readerLoading || semantic.state==='pending'?'正在核对读者原话…':library.readerError||'暂无贴合原声'}</p>;
   const id=paragraphs.find(p=>p.id===line.id)?.id ?? paragraphs[0]?.id;
   return <div className={s.voices}>
     <button onClick={()=>onLocate(line.id)}>{line.text.slice(0,75)}</button>

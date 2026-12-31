@@ -1,5 +1,5 @@
 {
-  "fingerprint": "bdd416a28a7968563fc25dc999b81216f3c65c282a0164ce8b96cdc7cea95da7",
+  "fingerprint": "4e12768ef42fe5cdc5ce78f9151b31b2cdb17c92f6c9ac8b4bba1cc7c13fc933",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -167,7 +167,7 @@
     },
     {
       "path": "apps/web/package.json",
-      "sha256": "414a3fd69856982cba57b9de5236c56fda3c97bfd60fdb27b9d9cd6a9e0f1458"
+      "sha256": "0bbc5e0bc10ec08f96f173b7d64457b5ef888153865f532c5e9da510a920c8fb"
     },
     {
       "path": "apps/web/public/fonts/lids/albertsans/AlbertSans[wght].woff2",

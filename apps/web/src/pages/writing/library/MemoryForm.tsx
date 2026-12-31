@@ -5,12 +5,12 @@ import { kinds } from './memory';
 import type { Library } from './useLibrary';
 import s from './Rail.module.css';
 
-export function MemoryForm({ library, item, close }: { library: Library; item?: LibraryItem; close: (changed?: boolean) => void }) {
+export function MemoryForm({ library, item, seed, close }: { library: Library; item?: LibraryItem; seed?: Pick<LibraryItem,'text'|'title'|'label'>; close: (changed?: boolean) => void }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const [kind, setKind] = useState(item?.label || '原话');
-  const [text, setText] = useState(item?.text || '');
+  const [kind, setKind] = useState(item?.label || seed?.label || '原话');
+  const [text, setText] = useState(item?.text || seed?.text || '');
   const [reason, setReason] = useState(item?.context || '');
-  const [source, setSource] = useState(item?.title === '我的手记' ? '' : item?.title || '');
+  const [source, setSource] = useState(item?.title === '我的手记' ? '' : item?.title || seed?.title || '');
   const [split, setSplit] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const pocket = library.pocket;
@@ -31,7 +31,7 @@ export function MemoryForm({ library, item, close }: { library: Library; item?: 
     <SelectField label="积累类型" value={kind} options={kinds.map(value => ({value, label:value}))} onChange={setKind} />
     <textarea ref={input} rows={5} maxLength={20000} aria-label="积累内容" placeholder="粘贴一句原话，或用【】标出句式中要替换的部分"
       value={text} onChange={e => setText(e.target.value)} />
-    {!item && <label><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} /> 每行单独保存，适合批量导入评论</label>}
+    {!item && !seed && <label><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} /> 每行单独保存，适合批量导入评论</label>}
     <input aria-label="使用时机" placeholder="什么时候用？可留空，例如下班晚、写开头" value={reason} onChange={e => setReason(e.target.value)} />
     <input aria-label="素材出处" placeholder="来自哪里？可留空" value={source} onChange={e => setSource(e.target.value)} />
     {pocket.failed && <p role="alert">未能保存，内容已保留，请检查长度或重试。</p>}

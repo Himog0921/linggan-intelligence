@@ -1,3 +1,4 @@
+import type { SemanticMatch } from '../evidence/useVectorQuery';
 import { useEffect, useState } from 'react';
 import { humanMoment, formatCountBoundary } from '../../../shared/formatting';
 import { Moment } from '../../insights/Notes';
@@ -20,8 +21,8 @@ export function StageSelect({ rail, stage }: { rail: Rail; stage: Stage }) {
   </select>;
 }
 
-type Props = { library: Library; stage: Stage; context: string; direct: LibraryItem[]; onResearch?: () => void };
-export function Controls({ library, stage, context, direct, onResearch }: Props) {
+type Props = { semantic: SemanticMatch; library: Library; stage: Stage; context: string; direct: LibraryItem[]; onResearch?: () => void };
+export function Controls({ semantic, library, stage, context, direct, onResearch }: Props) {
   const { rail } = library;
   const [advanced,show] = useState(false);
   const count = library.items.filter(item => item.kind === 'reader').length;
@@ -29,8 +30,11 @@ export function Controls({ library, stage, context, direct, onResearch }: Props)
   const linked = direct.length > 0 && rail.linked;
   return <div className={s.controls}>
     <div className={s.status}>
-      <span title="根据已读取的原话、研究和写作阶段在本机排序" className={s.engine}>
-        <i />{library.readerLoading ? '正在读取' : '本地匹配'}
+      <span title={semantic.state === 'ready' ? 'BGE-small-zh-v1.5 · 512 维 · 已编码 ' + semantic.scores?.size +
+        ' 条已读材料 · 本机耗时 ' + semantic.elapsed + ' 毫秒' : semantic.state === 'fallback' ?
+        '语义模型不可用，按原文、研究和写作阶段匹配' : '根据已读取的原话、研究和写作阶段在本机排序'} className={s.engine}>
+        <i />{library.readerLoading ? '正在读取' : semantic.state === 'ready' ? '本地语义' :
+          semantic.state === 'pending' ? '匹配中' : semantic.state === 'fallback' ? '词句匹配' : '本地匹配'}
       </span>
       {(!library.readerLoading && !library.readerError || count > 0) &&
         <span>已读 {formatCountBoundary(count).display} 条</span>}
@@ -67,19 +71,21 @@ export function Controls({ library, stage, context, direct, onResearch }: Props)
   </div>;
 }
 
-type QuoteProps = Actions & {highlight:boolean; terms: string[]; item: LibraryItem; stage: Stage; trace: (id: string) => void; contextText?:string };
-export function Comment({ item, terms, highlight, contextText, library, onPick, onInsert, onAttach, stage, trace }: QuoteProps) {
+type QuoteProps = Actions & {similarity?:number; highlight:boolean; terms: string[]; item: LibraryItem; stage: Stage; trace: (id: string) => void; contextText?:string };
+export function Comment({ similarity, item, terms, highlight, contextText, library, onPick, onInsert, onAttach, stage, trace }: QuoteProps) {
   const [expanded, expand] = useState(false);
   const label = role(item);
   const info = study(item);
   const hits = terms.filter(term => [item.text, item.title, item.research].some(s => s?.includes(term))).length;
-  const reason = [item.held ? '本篇依据' : item.saved ? '你摘过' : hits ? '上下文相关' : '', info && '有研究'].filter(Boolean).join(' · ');
+  const aligned = similarity !== undefined && similarity >= .48;
+  const reason = [item.held ? '本篇依据' : item.saved ? '你摘过' : aligned ? '语义相近' : hits ? '上下文相关' : '', info && '有研究'].filter(Boolean).join(' · ');
   return <article className={s.bit}>
     <div className={s.by}>
       <strong data-warning={label === '反例' || label === '边界'}>{label}</strong>
       <span title={item.candidate?.source?.editorial_use || undefined}>{reason}</span>
-      {hits > 0 && <span className={s.meter} title={'材料、研究与当前段落有 ' + hits + ' 个共同词'}>
-        {[1,2,3].map(i => <i key={i} data-lit={hits >= i}/>)}
+      {(similarity !== undefined || hits > 0) && <span className={s.meter} title={similarity !== undefined ?
+        '本地向量余弦相似度 ' + similarity.toFixed(3) : '材料、研究与当前段落有 ' + hits + ' 个共同词'}>
+        {[1,2,3].map(i => <i key={i} data-lit={similarity !== undefined ? similarity >= [.38,.48,.63][i-1]! : hits >= i}/>)}
       </span>}
       <small title={humanMoment(item.date)}>{item.date && humanMoment(item.date).slice(5,10) + ' 观察'}</small>
       <button type="button" aria-label="本篇略过此评论" title="本篇略过此评论" onClick={() => library.rail.skip(item.id)}>

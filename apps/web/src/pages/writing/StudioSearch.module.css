@@ -48,4 +48,4 @@
 .cmdk .cmdkHead input,.cmdk .cmdkHead input:focus{font:400 calc(15 * var(--lgi-v13-unit))/1.68 var(--lgi-v13-font);background:var(--lgi-v13-surface);border:none;border-radius:0;padding:0}
 .cmdkMain small{line-height:1.55;font-weight:420}
 .cmdk .cmdkHead input:focus{outline:none;box-shadow:none}
-.cmdk kbd{font-size:calc(11 * var(--lgi-v13-unit));padding:calc(2 * var(--lgi-v13-unit)) calc(5 * var(--lgi-v13-unit));background:var(--lgi-v13-tint);border-radius:var(--lgi-space-1);color:var(--lgi-v13-muted)}
+.cmdk kbd{font:500 calc(10.5 * var(--lgi-v13-unit))/var(--lgi-space-4) var(--lgi-v13-font);min-width:calc(18 * var(--lgi-v13-unit));display:inline-block;text-align:center;white-space:nowrap;background:var(--lgi-v13-tint);color:var(--lgi-v13-ink-2);padding:0 calc(5 * var(--lgi-v13-unit));border-radius:var(--lgi-space-1)}

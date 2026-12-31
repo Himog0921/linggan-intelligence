@@ -227,16 +227,15 @@ it('按 V13 分段拆图，失效原段不会留在混排内页，标题保持�
   expect(copyText(draft, '')).toContain('长'.repeat(80));
 });
 
-it('确认生成回执时只提交明确选择的自写正文，保留原写案版本关联', async () => {
+it('正式交付只带自写正文与所选账号，保留原写案版本关联', async () => {
   render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>
-    <HandoffDialog memberRef="member" mode="delivery" accountName={account.name} plan={plan} role="member" onClose={vi.fn()} onWrite={vi.fn()} />
+    <HandoffDialog memberRef="member" mode="delivery" accountName={account.name} accountRef={account.ref} plan={plan} role="member" onClose={vi.fn()} onWrite={vi.fn()} />
   </QueryClientProvider></MemoryRouter>);
-  expect(screen.getByRole('checkbox')).not.toBeChecked();
-  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getByText(/自写正文与话题将写入/)).toBeVisible();
   click('生成交付记录');
   await screen.findByText('交付完成');
   expect(createMemberWork).toHaveBeenCalledWith(expect.objectContaining({
-    domainRef: 'scope', document: expect.objectContaining({ paragraphs: [expect.objectContaining({ text: '先核对。再出门。' })] }),
+    domainRef: 'scope', document: expect.objectContaining({ accountRef:account.ref, paragraphs: [expect.objectContaining({ text: '先核对。再出门。' })] }),
   }), { plan: 'root', revision: 2 });
 });
 
@@ -280,4 +279,21 @@ it('V13 在标题和封面分开标出同一组括号，去修改选中标题中
   fireEvent.click(dialog.getByRole('button',{name:'去修改'}));
   expect(onBack).toHaveBeenCalledWith('title','【验收】');
   expect(onConfirm).not.toHaveBeenCalled();
+});
+
+it('交付后返回交付记录，账号全文和话题进入运营副本，只有自写开头与标题进入积累', async () => {
+  const writeMemory=vi.fn().mockResolvedValue(true);
+  const pocket={manual:[],writeMemory} as unknown as Library['pocket'];
+  storeDeck(plan,splitDeck(plan,{...empty,tags:'书包 书包 收纳'}));
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>
+    <HandoffDialog memberRef="me" mode="delivery" plan={plan} accountName={account.name} accountRef={account.ref}
+      role="member" pocket={pocket} onClose={vi.fn()} onWrite={vi.fn()} />
+  </QueryClientProvider></MemoryRouter>);
+  click('生成交付记录');
+  await waitFor(()=>expect(writeMemory).toHaveBeenCalledOnce());
+  const doc=vi.mocked(createMemberWork).mock.calls[0]![0].document;
+  expect(doc.accountRef).toBe(account.ref);
+  expect(doc.tags).toEqual(['书包','收纳']);
+  expect(doc.paragraphs.map(p=>p.text)).toEqual(['先核对。再出门。']);
+  expect(writeMemory.mock.calls[0]![0].map((m:{text:string})=>m.text)).toEqual([plan.title,'先核对。再出门。']);
 });

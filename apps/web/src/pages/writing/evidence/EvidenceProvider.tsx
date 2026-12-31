@@ -1,3 +1,4 @@
+import { selectParagraph, type PaperFields } from '../paperRanges';
 import { editions, readLocal, type EditorProps } from '../editions/editions';
 import { MemoAction } from '../editions/MemoAction';
 import type { LibraryItem } from '../library/model';
@@ -56,7 +57,7 @@ function Session({ docked, save, recheck, storageKey, owner, draft, library, chi
   const ids = new Set(paragraphs.map(p => p.id));
   const paragraphNumber = (id: string | null) => draft.document.paragraphs.findIndex(p => p.id === id) + 1;
   const current = active && ids.has(active) ? active : undefined;
-  const fields = useRef(new Map<string, HTMLTextAreaElement>());
+  const fields = useRef<PaperFields>(new Map());
 
   useEffect(() => {
     if (!notice) return;
@@ -156,8 +157,7 @@ function Session({ docked, save, recheck, storageKey, owner, draft, library, chi
           {linked && <button type="button" onClick={()=>{
             close();
             requestAnimationFrame(()=>{
-              const field = fields.current.get(n.paragraphId!);
-              field?.focus();field?.select();field?.scrollIntoView?.({block:'center'});
+              selectParagraph(fields.current,n.paragraphId!);
             });
           }}>定位</button>}
           {item && <button type="button" disabled={!current || notes.some(row => row.paragraphId === current && row.sourceId === n.sourceId)}

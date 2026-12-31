@@ -43,7 +43,6 @@ export function Receipt({ plan, body, deck, pages, change, library, disabled, re
       <Icon name="pic" /><button className={s.adjust} aria-label="返回正文调图 ↗" onClick={onAdjust}>封面{pages.length > 1 ? '与 ' + deck.pages.length + ' 张内页' : ''}</button>
       <small>PNG · 1080 × 1440</small>
     </div>
-    <p className={s.hint}>关联段落、个人备注和来源链接保留在写案，不会打包导出。</p>
     <h3>交付检查</h3>
     <CheckList library={library} checks={checks} />
     <Topics tags={deck.tags} onChange={tags => change({ tags })} />
@@ -53,6 +52,7 @@ export function Receipt({ plan, body, deck, pages, change, library, disabled, re
     </div>
     {message}
     <div className={s.additional}>
+      <p className={s.hint}>关联段落、个人备注和来源链接保留在写案，不会打包导出。</p>
       <div className={s.between}>
         <button className={s.text} data-delivery-download="" disabled={locked} onClick={download}><Icon name="download" />下载图文包 · {pages.length} 张图</button>
         {onConfirm && <button className={s.quiet} disabled={locked} onClick={() => onConfirm('copy')}>{repeat ? '再交付一份副本' : '另存成稿'}</button>}

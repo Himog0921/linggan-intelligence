@@ -1,3 +1,4 @@
+import { useVectorQuery } from '../evidence/useVectorQuery';
 import { useState } from 'react';
 import { humanMoment } from '../../../shared/formatting';
 import { StudioIcon } from '../StudioIcon';
@@ -5,9 +6,9 @@ import { Highlights } from './Highlights';
 import { emphasis } from './motifs';
 import { StageSelect } from './Comments';
 import { Handle } from './WorkStory';
-import { rankComments, role, type RailContext } from './rail';
+import { rankComments, role, usePrimarySuggestion, type RailContext } from './rail';
 import type { Actions } from './Feed';
-import { rankEvidence } from '../evidence/model';
+import { fromDraft, rankEvidence } from '../evidence/model';
 import { LIBRARY_MIME, type LibraryItem } from './model';
 import s from './Rail.module.css';
 
@@ -18,20 +19,22 @@ export function Dock({library, contextText, contextStage = '正文', onResearch,
   const [first, change] = useState(0);
   const {items,rail} = library;
   const text = contextText || library.topic || '';
-  const voices = rankComments(items, text, rail.stage || contextStage, '随文', rail, []);
+  const semantic = useVectorQuery(library, [library.title,text].filter(Boolean).join('。'));
+  const voices = rankComments(items, text, rail.stage || contextStage, '随文', rail, [], semantic.scores);
   const pool = items.filter(row => !rail.omitted.includes(row.id));
-  const ranked = rankEvidence(pool, '相似', text) as LibraryItem[];
+  const ranked = rankEvidence(pool, '相似', text, '', semantic.scores) as LibraryItem[];
   const ordered = [...new Set([...ranked, ...pool])];
   const mine = ordered.filter(row => row.saved);
   const relevant = ranked.filter(row => row.saved && !row.held);
   const memory = relevant[0];
   const direct = items.filter(row=>row.held && row.kind === 'reader').length;
   const context = [library.title,text].filter(Boolean).join(' ');
-  const personal = pool.filter(row => row.historyKind && row.historyKind !== 'published');
+  const personal = pool.filter(fromDraft);
   const entries = mode === '旧稿' ? ordered.filter(row => personal.includes(row)) :
     mode === '旧藏' ? mine : mode === '原话' || !memory ? voices : [...new Set([memory,...voices])];
   const at = first < entries.length ? first : 0;
   const rows = entries.slice(at,at+3);
+  usePrimarySuggestion(rail,rows[0]);
   return <div className={s.dock}>
     <div>
       {modes.filter(v => v !== '旧稿' || (library.account && personal.length)).map(label =>

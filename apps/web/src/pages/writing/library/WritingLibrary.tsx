@@ -1,3 +1,4 @@
+import { useVectorQuery } from '../evidence/useVectorQuery';
 import { Link } from 'react-router';
 import { displayLimits } from '../presentation';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -6,7 +7,7 @@ import { InlineNotice } from '../../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { SelectField } from '../../../shared/SelectField';
 import { Frame, Moment } from '../../insights/Notes';
-import { matchesPurpose, rankEvidence } from '../evidence/model';
+import { fromDraft, matchesPurpose, rankEvidence } from '../evidence/model';
 import { Highlights } from './Highlights';
 import { Handle } from './WorkStory';
 import { Feed, type Actions } from './Feed';
@@ -14,7 +15,7 @@ import { compactTitle, previewText, searchItems } from './extracts';
 import { sceneTerms, type LibraryItem } from './model';
 import { issue, type Library } from './useLibrary';
 import { StudioIcon } from '../StudioIcon';
-import { rankComments, type RailContext } from './rail';
+import { rankComments, usePrimarySuggestion, type RailContext } from './rail';
 import { Comment, Controls, Trace } from './Comments';
 import { ArchiveCard } from './ArchiveCard';
 import { MemoryForm } from './MemoryForm';
@@ -215,25 +216,34 @@ export function WritingLibrary({ initialMode = 'reader', contextText, contextSta
       return true;
     });
   }
-  if (showSearch && search.trim()) rows = searchItems(rows, search);
+  const reference = (tab === 'personal' || tab === 'history' || tab === 'search')
+    ? [library.topic,contextText].filter(Boolean).join(' ') : '';
+  const semantic = useVectorQuery(library,isReader ? (rail.lock ? target : [library.title,target].filter(Boolean).join('。')) :
+    (showSearch && search.trim()) || reference || (tab === 'reader' ? contextText || '' : ''));
+  if (showSearch && search.trim()) {
+    const literal = searchItems(rows, search);
+    const close = semantic.scores ? rankEvidence(rows, '相似', '', search.trim(), semantic.scores)
+      .filter(item=>(semantic.scores!.get(item.id) ?? -1) >= .48) as LibraryItem[] : [];
+    rows = [...new Set([...literal,...close])];
+  }
   if (tab === 'personal' && filter !== '全部') rows = rows.filter(item => matchesPurpose(item.text, filter));
   if (isReader) {
-    rows = rankComments(rows, target, stage, rail.lens, rail, direct);
+    rows = rankComments(rows, target, stage, rail.lens, rail, direct, semantic.scores);
   } else if (tab === 'reader') {
     if (filter !== '全部') rows = rankEvidence(rows, filter, '');
-    if (!search.trim() && contextText) rows = [...new Set([...rankEvidence(rows, '相似', contextText), ...rows])];
+    if (!search.trim() && contextText) rows = [...new Set([...rankEvidence(rows, '相似', contextText, '', semantic.scores), ...rows])];
   }
   if (tab === 'personal' || tab === 'history') {
     rows = rows.filter(item => {
       switch (group) {
-        case '手记': return item.manual;
+        case '手记': return item.manual && (standalone ? !fromDraft(item) : item.label === '手记');
         case '原话': return !!item.reader || item.label === '原话';
         case '句式': case '结构': return item.label === group;
         case '摘录': return item.label === '摘录' || ['对标正文','对标摘录'].includes(item.label);
         case '图片': return item.label === '对标图片';
         case '原作': return item.label === '对标标题';
         case '对标': return item.id.startsWith('work:');
-        case '旧稿': return item.historyKind === 'plan' || item.historyKind === 'draft';
+        case '旧稿': return fromDraft(item);
         case '个人写案': return item.historyKind === 'plan';
         case '运营稿': return item.historyKind === 'draft';
         case '已发布': return item.historyKind === 'published';
@@ -243,10 +253,9 @@ export function WritingLibrary({ initialMode = 'reader', contextText, contextSta
       }
     });
   }
-  const relevant = (tab === 'personal' || (tab === 'history' && !history.current) || tab === 'search') &&
-    [library.topic, contextText].filter(Boolean).join(' ');
+  const relevant = (tab !== 'history' || !history.current) && reference;
   if (relevant && !search.trim()) {
-    const ranked = rankEvidence(rows, '相似', relevant);
+    const ranked = rankEvidence(rows, '相似', relevant, '', semantic.scores);
     const first = new Map<string, LibraryItem>();
     for (const item of ranked) {
       const source = item.historyKind ?? item.kind;
@@ -260,6 +269,7 @@ export function WritingLibrary({ initialMode = 'reader', contextText, contextSta
   }
   if (focus && tab === 'personal') rows = [...rows.filter(row => row.id === focus), ...rows.filter(row => row.id !== focus)];
   const index = pick < rows.length ? pick : 0;
+  usePrimarySuggestion(rail, !standalone && tab!=='feed' ? rows[index] : undefined);
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;
     if (!rows.length || standalone === 'collection') return;
@@ -349,7 +359,7 @@ export function WritingLibrary({ initialMode = 'reader', contextText, contextSta
         {standalone === 'picker' && <small>自己的手记和自写段落可以插入。其他内容仅供参考。</small>}
       </div>}
       <div key={tab} className={styles.scroll} ref={list} onScroll={e => rememberOffset(e.currentTarget.scrollTop)}>
-        {isReader && <Controls library={library} context={contextText || ''} stage={automatic} direct={direct} onResearch={onResearch} />}
+        {isReader && <Controls semantic={semantic} library={library} context={contextText || ''} stage={automatic} direct={direct} onResearch={onResearch} />}
         {!standalone && tab === 'held' && <div className={railStyles.held}><strong>本篇已摘录</strong>
           {onCanvas && <button type="button" onClick={onCanvas}><StudioIcon name="grid" /> 去画布排顺序</button>}
         </div>}
@@ -392,14 +402,14 @@ export function WritingLibrary({ initialMode = 'reader', contextText, contextSta
           刷到打动你的原话，点「摘录」或拖入正文，就会自动收在这里。
         </div>}
         {!loading && !error && rows.length === 0 && tab !== 'held' && <p role="status">
-          {tab === 'personal' ? '暂无可用积累。' :
+          {semantic.state === 'pending' ? '正在本机查找相关材料…' : tab === 'personal' ? '暂无可用积累。' :
             tab === 'history' ? '暂无可读旧稿内容。' : '已读取的材料里没有匹配项，请换个词或继续读取。'}
         </p>}
         {isReader && !rows.length && library.readerLoading && <div aria-hidden="true">{[0,1,2].map(i =>
           <div className={railStyles.skeleton} key={i}><i/><i/><i/></div>)}</div>}
         <div className={styles.results}>
           {rows.slice(0, Math.max(limit, index + 1)).map((item, i) => isReader ?
-            <Comment key={item.id} highlight={!!onCommand} terms={terms} {...props} item={item} trace={inspect} stage={stage} /> :
+            <Comment similarity={semantic.scores?.get(item.id)} key={item.id} highlight={!!onCommand} terms={terms} {...props} item={item} trace={inspect} stage={stage} /> :
             (archive && !advanced && !focus) || (tab === 'held' && onCommand) ?
             <ArchiveCard key={item.id} item={item} {...props} context={target} edit={setForm} trace={inspect} onDropHeld={onDropHeld} adopted={adopted} /> :
             <ItemCard key={item.id} item={item} {...props} edit={standalone === 'picker' ? undefined : setForm}

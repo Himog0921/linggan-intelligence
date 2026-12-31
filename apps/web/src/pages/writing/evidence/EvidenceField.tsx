@@ -1,16 +1,19 @@
+import { useVectorQuery } from './useVectorQuery';
+import { atOffset, type Span } from '../paperRanges';
 import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from 'react';
 import { StudioIcon } from '../StudioIcon';
 import { Quote } from './SourceCard';
 import { createPortal } from 'react-dom';
 import type { Paragraph } from '../api';
 import { useEvidence } from './context';
-import { parseCommand, rankEvidence } from './model';
+import { excludeDraftCopies, parseCommand, rankEvidence } from './model';
 import styles from './Evidence.module.css';
 
 const commands = ['下一段','现场','反例','边界','追问','做法','数字','相似','积累'] as const;
 
 type Props = Omit<ComponentPropsWithRef<'textarea'>, 'value' | 'onChange' | 'onCompositionStart' | 'onCompositionEnd'> & {
   paragraph: Paragraph;
+  spans?: Span[];
   onText: (text: string) => void;
   onCompose: (composing: boolean) => void;
 };
@@ -22,7 +25,7 @@ type Search = NonNullable<ReturnType<typeof parseCommand>> & {
 };
 
 // Mirror only the text before the trigger to anchor the choices to a wrapped line.
-function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number, preceding: HTMLTextAreaElement[]) {
+function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number) {
   const rect = field.getBoundingClientRect();
   const style = getComputedStyle(field);
   const mirror = document.createElement('div');
@@ -37,13 +40,13 @@ function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number, pre
     lineHeight:style.lineHeight,letterSpacing:style.letterSpacing,
   });
   // V13 measures one continuous textbox, including the blank lines between paragraphs.
-  mirror.textContent = [...preceding.map(p => p.value), field.value.slice(0, start)].join('\n\n');
+  mirror.textContent = field.value.slice(0, start);
   const cursor = document.createElement('span');
   cursor.textContent = '\u200b';
   mirror.append(cursor);
   document.body.append(mirror);
   const x = rect.left + cursor.offsetLeft;
-  const y = (preceding[0]?.getBoundingClientRect().top ?? rect.top) + cursor.offsetTop - field.scrollTop;
+  const y = rect.top + cursor.offsetTop - field.scrollTop;
   mirror.remove();
   const height = menu.offsetHeight;
   const top = y + height + 44 > window.innerHeight && y > height ? y - height - 8 : y + 34;
@@ -51,42 +54,52 @@ function place(field: HTMLTextAreaElement, menu: HTMLElement, start: number, pre
   menu.style.left = Math.max(12,Math.min(x-5,window.innerWidth-menu.offsetWidth-12))+'px';
 }
 
-export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, onKeyDown, ref, ...props }: Props) {
+export function EvidenceField({ paragraph, spans=[{id:paragraph.id,start:0,end:paragraph.text.length}], onText, onCompose, onFocus, onBlur, onKeyDown, onSelect, onPointerDown, ref, ...props }: Props) {
   const { docked, library, draft, paragraphs, attach, inspect, focus, fields, onRequestLibrary } = useEvidence();
   const [pending, setPending] = useState<Search | null>(null);
-  const [composing, setComposing] = useState(false);
+  // Keep IME pre-edit strings out of paragraph history and vector queries.
+  const [composition,setComposition] = useState<string | null>(null);
+  const composing=composition!==null;
   const menu = useRef<HTMLElement>(null);
-  const caret = useRef<number | null>(null);
+  const caret = useRef<[number,number] | null>(null);
   const list = useId();
   const search = pending?.base === paragraph.text ? pending : null;
   const open = !composing && search;
-  const previous = paragraphs[paragraphs.findIndex(p => p.id === paragraph.id) - 1];
-  const topic = search && (paragraph.text.slice(0, search.start).trim() || previous?.text.trim());
+  const current = atOffset(spans, search?.start ?? 0);
+  const previous = paragraphs[paragraphs.findIndex(p => p.id === current.id) - 1];
+  const topic = search && (paragraph.text.slice(current.start, search.start).trim() || previous?.text.trim());
   const context = open && open.command === '下一段' ? [draft.title, previous?.text, topic].filter(Boolean).join(' ') : topic;
-  const rows = open && !open.menu ? rankEvidence(library.items, open.command, context || draft.title, open.query) : [];
+  const localQuery = open && !open.menu ? open.query ||
+    [draft.title.slice(0,40), topic && topic.slice(-105)].filter(Boolean).join('。') : '';
+  const semantic = useVectorQuery(library, localQuery);
+  const items = open && !open.menu && !open.query && (open.command === '相似' || open.command === '积累')
+    ? excludeDraftCopies(library.items, [draft.title, ...paragraphs.map(p => p.text)]) : library.items;
+  const rows = open && !open.menu ? rankEvidence(items, open.command, context || draft.title, open.query, semantic.scores) : [];
+  if (open && open.command === '相似' && !open.query && semantic.scores) {
+    const scores = semantic.scores;
+    rows.sort((a,b) => (scores.get(b.id) ?? -1) - (scores.get(a.id) ?? -1));
+  }
   if (open && !open.menu && !rows.length && !topic && draft.title) {
-    rows.push(...rankEvidence(library.items, open.command, '', open.query));
+    rows.push(...rankEvidence(items, open.command, '', open.query));
   }
   const count = search?.menu ? commands.length : rows.length;
   const selected = Math.min(search?.index ?? 0, Math.max(count - 1, 0));
   const first = Math.floor(selected / 3) * 3;
   const personal = search?.command === '积累' || search?.command === '旧稿' || search?.command === '已发布';
   const similar = search?.command === '相似';
-  const loading = personal ? library.personalLoading : similar ? library.loading : library.readerLoading;
+  const loading = semantic.state === 'pending' || (personal ? library.personalLoading : similar ? library.loading : library.readerLoading);
   const error = personal ? library.personalError : similar ? library.error : library.readerError;
 
   useLayoutEffect(() => {
-    const field = fields.current.get(paragraph.id);
+    const field = fields.current.get(paragraph.id)?.field;
     if (!field) return;
     if (caret.current !== null) {
-      field.setSelectionRange(caret.current, caret.current);
+      field.setSelectionRange(...caret.current);
       caret.current = null;
     }
     const target = menu.current;
     if (!open || !target) return;
-    const preceding = docked ? paragraphs.slice(0, Math.max(0, paragraphs.findIndex(p => p.id === paragraph.id)))
-      .map(p => fields.current.get(p.id)).filter((p): p is HTMLTextAreaElement => !!p) : [];
-    const position = () => place(field, target, open.start, preceding);
+    const position = () => place(field, target, open.start);
     position();
     window.addEventListener('resize', position);
     document.addEventListener('scroll', position, true);
@@ -94,7 +107,7 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
       window.removeEventListener('resize', position);
       document.removeEventListener('scroll', position, true);
     };
-  }, [open, fields, paragraph.id, count, loading, error, first, docked, paragraphs, selected]);
+  }, [open, semantic.scores, fields, paragraph.id, count, loading, error, first, docked, paragraphs, selected]);
 
   function change(value: string, end: number, plain = false) {
     const command = !plain && parseCommand(value, end);
@@ -115,7 +128,7 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
   }
 
   function cancel() {
-    if (search) caret.current = search.start;
+    if (search) caret.current = [search.start, search.end + search.base.length - search.value.length];
     setPending(null);
   }
 
@@ -124,36 +137,42 @@ export function EvidenceField({ paragraph, onText, onCompose, onFocus, onBlur, o
     if (search.menu) {
       const label = commands[index];
       const word = label === '积累' ? '@' : '/' + label;
-      caret.current = search.start + word.length;
-      change(search.value.slice(0, search.start) + word + search.value.slice(search.end), caret.current);
+      const next = search.start + word.length;
+      caret.current = [next,next];
+      change(search.value.slice(0, search.start) + word + search.value.slice(search.end), next);
       return;
     }
     const row = rows[index];
     if (!row) return;
     cancel();
-    if (show) inspect(paragraph.id, row.id);
-    else attach(paragraph.id, row);
+    if (show) inspect(current.id, row.id);
+    else attach(current.id, row);
   }
 
   return <>
     <textarea {...props} ref={field => {
-      if (field) fields.current.set(paragraph.id, field);
-      else fields.current.delete(paragraph.id);
+      for (const span of spans) {
+        if (field) fields.current.set(span.id, {...span,field});
+        else fields.current.delete(span.id);
+      }
       if (typeof ref === 'function') return ref(field);
       if (ref) ref.current = field;
-    }} value={search?.value ?? paragraph.text}
+    }} value={composition ?? search?.value ?? paragraph.text}
       aria-controls={open ? list : undefined}
       aria-activedescendant={open && count ? list + '-' + selected : undefined}
-      onFocus={event => { focus(paragraph.id); onFocus?.(event); }}
+      onFocus={event => { focus(atOffset(spans,event.currentTarget.selectionStart).id); onFocus?.(event); }}
+      onPointerDown={event=>{if(open)cancel();onPointerDown?.(event);}}
+      onSelect={event=>{if(!composing && !open)onSelect?.(event);}}
       onBlur={event => { cancel(); onBlur?.(event); }}
-      onCompositionStart={() => { setComposing(true); onCompose(true); }}
+      onCompositionStart={event => { setComposition(event.currentTarget.value); onCompose(true); }}
       onCompositionEnd={event => {
-        setComposing(false);
+        setComposition(null);
         onCompose(false);
         change(event.currentTarget.value, event.currentTarget.selectionStart);
       }}
       onChange={event => {
         const field = event.currentTarget;
+        if (composing) { setComposition(field.value); return; }
         const type = (event.nativeEvent as InputEvent).inputType;
         change(field.value, field.selectionStart, type === 'insertFromPaste' || type === 'insertFromDrop');
       }}

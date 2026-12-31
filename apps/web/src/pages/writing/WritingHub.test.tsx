@@ -151,12 +151,13 @@ it('标题打磨只应用当前选题已就绪的标题，同行标题仅可溯�
 });
 
 it('编辑器命令窗在没有外部选题指令时也能检索选题并跳到详情', async () => {
-  const element = <StudioSearch domain={domain} memberRef="me" text="书包" library={{items:[],loading:false,search:vi.fn()}}
+  const element = <StudioSearch domain={domain} memberRef="me" text="书包" initialQuery="课本" library={{accounts:[],items:[],loading:false,search:vi.fn()}}
     actions={[]} close={vi.fn()} choose={vi.fn()} />;
   const router = createMemoryRouter([{path:'/ops/creation',element}], { initialEntries:[writingUrl(domain,draft.plan_ref)] });
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+  const field = screen.getByRole<HTMLInputElement>('searchbox');
+  expect(field.value.slice(field.selectionStart!,field.selectionEnd!)).toBe('课本');
   fireEvent.click(screen.getByRole('button',{name:'草稿与选题'}));
-  const field = screen.getByRole('searchbox');
   fireEvent.change(field,{target:{value:'漏带'}});
   expect(await screen.findByRole('button',{name:/怎么避免漏带课本/})).toBeVisible();
   fireEvent.keyDown(field,{key:'Enter'});
@@ -174,4 +175,31 @@ it('素材库首屏混排原作，用关联原作的标题补全缺少标题的�
   const cards = screen.getAllByRole('article');
   expect(cards[3]).toHaveTextContent('同行原作');
   expect(cards[4]).toHaveTextContent('片段3');
+});
+
+it('草稿搜索按当前可读正文计数、仅同修订显示已交付，选题按实际原话显示支持数', async () => {
+  localStorage.setItem('writing:me:domain:draft:account','permitted');
+  const account = { ref:'permitted', name:'写作甲', platform:'xhs' as const, canPublish:true };
+  const previous = {...draft, plan_ref:'older',title:'修订后草稿'};
+  vi.mocked(listPlans).mockResolvedValue({items:[draft,previous],next_cursor:null});
+  vi.mocked(getPlan).mockImplementation(async ref=>({
+    ...draft,plan_ref:ref,document:{...draft.document,paragraphs:[
+      {id:'a',text:'先 看 一 眼'},
+      {id:'hidden',text:'不得显示',material_id:'restricted'},
+    ]},
+  }));
+  vi.mocked(getHandoffs).mockResolvedValue([
+    {plan:draft.plan_ref,revision:draft.revision,work:'current'},
+    {plan:previous.plan_ref,revision:previous.revision-1,work:'old'},
+  ]);
+  const support = {ref:'q',quote:'妈妈说要先收拾书包',materialRef:'reader',role:'support'} as TopicDetail['evidence'][number];
+  vi.mocked(readTopic).mockResolvedValue({...topic,evidence:[support,{...support,ref:'q2',role:'counter'}]});
+  const element=<StudioSearch domain={domain} memberRef="me" text="" library={{accounts:[account],items:[],loading:false,search:vi.fn()}}
+    actions={[]} close={vi.fn()} choose={vi.fn()} />;
+  const router=createMemoryRouter([{path:'/ops/creation',element}],{initialEntries:[writingUrl(domain)]});
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router}/></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'草稿与选题'}));
+  expect((await screen.findByText('写作甲 · 4 字')).closest('button')).toHaveTextContent('已交付');
+  expect((await screen.findByText('个人写案 · 4 字')).closest('button')).not.toHaveTextContent('已交付');
+  expect(await screen.findByText('选题研究 · 支持 1 / 共 2 条原话')).toBeVisible();
 });

@@ -24,7 +24,7 @@ export function StudioDesk({heading, tabs, actions, notices, aside, asideLabel, 
       <div className={css.endNav}>{actions}</div>
     </header>
     {notices}
-    <div className={css.stage}>
+    <div className={css.stage} style={aside && !panel ? {gridTemplateColumns: `minmax(0,${split}%) minmax(0,1fr)`} : undefined}>
       <div className={css.page}>{children}</div>
       {aside && <>
         {!panel && <div role="separator" aria-label="拖动调整左右分栏宽度" aria-orientation="vertical" tabIndex={0}
@@ -43,7 +43,7 @@ export function StudioDesk({heading, tabs, actions, notices, aside, asideLabel, 
               setSplit(clamp(split + (e.key === 'ArrowLeft' ? -2 : 2)));
             } else if (e.key === 'Home') setSplit(52);
           }} />}
-        <aside className={css.side} style={panel ? undefined : {width: (100-split) + '%'}} aria-label={asideLabel}>{aside}</aside>
+        <aside className={css.side} aria-label={asideLabel}>{aside}</aside>
       </>}
     </div>
     {footer && <footer className={css.zenFoot}>{footer}</footer>}

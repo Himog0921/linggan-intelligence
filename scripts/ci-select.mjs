@@ -157,6 +157,7 @@ paths.web_real_chain = [
   'apps/web/src/pages/**/api.ts', 'apps/web/src/pages/**/api.tsx',
   // These existing page components make HTTP requests directly. Keep this list
   // aligned with the source scan in ci-select.test.mjs as new clients appear.
+  'apps/web/src/pages/writing/evidence/vectorWorker.ts', 'apps/web/models/**',
   'apps/web/src/pages/corpus/comments/CommentResearch.tsx',
   'apps/web/src/pages/corpus/comments/CommentResearchSelection.tsx',
   'apps/web/src/pages/corpus/comments/ResearchDashboard.tsx',

@@ -1,9 +1,10 @@
 import { originalReference, recordUse, rememberOriginal } from './library/lastUse';
 import { useHandoffs, workHref } from './handoffHistory';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { printable, prepareSplit, readDeck } from './editions/graphics';
 import { ActionButton } from '../../shared/ActionButton';
+import { formatCountBoundary } from '../../shared/formatting';
 import { EmptyState } from '../../shared/EmptyState';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { MaterialCard } from './MaterialCard';
@@ -31,7 +32,15 @@ import { QuickSwitch } from './QuickSwitch';
 import { ImmersiveFeed, useLibrary, WritingLibrary, type LibraryItem } from './library';
 import { EvidenceCount, EvidenceProvider, EvidenceToolbar, rankEvidence, useEvidence } from './evidence';
 import { sceneTerms } from './library/model';
+import { writingStage } from './library/rail';
+import { RecallBubble } from './library/Recall';
+import { recallMatches } from './library/recallMatches';
+import { useVectorQuery } from './evidence/useVectorQuery';
 import { FlowPaper } from './FlowPaper';
+import { MemoryForm } from './library/MemoryForm';
+import { SelectionBar, type Passage } from './SelectionBar';
+import { loadSpacing, storeSpacing } from './paperSpacing';
+import { restoreRange, selectParagraph } from './paperRanges';
 import { insertExtract, tidyParagraphs, type Cursor } from './draftFlow';
 import css from './Studio.module.css';
 import { WritingSourceIndex } from './WritingSourceIndex';
@@ -44,6 +53,7 @@ import styles from './Writing.module.css';
 type Pane = 'write' | 'materials' | 'preview' | 'canvas';
 const saveLabel = { saved: '已自动保存', dirty: '未保存', saving: '正在保存', failed: '保存未完成', conflict: '版本冲突' };
 
+const characterCount = (text: string) => Array.from(text.replace(/\s/g,'')).length;
 const slots = (row: {id:string; text:string},order=-1)=>Array.from(row.text.matchAll(/【[^】\n]+】/g),m=>({id:row.id,text:m[0],start:m.index,order}));
 function deckMarks(deck: ReturnType<typeof readDeck>) {
   return [deck.heading,deck.subtitle,deck.tags,...deck.pages.flatMap(page=>[page.title??'',page.body??''])]
@@ -89,7 +99,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   library: ReturnType<typeof useLibrary>;
   activate: () => void;
 }) {
-  const { draft, edit } = editor;
+  const { draft } = editor;
   const [params, setParams] = useSearchParams();
   const requestedMaterial = params.get('material');
   const [pane, setPane] = useState<Pane>(requestedMaterial ? 'materials' : params.get('delivery') === '1' ? 'preview' : 'write');
@@ -104,7 +114,12 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
   const [notice, setNotice] = useState('');
   const [copying, setCopying] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  const { attach, fields, unlink, dock, closeDock, insertRef } = useEvidence();
   const addFocus = useRef<string | null>(null);
+  const [separators,setSeparators] = useState(()=>loadSpacing(draft,memberRef));
+  useLayoutEffect(()=>{
+    if(!editor.dirty && editor.status==='saved')storeSpacing(draft,memberRef,separators);
+  },[editor.status,editor.dirty,draft,memberRef,separators]);
   const reviewTrigger = useRef<HTMLButtonElement>(null);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -157,9 +172,9 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
 
   useLayoutEffect(() => {
     if (!addFocus.current || pane !== 'write') return;
-    panel.current?.querySelector<HTMLTextAreaElement>(`textarea[id="${addFocus.current}"]`)?.focus();
+    restoreRange(fields.current,{id:addFocus.current,start:0,end:0});
     addFocus.current = null;
-  }, [pane, doc.paragraphs]);
+  }, [pane, doc.paragraphs, fields]);
 
   function show(next: Pane) {
     setTool(null);
@@ -180,8 +195,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
 
   function locateReview(anchor: string, text?: string) {
     if (editor.composing) return;
-    const field = anchor === 'title' ? titleInput.current :
-      Array.from(panel.current?.querySelectorAll('textarea') ?? []).find(item => item.id === 'writing-paragraph-' + anchor);
+    if(anchor !== 'title')return selectParagraph(fields.current,anchor,text);
+    const field = titleInput.current;
     field?.focus();
     const start = text ? field?.value.indexOf(text) : undefined;
     if (start != null && start >= 0 && text) field?.setSelectionRange(start, start + text.length);
@@ -220,7 +235,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       if (linked?.state !== 'available' || linked.expression_only || material.usage === 'reference_only') return;
     }
     const id = crypto.randomUUID();
-    addFocus.current = `writing-paragraph-${id}`;
+    addFocus.current = id;
     show('write');
     edit(current => {
       const paragraph = { id, text: '', material_id: material?.id ?? null };
@@ -371,12 +386,13 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
 
   const usedProfiles = new Set(draft.sources.filter(item => item.profile_ref && adopted.has(item.material_id)).map(item => item.profile_ref));
   const title = draft.title.trim() || '未命名写案';
-  const count = readableParagraphs(draft).reduce((total, p) => total + Array.from(p.text.trim()).length, 0);
+  const count = readableParagraphs(draft).reduce((total, p) => total + characterCount(p.text), 0);
+  const titleCount = characterCount(draft.title);
+  const [penOffset, setPenOffset] = useState<number>();
   const [activeParagraph, setActiveParagraph] = useState(()=>readableParagraphs(draft).at(-1)?.id);
   const cursor = useRef<Cursor | undefined>(undefined);
   const [help, setHelp] = useState(false);
   const [shelf, setShelf] = useState<'search' | 'reader' | 'feed' | 'collection' | 'history' | null>(params.has('collect') ? 'collection' : params.get('publication') ? 'history' : null);
-  const { attach, fields, unlink, dock, closeDock, insertRef } = useEvidence();
   const [tool, setTool] = useState<'titles' | 'graphics' | 'methods' | 'checks' | null>(null);
   const [prepared, setPrepared] = useState<ReturnType<typeof prepareSplit>>();
   const [immersive, setImmersive] = useState(false);
@@ -423,27 +439,90 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     catch {setNotice('备选标题仅在本次编辑期间保留。');}
   }
   const [shortView, setShortView] = useState(false);
-  const [command, setCommand] = useState(false);
+  const [command, setCommand] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(() => 1 + readDeck(draft).pages.length);
   const hintKey = 'writing.v13.intro:'+memberRef;
   const [dismissed, setDismissed] = useState(()=>readLocal(hintKey,false));
   const lastScroll = useRef(0);
   const [titleFocus, setTitleFocus] = useState(false);
-  const queryCommand = () => { activate(); setCommand(true); };
+  const penIsTitle = useRef(false);
+  const [highlight, setHighlight] = useState('');
+  const [passage,setPassage]=useState<Passage>();
+  const [seed,setSeed]=useState<Passage>();
+  const dismissSelection=useCallback(()=>setPassage(undefined),[]);
+  const titleRange = useRef<Pick<Cursor,'start'|'end'|'direction'>>({start:0,end:0});
+  const pendingSelection=useRef<Cursor | undefined>(undefined);
+  function bookmark(){
+    return {cursor:penIsTitle.current ? {id:'title',...titleRange.current} : cursor.current, separators};
+  }
+  function edit(change:(current:Plan)=>Plan,spacingChanged=false) {
+    editor.edit(change,bookmark(),spacingChanged);
+  }
+  function historyStep(redo=false) {
+    if(editor.composing)return;
+    const saved=editor.restore(bookmark(),redo);
+    if(!saved)return;
+    setSeparators(saved.separators);
+    pendingSelection.current=saved.cursor;
+  }
+  useLayoutEffect(()=>{
+    const saved=pendingSelection.current;
+    if(!saved)return;
+    pendingSelection.current=undefined;
+    if(saved.id==='title'){
+      titleInput.current?.focus();
+      titleInput.current?.setSelectionRange(saved.start,saved.end,saved.direction);
+    }else restoreRange(fields.current,saved);
+  });
+  function queryCommand() {
+    const field=document.activeElement;
+    const selected=field instanceof HTMLTextAreaElement &&
+      (field===titleInput.current || (!visibleRows[contextIndex]?.material_id && fields.current.get(activeParagraph??'')?.field===field)) ?
+      field.value.slice(field.selectionStart,field.selectionEnd).trim().slice(0,32) : '';
+    activate();
+    setCommand(selected);
+  }
+  const backToPen=useCallback(()=>{
+    if(penIsTitle.current && titleInput.current) {
+      const {start,end,direction}=titleRange.current;
+      titleInput.current.focus({preventScroll:true});
+      titleInput.current.setSelectionRange(start,end,direction);
+    } else if(cursor.current)restoreRange(fields.current,cursor.current,true);
+  },[fields]);
   useLayoutEffect(() => {
     if (pane !== 'write') return;
     const page = panel.current?.parentElement;
-    const saved = cursor.current;
-    const field = saved && fields.current.get(saved.id);
-    if (field && saved) {
-      field.focus({preventScroll:true});
-      field.setSelectionRange(saved.start,saved.end);
-    }
+    backToPen();
     if (page) page.scrollTo?.(0, lastScroll.current);
-  }, [pane, fields]);
+  }, [pane, backToPen]);
 
-  const [lastShelf, setLastShelf] = useState<'search' | 'reader' | 'feed' | 'collection' | 'history'>(library.history.publication ? 'history' : 'reader');
+  // The first visit starts with a benchmark. Later visits reuse the rail's tab and filters.
+  const [visitedShelf, setVisitedShelf] = useState(!!shelf);
+  const lastShelf = visitedShelf ? 'reader' : library.history.publication ? 'history' : 'feed';
   const pageOpen = pane === 'write';
+  const fullWidth = !shelf && !tool && !reviewOpen && !dock;
+  useLayoutEffect(() => {
+    const title = titleInput.current;
+    if (!pageOpen || !title) return;
+    // V13 measures the rendered textarea, including wrapped lines and fractional line heights.
+    function fitTitle() {
+      if (!title) return;
+      const scroller = panel.current?.parentElement;
+      const y = scroller?.scrollTop;
+      title.style.height = '0px';
+      title.style.height = title.scrollHeight + 'px';
+      if (scroller && y !== undefined) scroller.scrollTop = y;
+    }
+    fitTitle();
+    // Viewport-relative type can shrink without changing the measured column width.
+    window.addEventListener('resize', fitTitle);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fitTitle);
+    observer?.observe(title);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', fitTitle);
+    };
+  }, [pageOpen, draft.title, fullWidth]);
 
   const preferFocus=useRef(true);
   function toggleFocus() {
@@ -459,23 +538,38 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
 
     if (mode) {
       activate();
-      setLastShelf(mode);
+      setVisitedShelf(true);
       if (!pageOpen) show('write');
     }
-    if (!mode) {
-      const id = cursor.current?.id;
-      if (id) fields.current.get(id)?.focus({ preventScroll: true });
-    }
+    if (!mode) backToPen();
     setShelf(mode);
   }
 
   const visibleRows = readableParagraphs(draft);
-  const editRows = (paragraphs: Paragraph[]) => edit(current => ({ ...current, document: { ...current.document, paragraphs } }));
-  const { receipts, unavailable } = useHandoffs(memberRef, domain, pane === 'preview');
+  const editRows = (paragraphs: Paragraph[], spacingChanged=false) =>
+    edit(current => ({ ...current, document: { ...current.document, paragraphs } }),spacingChanged);
+  const { receipts, unavailable } = useHandoffs(memberRef, domain, pageOpen || pane === 'preview');
   const transfers = receipts.filter(row => row.plan === planId);
   const contextIndex = visibleRows.findIndex(row=>row.id === activeParagraph);
-  const stage = titleFocus ? '标题' : contextIndex <= 0 ? '开头' : contextIndex===visibleRows.length-1 ? '结尾' : '正文';
-  const tooLong = visibleRows.filter(row=>row.text.length>95 && !row.material_id);
+  const contextText=highlight || visibleRows[contextIndex]?.text ||
+    visibleRows.slice(0,Math.max(0,contextIndex)).reverse().find(row=>row.text.trim())?.text || draft.title;
+  const lines = visibleRows.map((row,i) => (i ? separators.get(row.id) ?? '\n\n' : '') + row.text);
+  const manuscript = lines.join('');
+  const currentLine = visibleRows[contextIndex]?.text;
+  const offset = currentLine === undefined || penOffset === undefined ? manuscript.length :
+    lines.slice(0,contextIndex+1).join('').length - currentLine.length + penOffset;
+  const stage = titleFocus ? '标题' : writingStage(manuscript,offset,contextText);
+  const focusWriting = pageOpen && fullWidth && !immersive;
+  const recallQuery = [draft.title, visibleRows[contextIndex-1]?.text, contextText].filter(Boolean).join('。');
+  const semantic = useVectorQuery(library,focusWriting && !editor.composing && command===null ? recallQuery : '');
+  const [pickedMemory, pickMemory] = useState<string>();
+  const memories = focusWriting ? recallMatches(
+    library.items.filter(item=>!library.rail.omitted.includes(item.id)),recallQuery,
+    draft.title+'\n'+manuscript,stage,semantic.scores
+  ) : [];
+  const recallIndex = Math.max(0,memories.findIndex(entry=>entry.item.id===pickedMemory));
+  const memory = memories[recallIndex];
+  const tooLong = visibleRows.filter(row=>characterCount(row.text)>95 && !row.material_id);
   const gaps = visibleRows.flatMap(slots);
   const raw = [...slots({id:'title',text:draft.title}), ...gaps, ...graphicMarks, ...visibleRows.filter(row=>row.material_id && row.text && sources.get(row.material_id)?.text === row.text)];
   function attachHere(item: LibraryItem) {
@@ -495,9 +589,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     recordUse(memberRef, draft, [item.id]);
     setNotice(item.candidate ? '已按落点摘入，保留出处。交接只带自写段落。' : '已插入，可撤销。');
     requestAnimationFrame(() => {
-      const field = fields.current.get(result.id);
-      field?.focus();
-      field?.setSelectionRange(result.offset, result.offset);
+      restoreRange(fields.current,{id:result.id,start:result.offset,end:result.offset});
     });
   }
 
@@ -521,22 +613,40 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor.composing ||
           document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="listbox"]')) return;
       const meta = event.metaKey || event.ctrlKey;
+      const key=event.key.toLowerCase();
+      if (meta && pageOpen && !event.altKey && (key==='z' || key==='y') &&
+        (event.target===titleInput.current || [...fields.current.values()].some(p=>p.field===event.target))){
+        event.preventDefault();
+        historyStep(event.shiftKey || key==='y');
+        return;
+      }
       if (event.key === 'Alt' && !event.repeat && pageOpen && !meta && !event.shiftKey) {
         peek.current=window.setTimeout(()=>{peek.current='open';immerse();},185);
         return;
       }
-      if (event.key==='Tab' && !event.shiftKey && event.target instanceof HTMLTextAreaElement && gaps.length) {
+      if(event.key==='Tab' && event.target instanceof HTMLTextAreaElement && gaps.length) {
         const field=event.target;
-        const start=visibleRows.findIndex(row=>fields.current.get(row.id)===field);
-        const gap=gaps.find(item=>item.order>start || item.order===start && item.start>=field.selectionEnd) ?? gaps[0]!;
-        const target=fields.current.get(gap.id);
-        if(target){event.preventDefault();target.focus();target.setSelectionRange(gap.start,gap.start+gap.text.length);}
+        const locations=gaps.flatMap(gap=>{
+          const part=fields.current.get(gap.id);
+          return part?[{...gap,field:part.field,offset:part.start+gap.start}]:[];
+        });
+        const current=visibleRows.findIndex(row=>fields.current.get(row.id)?.field===field);
+        if(current<0)return;
+        if(event.shiftKey)locations.reverse();
+        const gap=locations.find(item=>item.field===field ?
+          (event.shiftKey ? item.offset<field.selectionStart : item.offset>=field.selectionEnd) :
+          (event.shiftKey ? item.order<current : item.order>current));
+        if(gap){
+          event.preventDefault();
+          restoreRange(fields.current,{id:gap.id,start:gap.start,end:gap.start+gap.text.length});
+        }
         return;
       }
       if (meta && event.key.toLowerCase()==='j' && pageOpen) {
         event.preventDefault();
-        const item=rankEvidence(library.items,'下一段',draft.title+' '+(visibleRows[contextIndex]?.text??''))[0];
-        if(item)insert(item);else openShelf('reader');
+        const item = shelf ? library.items.find(row=>row.id===library.rail.primaryRef.current) :
+          memory?.item ?? rankEvidence(library.items,'下一段',recallQuery,'',semantic.scores)[0];
+        if(item)insert(item);else setStudioToast('这段暂时没有匹配素材');
         return;
       }
       if (meta && event.key.toLowerCase() === 'k') queryCommand();
@@ -552,7 +662,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     }
     function up(event: KeyboardEvent) {
       if (event.key !== 'Alt' || peek.current===null) return;
-      if(peek.current==='open') setImmersive(false);
+      if(peek.current==='open'){setImmersive(false);requestAnimationFrame(backToPen);}
       else immerse();
       cancelPeek();
     }
@@ -618,14 +728,15 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
     onClose={() => {reviewTrigger.current?.focus();setReviewOpen(false);}} /> : shelf ? <WritingLibrary key={shelf} library={library} initialMode={shelf} onDropHeld={removeMaterial} adopted={adopted}
     onCommand={queryCommand} onCanvas={()=>show('canvas')} onMethods={()=>openTool('methods')}
     contextStage={stage} onResearch={()=>show('materials')} onImmerse={immerse} focusAsset={params.get('collect') || undefined} onClose={toggleFocus}
-    contextText={visibleRows.find(p => p.id === activeParagraph)?.text} onPick={addMaterial} onInsert={item => insert(item)} onAttach={attachHere} /> : undefined;
+    contextText={contextText} onPick={addMaterial} onInsert={item => insert(item)} onAttach={attachHere} /> : undefined;
   const footer = pageOpen && <>
     <div className={css.stats}>
-      <span>{count} 字 · 约 {Math.max(1,Math.round(count/280))} 分钟读完{pageCount>1 && ' · '+pageCount+' 张图'}</span>
-      {raw.length>0 && <button className={css.warn} onClick={()=>raw[0]!.id==='graphics'?openTool('graphics'):locateReview(raw[0]!.id,raw[0]!.text)}>待改写原话 {raw.length}</button>}
-      {!!gaps.length && <button className={css.small} onClick={()=>locateReview(gaps[0]!.id,gaps[0]!.text)}>空位 {gaps.length}</button>}
-      {tooLong.length>0 && <button className={css.small} onClick={tidy}><StudioIcon name="align" />{tooLong.length} 段偏长 · 整理</button>}
-      {editor.canUndo && <button className={css.small} disabled={editor.composing} onClick={editor.undo}>撤销</button>}
+      <span>{formatCountBoundary(count).exact} 字 · 约 {Math.max(1,Math.round(count/280))} 分钟读完{pageCount>1 && ' · '+pageCount+' 张图'}</span>
+      {raw.length>0 && <button className={css.warn} title="点击定位到需改写的原话" onClick={()=>raw[0]!.id==='graphics'?openTool('graphics'):locateReview(raw[0]!.id,raw[0]!.text)}>待改写原话 {raw.length}</button>}
+      {!!gaps.length && <button className={css.slot} title="按 Tab 或点击跳转到下一个空位" onClick={()=>locateReview(gaps[0]!.id,gaps[0]!.text)}>空位 {gaps.length}</button>}
+      {tooLong.length>0 && <button className={css.small} title="按小红书短段落节奏自动整理" onClick={tidy}><StudioIcon name="align" />{tooLong.length} 段偏长 · 整理</button>}
+      {!pendingEdits && transfers.some(row=>row.revision === draft.revision) && <span className={css.delivered}>✓ 已交付</span>}
+      {editor.canUndo && <button className={css.small} disabled={editor.composing} onClick={()=>historyStep()}>撤销</button>}
     </div>
     <div className={css.keys} data-focus={!rail}>
       <EvidenceCount />
@@ -634,6 +745,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       <button className={css.small} onClick={() => toggleFocus()}><kbd>⌘⇧↵</kbd> {rail ? '专注' : lastShelf === 'history' && library.history.publication ? '查看原作' : '展开参考'}</button>
       <button className={css.small} aria-label="同行盲测验证" onClick={openLab}><StudioIcon name="grid"/>盲测</button>
     </div>
+    {visitedShelf && memory && <RecallBubble match={memory} use={item=>insert(item)}
+      next={memories.length>1 ? ()=>pickMemory(memories[(recallIndex+1)%memories.length]?.item.id) : undefined} />}
   </>;
   return <>
     <StudioDesk heading={header} tabs={tabs} actions={actions} aside={rail} panel={!!dock || reviewOpen}
@@ -652,7 +765,13 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       {studioToast && <div className={editionStyle.toast} role="status">{studioToast}</div>}
       {notice && <div className={css.notice} role="status">{notice}<button className={css.small} aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
     </>}>
-      <div ref={panel} data-layout={!rail?'focus':reviewOpen || dock?'panel':'paired'} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
+      <div ref={panel} onPointerUp={({target,clientX,clientY})=>{
+        if(!pageOpen || !(target instanceof HTMLTextAreaElement) || target.hasAttribute('aria-controls'))return;
+        const isTitle=target===titleInput.current;
+        if(!isTitle && !visibleRows.some(row=>!row.material_id && fields.current.get(row.id)?.field===target))return;
+        const text=target.value.slice(target.selectionStart,target.selectionEnd).trim();
+        if(text)setPassage({x:clientX,y:clientY,text,title:isTitle});
+      }} data-layout={!rail?'focus':reviewOpen || dock?'panel':'paired'} className={pane === 'canvas' ? css.canvas : pane === 'preview' ? css.delivery : css.paper}>
         {pane === 'canvas' && <section aria-label="写案无限画布">
           <WritingCanvas onNoteCount={setNoteCount} plan={draft} library={library} onChange={edit} onRemove={removeMaterial} onNotice={setNotice} checking={editor.checking} focusCard={materialFocus} onTitle={title => edit(current => ({ ...current, title }))} onWrite={() => show('write')}
             onSlot={(id, slot) => changeMaterial(id, { slot })} onMoveCard={moveCard} onOpenCard={openMaterial} onFind={() => show('materials')} onSelectSlot={slot => {
@@ -664,7 +783,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           <div className={css.meta}>
             <div className={css.identity}>
               <button className={css.badge} aria-label="素材" title="本篇素材" onClick={()=>show('materials')}>小红书图文</button>
-              <select aria-label="参考账号经历" value={library.account?.ref || ''} onFocus={activate} onChange={e=>library.setAccount(e.target.value)}>
+              <span className={css.sep} aria-hidden="true" />
+              <select aria-label="参考账号经历" title="发布账号" value={library.account?.ref || ''} onFocus={activate} onChange={e=>library.setAccount(e.target.value)}>
                 <option value="">个人写案</option>{library.accounts.map(a=><option key={a.ref} value={a.ref}>{a.name}</option>)}
               </select>
             </div>
@@ -676,21 +796,23 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
             </div>
           </div>
           <div className={css.titleRow}>
-            <h1 aria-label={title}><textarea rows={1} ref={titleInput} aria-label="写案标题" value={draft.title} placeholder="写下吸引点开的笔记标题…" onFocus={()=>setTitleFocus(true)} maxLength={200}
+            <h1 aria-label={title}><textarea rows={1} ref={titleInput} aria-label="写案标题" value={draft.title} placeholder="写下吸引点开的笔记标题…" onFocus={()=>{penIsTitle.current=true;setTitleFocus(true);setHighlight('');}} maxLength={200}
+              onSelect={({currentTarget:field})=>{titleRange.current={start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection};}}
               onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
-                  if (!doc.paragraphs.length) fields.current.values().next().value?.focus();
-                  else fields.current.get(visibleRows[0]?.id ?? '')?.focus();
+                  if (!doc.paragraphs.length) fields.current.values().next().value?.field.focus();
+                  else if(cursor.current)restoreRange(fields.current,cursor.current,true);
+                  else fields.current.get(visibleRows[0]?.id ?? '')?.field.focus();
                 }
               }}
               onCompositionStart={() => editor.compose(true)} onCompositionEnd={() => editor.compose(false)}
               onChange={event => edit(current => ({ ...current, title: event.target.value.replace(/[\r\n]+/g, ' ') }))} /></h1>
           </div>
-          <div className={css.metrics}>
-            <progress aria-label="标题字数" max={20} value={Array.from(draft.title).length} />
-            <span title="标题建议控制在 20 字内">{Array.from(draft.title).length} / 20</span>
-            {Array.from(draft.title).length>20 && <span className={css.excess}>超出 {Array.from(draft.title).length-20} 字，双列将截断</span>}
+          <div className={css.metrics} data-length={titleCount > 20 ? 'excess' : titleCount < 10 ? 'short' : 'normal'}>
+            <progress aria-label="标题字数" max={20} value={titleCount} />
+            <span title="标题建议控制在 20 字内">{titleCount} / 20</span>
+            {titleCount>20 && <span className={css.excess}>超出 {titleCount-20} 字，双列将截断</span>}
             {titleIdeas.some(value=>value!==draft.title) && <button className={css.small} onClick={()=>{
               const next = titleIdeas.find(value=>value!==draft.title);
               if (!next) {openTool('titles');return;}
@@ -707,12 +829,11 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           <div className={css.bodyStage} onClick={e=>{
             if(e.target !== e.currentTarget) return;
             const last=visibleRows.at(-1);
-            if (!last) { if(!doc.paragraphs.length) fields.current.values().next().value?.focus();return; }
-            const field=fields.current.get(last.id);
-            field?.focus();field?.setSelectionRange(last.text.length,last.text.length);
+            if (!last) { if(!doc.paragraphs.length) fields.current.values().next().value?.field.focus();return; }
+            restoreRange(fields.current,{id:last.id,start:last.text.length,end:last.text.length});
           }}>
           {shortView && <div className={css.foldGuide}><span>小红书首屏 3 行折叠线</span></div>}
-          <FlowPaper active={activeParagraph} onCollect={library.pocket.loading || assets.busy ? undefined : collect} draft={draft} cursor={cursor} onActive={id=>{setActiveParagraph(id);setTitleFocus(false);}} onEdit={editRows} checking={editor.checking}
+          <FlowPaper locked={!!library.rail.lock} separators={separators} setSeparators={setSeparators} active={activeParagraph} onCollect={library.pocket.loading || assets.busy ? undefined : collect} draft={draft} cursor={cursor} onActive={(id,text,position)=>{setPenOffset(position);penIsTitle.current=false;setActiveParagraph(id);setTitleFocus(false);setHighlight(text);}} onEdit={editRows} checking={editor.checking}
             onCompose={editor.compose} onInsert={insert} onNotice={setNotice} onSource={material => source(material.id)}
             onRemove={removeParagraph} onMove={(id, direction) => editRows(afterParagraph(doc.paragraphs, id, direction))} />
           </div>
@@ -723,7 +844,7 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
         </>}
         {pane === 'materials' && <div className={styles.panel}>
             <div className={styles.rowHeader}><h2>这篇的素材</h2>
-              {editor.canUndo && <button className={css.small} onClick={editor.undo} disabled={editor.composing}>撤销</button>}<Link {...discovery}>继续选材</Link></div>
+              {editor.canUndo && <button className={css.small} onClick={()=>historyStep()} disabled={editor.composing}>撤销</button>}<Link {...discovery}>继续选材</Link></div>
             {targetSlot && <div className={styles.rowHeader}>
               <strong>为「{slotLabel[targetSlot]}」选材料</strong>
               <ActionButton size="compact" variant="quiet" onClick={() => show('canvas')}>返回画布</ActionButton>
@@ -781,8 +902,29 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
           </GraphicDelivery>}
       </div>
     </StudioDesk>
-    {command && <StudioSearch memberRef={memberRef} domain={domain} library={library}
-      close={()=>setCommand(false)} text={title+' '+(visibleRows[contextIndex]?.text ?? '')}
+    {pageOpen && passage && <SelectionBar passage={passage} close={dismissSelection}
+      lock={()=>{
+        library.rail.pin({text:passage.text,stage});
+        library.rail.choose('随文');
+        library.rail.navigate('reader');
+        openShelf('reader');
+      }}
+      remember={()=>setSeed(passage)}
+      search={()=>{activate();setCommand(passage.text.slice(0,28));}}/>}
+    {seed && <MemoryForm library={library}
+      seed={{text:seed.text,title:draft.title || '我的稿件',label:seed.title?'句式':'摘录'}}
+      close={saved=>{
+        setSeed(undefined);
+        if(saved){
+          setNotice('已存入「我的积累」，输入 @ 可找回。');
+          library.rail.navigate('personal');
+          openShelf('reader');
+        }
+        requestAnimationFrame(backToPen);
+      }}/>}
+    {command!==null && <StudioSearch initialQuery={command} memberRef={memberRef} domain={domain} library={library}
+      draftLines={[draft.title, ...visibleRows.map(p => p.text)]}
+      close={()=>setCommand(null)} text={highlight || title+' '+contextText}
       choose={(item,shift)=>{
         if (!pageOpen) show('write');
         if (shift) insert(item);
@@ -793,14 +935,15 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
         }
       }}
       actions={[
-        {title:rail?'切换到专注写作':'展开写作参考',sub:'在纸面和并排参考间切换',tag:'⌘⇧↵',icon:'expand',run:()=>toggleFocus()},
+        {title:rail?'进入专注写作模式':'退出专注写作',sub:rail?'隐藏侧栏，沉浸打字':'展开写作参考',tag:'⌘ ⇧ ↵',icon:'expand',run:()=>toggleFocus()},
         {title:'沉浸刷对标（大图模式）',sub:'对照原文和真实读者评论',tag:'⌥',icon:'eye',run:immerse},
         {title:'从正文一键拆出图文内页',sub:'自动按段落生成小红书 3:4 卡片',tag:'图文',icon:'spark',run:()=>openTool('graphics',true)},
         {title:'智能整理段落节奏',sub:'拆分过长段落，更适合小红书阅读',tag:'排版',icon:'align',run:tidy},
-        {title:(shortView?'隐藏':'显示')+'小红书 3 行折叠线',sub:'检查前 3 行黄金钩子',tag:'写作',icon:'target',run:()=>{show('write');setShortView(!shortView);}},
-        {title:'打开素材画布',sub:'空间拖拽排大纲',tag:'画布',icon:'grid',run:()=>show('canvas')},
-        {title:'打开双视角预览与交付',sub:'详情页和发现页双列测眼缘',tag:'预览',icon:'phone',run:()=>show('preview')},
+        {title:(shortView?'隐藏':'显示')+'小红书 3 行折叠线',sub:'直观检查前 3 行黄金钩子',tag:'写作',icon:'target',run:()=>{show('write');setShortView(!shortView);}},
+        {title:'打开素材画布',sub:'空间拖拽排大纲，支持一键拼入正文',tag:'画布',icon:'grid',run:()=>show('canvas')},
+        {title:'打开双视角预览与交付',sub:'详情页 + 发现页双列测眼缘',tag:'预览',icon:'phone',run:()=>show('preview')},
         {title:'打开选题池',sub:'按读者原话和选题研究起稿',tag:'研究',icon:'stack',run:()=>go('pool')},
+        {title:'审稿盲测 · 同行作品',sub:'先看正文，再揭晓该作品发布后的真实留言',tag:'实测',icon:'stack',run:openLab},
         {title:'回发现找素材',sub:'选题研究与同行作品',tag:'研究',icon:'stack',run:()=>void navigate(discovery.to,{state:discovery.state})},
         {title:'本篇素材',sub:'核对出处和素材用途',tag:'素材',icon:'book',run:()=>show('materials')},
         {title:'历史稿件',sub:'切换运营稿、已发布作品与个人旧稿',tag:'历史',icon:'clock',run:()=>openShelf('history')},
@@ -810,26 +953,24 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       setImmersive(false);
       if (held) {library.rail.navigate('held');openShelf('reader');}
       if (inserted) return;
-      requestAnimationFrame(() => {
-        if (cursor.current) fields.current.get(cursor.current.id)?.focus({ preventScroll: true });
-      });
+      requestAnimationFrame(backToPen);
     }} />}
     {help && <WritingDialog variant="v13" title="灵感 Intelligence V13 · 快捷键与小巧思" onClose={() => setHelp(false)}>
       <div className={css.helpBody}>
-        <p>写作时默认收起参考。<b>配证据</b>可以给粗纲逐段挂出处。写完后点<b>发布前审稿</b>，核对承诺兑现、执行条件和关键信息。点左上角的版本名，可以并排比较同一题的三种写法。</p>
+        <p>写作时默认收起参考。<b>配证据</b>可以给粗纲逐段挂出处。写完后点<b>发布前审稿</b>，核对承诺兑现、执行条件和关键信息。另可查当前可用的真实留言。点左上角的版本名，可以并排比较同一题的三种写法。</p>
         {[
           ['/ 或 @','找原话或个人积累。↑ ↓ 选一条，Tab 挂出处，回车看原文'],
           ['Esc','收起检索或预演，继续写作'],
-          ['⌘ K / Ctrl K','唤出全局指令与本地速搜（支持 ⇧↵ 直接插入）'],
+          ['⌘ K / Ctrl K','唤出全局指令与本地语义速搜（支持 ⇧↵ 直接插入）'],
           ['⌥ / Alt','轻按进入沉浸刷对标，按住临时速览、松开回稿'],
           ['⌥ ↑ ↓ / ⌥ ← →','分栏模式下快捷切换对标作品与翻页'],
-          ['⌘ J / Ctrl J','插入当前匹配素材，Tab 在【空位】间跳转'],
+          ['⌘ J / Ctrl J','一键插入当前最匹配素材，Tab 在【空位】间跳转'],
           ['⌘ ⇧ ↵','进入 / 退出专注写作模式'],
           ['双击画布空白','在画布新建灵感便签，支持一键按顺序拼入正文']
         ].map(([keys,label])=><div key={keys}><kbd>{keys}</kbd><span>{label}</span></div>)}
-        <div><button className={css.small} onClick={()=>{setHelp(false);openLab();}}><StudioIcon name="grid"/>查看 V13 审稿盲测</button>
+        <div className={css.helpActions}><button className={css.small} onClick={()=>{setHelp(false);openLab();}}><StudioIcon name="grid"/>查看 V13 审稿盲测</button>
           <button className={css.deliver} onClick={()=>setHelp(false)}>开始创作</button></div>
-        <small>按账号权限读取素材，在本机匹配。写案、手记和摘录随账号同步。图文排版和置顶备忘保存在本机。</small>
+        <small>素材按账号权限读取，语义检索在本机运行。写案、手记和摘录随账号同步。图文排版、发布账号选择和置顶备忘保存在本机。</small>
       </div>
     </WritingDialog>}
     {sourceId && <SourceDetails material={doc.materials.find(item => item.id === sourceId)} source={sources.get(sourceId)} checking={editor.checking}
@@ -842,7 +983,8 @@ function WritingSurface({ editor, role, memberRef, library, activate }: {
       domain={domain} plan={planId} onClose={() => setSourceId(null)} />}
     {replacement && <ReplaceMaterial plan={draft} material={replacement} close={() => setReplacement(null)} replace={replaceMaterial}/>}
     {lab && <StudioLab library={library} onClose={()=>setLab(false)} />}
-    {handoff && <HandoffDialog mode={handoff} accountName={library.account?.name} memberRef={memberRef} plan={draft} role={role} onClose={() => setHandoff(null)} onWrite={() => { setHandoff(null); addParagraph(); }} />}
+    {handoff && <HandoffDialog mode={handoff} accountName={library.account?.name}
+      accountRef={library.account?.ref} pocket={library.pocket} memberRef={memberRef} plan={draft} role={role} onClose={() => setHandoff(null)} onWrite={() => { setHandoff(null); addParagraph(); }} />}
     {compare && editor.conflict && <WritingDialog title="比较写案版本" onClose={() => setCompare(false)}>
       <p>当前编辑 · {title}</p>
       <div className={styles.paper}>{readableParagraphs(draft).map(paragraph => <p key={paragraph.id}>{paragraph.text}</p>)}</div>

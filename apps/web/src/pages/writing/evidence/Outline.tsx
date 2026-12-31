@@ -1,3 +1,4 @@
+import { useVectorQuery, type Scores } from './useVectorQuery';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { StudioIcon } from '../StudioIcon';
@@ -55,12 +56,11 @@ export function OutlineInput({previous,onRun,onClose}: {
   </WritingDialog>;
 }
 
-function match(items: EvidenceItem[], paragraphs: Paragraph[], title: string) {
+function match(items: EvidenceItem[], paragraphs: Paragraph[], topics: string[], scores?: Scores[]) {
   const used = new Set<string>();
   return paragraphs.map(({id:paragraphId,text},i) => {
     const count = /两[户位种个条家]|2个/.test(text) ? 2 : 1;
-    const topic = [title, paragraphs[i-1]?.text.slice(-34), text].filter(Boolean).join(' ');
-    const pool = rankEvidence(items, intent(text), topic).filter(item => {
+    const pool = rankEvidence(items, intent(text), topics[i]!, '', scores?.[i]).filter(item => {
       if (/为什么|原因|导致|证明/.test(text)) return /因为|由于|原来是|原因是/.test(item.text);
       return true;
     }).map(item => item.id);
@@ -125,7 +125,12 @@ export function Outline({request,owner,save,recheck,onApply,onEdit,onClose}: Par
   const bindings = rows?.flatMap(row => row.skip ? [] : row.pool.slice(0,row.count).flatMap(sourceId =>
     sources.has(sourceId) && !notes.some(n => n.paragraphId === row.paragraphId && n.sourceId === sourceId)
       ? [{paragraphId:row.paragraphId,sourceId}] : [])) ?? [];
-  if (!rows && !library.readerLoading) setRows(match(library.items,request.paragraphs,draft.title));
+  const topics = request.paragraphs.map(({text},i) =>
+    [draft.title, request.paragraphs[i-1]?.text.slice(-34), text].filter(Boolean).join(' '));
+  const semantic = useVectorQuery(library, rows ? '' : topics);
+  if (!rows && !library.readerLoading && semantic.state !== 'pending') {
+    setRows(match(library.items,request.paragraphs,topics,semantic.rows));
+  }
   function change(index:number, patch:Partial<Row>) {
     setRows(list => list && list.map((row,i) => i === index ? {...row,...patch} : row));
   }

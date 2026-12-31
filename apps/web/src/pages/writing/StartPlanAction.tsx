@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { createPlan, getPlan, writingUrl } from './api';
+import { empty, storeDeck } from './editions/graphics';
 import { HubDialog } from './HubShared';
 import { StudioIcon } from './StudioIcon';
 import s from './WritingHub.module.css';
@@ -30,6 +31,8 @@ export function StartPlanAction({ domain, publication, variant }: { domain: stri
     setError('');
     try {
       const plan = await createPlan(domain, title, undefined, id);
+      // A custom topic in V13 seeds the cover once. Later edits keep both titles independent.
+      if (!publication) storeDeck(plan, {...empty, heading:Array.from(title).slice(0,12).join('')});
       setPending(null);
       void navigate(destination(plan.plan_ref), { state });
     } catch (cause) {
@@ -60,7 +63,6 @@ export function StartPlanAction({ domain, publication, variant }: { domain: stri
             disabled={busy || !!pending} value={subject} onChange={event => setSubject(event.target.value)} /></label>
           {error && <p role="alert" className={s.error}>{error}</p>}
           <div className={s.end}>
-            <button type="button" className={s.quiet} onClick={close} disabled={busy}>取消</button>
             <button type="submit" disabled={busy || !subject.trim()} aria-label={pending && error ? '重试新建' : '开始写'}
               className={s.primary}>{busy ? '正在新建' : pending && error ? '重试新建' : '开始写作'}<StudioIcon name="arrow" /></button>
           </div>

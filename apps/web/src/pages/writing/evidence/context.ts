@@ -1,3 +1,4 @@
+import type { PaperFields } from '../paperRanges';
 import type { LibraryItem } from '../library/model';
 import { createContext, useContext } from 'react';
 import type { Paragraph, Plan } from '../api';
@@ -19,7 +20,7 @@ export interface EvidenceState {
   openNotes: (paragraphId?: string) => void;
   outline: () => void;
   focus: (paragraphId: string) => void;
-  fields: React.RefObject<Map<string, HTMLTextAreaElement>>;
+  fields: React.RefObject<PaperFields>;
 }
 
 export const EvidenceContext = createContext<EvidenceState | null>(null);

@@ -1,3 +1,5 @@
+import { useVectorEngine } from '../evidence/useVectorQuery';
+import { useDraftAccount } from './draftAccount';
 import { useRail } from './rail';
 import { usageLinks } from './lastUse';
 import { useState } from 'react';
@@ -147,10 +149,11 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const plan = draft?.plan_ref ?? '';
   const key = ['writing-library', owner || '', domain, role, plan];
   const enabled = !!draft && active;
+  const vectors = useVectorEngine(enabled ? JSON.stringify(key) : '');
   const [feedOpened, openFeed] = useState(false);
   const [historyOpened, openHistory] = useState(false);
   const [readersOpened, openReaders] = useState(false);
-  const [accountId, setAccount] = useState('');
+  const { accountId, setAccount } = useDraftAccount(owner ?? '', domain, options?.collection || options?.workId ? '' : plan);
   const pocket = usePocket(owner, domain);
   const [usage] = useState(() => options?.collection && owner ? usageLinks(owner,domain) : undefined);
   const [pinned] = useState(() => owner && plan ? readNotes(noteKey(owner, plan)).map(note => note.sourceId) : []);
@@ -167,8 +170,9 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const readers = useReaders(key, domain, enabled && !options?.collection && (!options?.workId || readersOpened || feedOpened), false);
   const bookmarks = useReaders(key, domain, enabled, true);
   const found = useSearch(key, domain, enabled);
+  // The native account menu opens before a focus-triggered request could finish.
   const workspace = useQuery({
-    queryKey: [...key, 'accounts', !!options?.collection], enabled: enabled && !options?.hideExperiences, retry: false, gcTime: 0,
+    queryKey: [...key, 'accounts', !!options?.collection], enabled: !!draft && !options?.hideExperiences, retry: false, gcTime: 0,
     queryFn: ({ signal }) => readWorkspace(domain, !!options?.collection, signal),
   });
   const accounts = workspace.isSuccess && !options?.hideExperiences ? workspace.data.accounts : [];
@@ -204,7 +208,7 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const personalLoading = pocket.loading || workspace.isLoading || assets.isLoading || bookmarks.isLoading || history.loading;
   const personalError = pocket.error ? '手记和摘录读取失败，请重新读取。' : issue(workspace.error || assets.error || bookmarks.error || history.error);
   return {
-    rail, scope: {domain,owner,role}, title: draft?.title, items, readerLoading, readerError, personalLoading, personalError, loading: readerLoading || personalLoading,
+    rail, vectors, scope: {domain,owner,role}, title: draft?.title, items, readerLoading, readerError, personalLoading, personalError, loading: readerLoading || personalLoading,
     error: readerError || personalError, accounts, account, setAccount, workspace, assets,
     bookmarks, readers, found, search: found.search,
     topic: draft && [draft.title, readableParagraphs(draft)[0]?.text].filter(Boolean).join(' '),

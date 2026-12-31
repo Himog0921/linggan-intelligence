@@ -2,7 +2,7 @@ import { pickKey, type Paragraph, type Plan } from './api';
 import type { LibraryItem } from './library/model';
 import { readableParagraphs } from './presentation';
 
-export type Cursor = { id: string; start: number; end: number };
+export type Cursor = { id: string; start: number; end: number; endId?: string; direction?: HTMLTextAreaElement['selectionDirection'] };
 
 export function splitLines(paragraph: Paragraph, start: number, end: number, value: string) {
   // Paragraph spacing is rendered by the editor. A blank separator in pasted
@@ -23,6 +23,14 @@ export function insertExtract(plan: Plan, cursor: Cursor | undefined, item: Libr
   const start = target && cursor ? cursor.start : 0;
   const end = target && cursor ? cursor.end : 0;
   const index = target ? doc.paragraphs.indexOf(target) : doc.paragraphs.length;
+  if (cursor?.endId && cursor.endId !== cursor.id) {
+    const last = doc.paragraphs.findIndex(row => row.id === cursor.endId);
+    if (!target || last <= index || doc.paragraphs.slice(index, last + 1).some(row => row.material_id)) return null;
+    const paragraphs = doc.paragraphs.slice();
+    const rest = paragraphs[last]!.text.slice(end);
+    paragraphs.splice(index, last - index + 1, { ...target, text: target.text.slice(0, start) + rest });
+    return insertExtract({ ...plan, document: { ...doc, paragraphs } }, {id:target.id,start,end:start},item);
+  }
   const candidate = item.candidate;
   const original: Paragraph = target ?? { id: crypto.randomUUID(), text: '' };
   const paragraphs = [...doc.paragraphs];

@@ -1,3 +1,4 @@
+import { readDeck } from './editions/graphics';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -251,15 +252,16 @@ it('另存成稿经显式确认，且只带选中的自写正文', async () => {
 });
 
 it('自行起题会创建空的私有写案，而不是运营稿件', async () => {
-  const empty = { ...plan, title: '周一早上', document: { paragraphs: [], materials: [], layout: {} }, sources: [] };
+  const empty = { ...plan, title: '周一早上书包里还差哪一张纸', document: { paragraphs: [], materials: [], layout: {} }, sources: [] };
   vi.mocked(createPlan).mockResolvedValue(empty);
   vi.mocked(getPlan).mockResolvedValue(empty);
   const router = open('');
   fireEvent.click(await screen.findByRole('button', { name: '自己起题' }));
   expect(createPlan).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '周一早上' } });
+  fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '周一早上书包里还差哪一张纸' } });
   fireEvent.click(screen.getByRole('button', { name: '开始写' }));
-  expect(await screen.findByRole('heading', { name: '周一早上' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: '周一早上书包里还差哪一张纸' })).toBeVisible();
+  expect(readDeck(empty).heading).toBe('周一早上书包里还差哪一张');
   expect(router.state.location.search).toContain(`plan=${planId}`);
   expect(createMemberWork).not.toHaveBeenCalled();
 });
@@ -583,13 +585,23 @@ it('选区只允许收下自写内容，挂有原话的段落保留来源', asyn
   const self = await screen.findByDisplayValue('我自己写下的正文。') as HTMLTextAreaElement;
   const borrowed = screen.getByDisplayValue(fromA.text!) as HTMLTextAreaElement;
   fireEvent.select(borrowed, {target:{selectionStart:0,selectionEnd:4}});
-  expect(screen.queryByRole('button',{name:'存到积累'})).not.toBeInTheDocument();
+  fireEvent.pointerUp(borrowed);
+  expect(screen.queryByRole('group',{name:'选区操作'})).not.toBeInTheDocument();
   await screen.findByText('存整段');
   fireEvent.select(self, {target:{selectionStart:1,selectionEnd:5}});
-  fireEvent.click(screen.getByRole('button',{name:'存到积累'}));
+  expect(screen.queryByRole('group',{name:'选区操作'})).not.toBeInTheDocument();
+  fireEvent.pointerUp(self);
+  const selected=within(screen.getByRole('group',{name:'选区操作'}));
+  expect(selected.getByRole('button',{name:'锁定找相似'})).toBeVisible();
+  expect(selected.getByRole('button',{name:'速搜'})).toBeVisible();
+  fireEvent.click(selected.getByRole('button',{name:'存积累'}));
+  const form=within(screen.getByRole('dialog',{name:'记到我的积累'}));
+  expect(form.getByLabelText('积累内容')).toHaveValue('自己写下');
+  expect(form.getByLabelText('素材出处')).toHaveValue(plan.title);
+  fireEvent.click(form.getByRole('button',{name:'保存积累'}));
   expect(await screen.findByText(/已存入「我的积累」/)).toBeInTheDocument();
   expect(changeWritingAssets).toHaveBeenCalledWith(domain,'put',[{kind:'note',key:expect.stringMatching(/^note:/),
-    value:{text:'自己写下',date:expect.any(String)}}]);
+    value:{text:'自己写下\n\n〔积累 · 摘录〕\n出处：写案例子',date:expect.any(String)}}]);
   expect(self.value).toEqual('我自己写下的正文。');
   expect(savePlan).not.toHaveBeenCalled();
 });
@@ -692,4 +704,102 @@ it('显式列项与口语步骤分开核对，原句可在审稿侧栏略过、�
   fireEvent.click(dialog.getByRole('button',{name:'应用并复查'}));
   expect(review.getByText('暂未发现明确缺口')).toBeVisible();
   expect(screen.getByRole('textbox',{name:'写案标题'})).toHaveValue('出门前这样核对');
+});
+
+it('跨段剪切并保存后，键盘撤销、重做和工具栏撤销还原原来的反向选区',async()=>{
+  const paragraphs=['第一段正文','第二段正文','第三段正文'].map((text,i)=>({id:uuid(90+i),material_id:null,text}));
+  const initial={...plan,document:{...plan.document,paragraphs}};
+  vi.mocked(getPlan).mockResolvedValue(initial);
+  open();
+  const body=await screen.findByRole('textbox',{name:'正文'}) as HTMLTextAreaElement;
+  const text=paragraphs.map(p=>p.text).join('\n\n');
+  const start=text.indexOf('二段');
+  act(()=>body.focus());
+  body.setSelectionRange(start,text.length,'backward');
+  fireEvent.select(body);
+  fireEvent.cut(body);
+  fireEvent.change(body,{target:{value:text.slice(0,start),selectionStart:start,selectionEnd:start}});
+  fireEvent.select(body);
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存'})).toBeDisabled());
+  expect(vi.mocked(savePlan).mock.lastCall![0].document.paragraphs).toHaveLength(2);
+  const checkSelection=()=>{
+    expect(body).toHaveFocus();
+    expect(body).toHaveValue(text);
+    expect(body.selectionStart).toBe(start);
+    expect(body.selectionEnd).toBe(text.length);
+    expect(body.selectionDirection).toBe('backward');
+  };
+  fireEvent.keyDown(body,{key:'z',metaKey:true});
+  checkSelection();
+  fireEvent.keyDown(body,{key:'Z',metaKey:true,shiftKey:true});
+  expect(body).toHaveValue(text.slice(0,start));
+  expect(body.selectionStart).toBe(start);
+  expect(body.selectionEnd).toBe(start);
+  const undo=screen.getByRole('button',{name:'撤销'});
+  act(()=>undo.focus());
+  fireEvent.click(undo);
+  checkSelection();
+  fireEvent.click(screen.getByRole('button',{name:'保存'}));
+  await waitFor(()=>expect(savePlan).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(savePlan).mock.lastCall![0]).toMatchObject({revision:initial.revision+1,document:{paragraphs}});
+});
+
+it('跨段选区从预览返回后仍可使用，Tab 与 Shift+Tab 按文稿次序选择重复模板标记',async()=>{
+  const paragraphs=['开头【场景】','正文','结尾【场景】'].map((text,i)=>({id:uuid(90+i),material_id:null,text}));
+  vi.mocked(getPlan).mockResolvedValue({...plan,document:{...plan.document,paragraphs}});
+  open();
+  const body=await screen.findByRole('textbox',{name:'正文'}) as HTMLTextAreaElement;
+  act(()=>body.focus());
+  body.setSelectionRange(2,body.value.length-2);
+  fireEvent.select(body);
+  fireEvent.click(screen.getByRole('button',{name:'预览写案'}));
+  await screen.findByLabelText('写案内容');
+  fireEvent.click(screen.getByRole('button',{name:'写作'}));
+  const current=screen.getByRole('textbox',{name:'正文'}) as HTMLTextAreaElement;
+  expect(current).toHaveFocus();
+  expect(current.selectionStart).toBe(2);
+  expect(current.selectionEnd).toBe(current.value.length-2);
+  current.setSelectionRange(0,0);
+  fireEvent.keyDown(current,{key:'Tab'});
+  expect(current.selectionStart).toBe(2);
+  fireEvent.keyDown(current,{key:'Tab'});
+  expect(current.selectionStart).toBe(current.value.lastIndexOf('【'));
+  fireEvent.keyDown(current,{key:'Tab',shiftKey:true});
+  expect(current.selectionStart).toBe(2);
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('从专注首开图文对标，切至评论库并回稿后保留上次页签', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button', {name:/展开参考/}));
+  expect(await screen.findByRole('button', {name:'对标',pressed:true})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'评论库'}));
+  fireEvent.click(screen.getByRole('button',{name:'关闭参考'}));
+  expect(screen.queryByRole('navigation',{name:'参考内容'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/展开参考/}));
+  expect(await screen.findByRole('button', {name:'评论库',pressed:true})).toBeVisible();
+});
+
+it('选中文字后用快捷键速搜自动带出原句，标题指针选区默认为句式',async()=>{
+  open();
+  const body=await screen.findByDisplayValue('我自己写下的正文。') as HTMLTextAreaElement;
+  act(()=>body.focus());
+  body.setSelectionRange(1,5);
+  fireEvent.select(body);
+  fireEvent.keyDown(body,{key:'k',metaKey:true});
+  const dialog=within(await screen.findByRole('dialog',{name:'全局指令与语义搜索'}));
+  expect(dialog.getByRole('searchbox')).toHaveValue('自己写下');
+  fireEvent.click(dialog.getByRole('button',{name:/关闭/}));
+  const heading=screen.getByRole('textbox',{name:'写案标题'}) as HTMLTextAreaElement;
+  act(()=>heading.focus());
+  heading.setSelectionRange(0,2);
+  fireEvent.select(heading);
+  fireEvent.pointerUp(heading);
+  fireEvent.click(screen.getByRole('button',{name:'存积累'}));
+  const memory=within(screen.getByRole('dialog',{name:'记到我的积累'}));
+  expect(memory.getByLabelText('积累内容')).toHaveValue('写案');
+  expect(memory.getByText('句式')).toBeInTheDocument();
+  expect(savePlan).not.toHaveBeenCalled();
+  expect(changeWritingAssets).not.toHaveBeenCalled();
 });

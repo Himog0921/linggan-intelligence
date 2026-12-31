@@ -168,13 +168,14 @@ it('导入记录把全文当作标题时，列表与另写一版只取短标题�
   expect(createPlan).toHaveBeenCalledWith('domain', title, undefined, expect.any(String));
 });
 
-it('自己起题先填标题，空标题或取消不创建写案', () => {
+it('自己起题先填标题，空标题或关闭不创建写案', () => {
   const router = createMemoryRouter([{ path: '/', element: <StartPlanAction domain="domain" /> }]);
   render(<RouterProvider router={router} />);
   fireEvent.click(screen.getByRole('button', { name: '自己起题' }));
   expect(screen.getByRole('button', { name: '开始写' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '先写一题' } });
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  expect(screen.queryByRole('dialog', { name:'自拟选题' })).toBeNull();
   expect(createPlan).not.toHaveBeenCalled();
 });
 

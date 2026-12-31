@@ -60,6 +60,7 @@
 }
 
 @media(min-width:901px){
+  .studio[data-paper=paired] .stage{display:grid}
   .studio[data-paper=panel] .side:has([data-proof-list]){width:clamp(calc(397 * var(--lgi-v13-unit)),36vw,calc(520 * var(--lgi-v13-unit)))}
 }
 .page,.side{scrollbar-width:thin}

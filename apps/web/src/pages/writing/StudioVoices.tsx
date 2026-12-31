@@ -1,3 +1,4 @@
+import { useVectorQuery } from './evidence/useVectorQuery';
 import { useMemo, useRef, useState } from 'react';
 import { rankEvidence, useEvidence } from './evidence';
 import type { Paragraph, Plan } from './api';
@@ -31,18 +32,19 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
   const [round,next]=useState(0);
   const [choice,choose]=useState<Partial<Record<Mode,number>>>({});
   const [done,mark]=useState<string[]>([]);
-  const [editing,edit]=useState<{mode:Mode;id:string;task:Task;sentence:string;before:string}>();
+  const [editing,edit]=useState<{source:string;id:string;task:Task;sentence:string;before:string}>();
   const [text,change]=useState('');
   const [note,notify]=useState('');
   const cards=useRef(new Map<Mode,HTMLElement>());
   const body=paragraphs.filter(p=>p.text.trim());
+  const semantic=useVectorQuery(library,paragraphs.map(p=>[plan.title,p.text].filter(Boolean).join('。')));
   const candidates=useMemo(()=>{
     const readers=library.items.filter(item=>item.kind==='reader');
     return roles.map(([mode,title,question])=>{
       const used=new Set<string>();
       const ranked=paragraphs.flatMap((p,i)=>{
         if(!p.text.trim())return [];
-        return rankEvidence(readers,mode,p.text).slice(0,5).map((item,j)=>({p,i,item,j}));
+        return rankEvidence(readers,mode,p.text,'',semantic.rows?.[i]).slice(0,5).map((item,j)=>({p,i,item,j}));
       }).sort((a,b)=>a.j-b.j).filter(({item})=>{
         if(used.has(item.id))return false;
         used.add(item.id);return true;
@@ -50,19 +52,23 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
       const row=ranked[((choice[mode]??0)+round)%ranked.length];
       return {mode,title,question,row,many:ranked.length>1};
     });
-  },[paragraphs,library.items,choice,round]);
-  const related=editing && candidates.find(c=>c.mode===editing.mode)?.row;
+  },[paragraphs,library.items,choice,round,semantic.rows]);
+  const related=editing && (() => {
+    const i=paragraphs.findIndex(p=>p.id===editing.id);
+    const item=library.items.find(row=>row.id===editing.source);
+    return item && i>=0 ? {item,p:paragraphs[i]!,i} : undefined;
+  })();
   const deck=readDeck(plan);
   const draft=plan.document.paragraphs;
   const initialQuestion=/周一|漏项/.test(plan.title+body.map(p=>p.text).join('')) && /作业/.test(plan.title)
     ? '你家周一早上更常遇到哪种情况，没开始写，还是写过了才发现漏项？':'你家遇到过类似的情况吗？当时最难的是哪一步？';
   function cycle(){onRequestLibrary?.();next(round+1);notify('');}
-  function start(p:Paragraph,mode:Mode,task:Task){
+  function start(p:Paragraph,source:string,task:Task){
     const parts=p.text.split(/(?<=[。！？])/u).filter(Boolean);
     const sentence=parts.find(v=>/周[日一]|[一二三四五六七八九十0-9]+[点分时遍]|后|昨天|突然|[“”]/u.test(v))??parts[0]??'';
     const headline=sentence.split(/[，。？！]/u).filter(t=>t.length>=4).sort((a,b)=>Math.abs(a.length-11)-Math.abs(b.length-11))[0]||sentence;
     change(task==='试放封面'?headline.slice(0,18):task==='试放前三行'?sentence:task==='结尾互动'?initialQuestion:p.text);
-    edit({mode,id:p.id,task,sentence,before:p.text});notify('');
+    edit({source,id:p.id,task,sentence,before:p.text});notify('');
   }
   function apply(){
     if(!editing || !related || !text.trim())return;
@@ -89,10 +95,10 @@ export function StudioVoices({plan,count,locate,write,lab,shared,cover}:Props){
     <div className={s.quick}>{candidates.map(({mode,row})=>row && <button key={mode} data-tone={mode}
       onClick={()=>cards.current.get(mode)?.scrollIntoView({block:'start',behavior:'smooth'})}>{mode==='现场'?'共鸣':mode}</button>)}</div>
     {candidates.map(({mode,title,question,row,many})=>{
-      if(!row)return <p className={s.none} key={mode}>{title}{'\u3000·\u3000'}{library.readerLoading?'正在核对读者原话…':library.readerError || '暂无贴合原声'}</p>;
+      if(!row)return <p className={s.none} key={mode}>{title}{'\u3000·\u3000'}{library.readerLoading || semantic.state==='pending'?'正在核对读者原话…':library.readerError || '暂无贴合原声'}</p>;
       const {p,i,item}=row;
       const k=JSON.stringify([mode,item.id,p.id,p.text]),checked=done.includes(k);
-      const action=(task:Task)=><button disabled={!!p.material_id && task.startsWith('试放')} onClick={()=>start(p,mode,task)}>{task}</button>;
+      const action=(task:Task)=><button disabled={!!p.material_id && task.startsWith('试放')} onClick={()=>start(p,item.id,task)}>{task}</button>;
       return <article key={mode} ref={el=>{if(el) cards.current.set(mode,el);else cards.current.delete(mode);}}
         data-tone={mode} className={s.entry} aria-label={title}>
         <div className={s.bar}><div><button className={s.tag} onClick={()=>locate(p.id)}>第 {i+1} 段</button><b>{title}</b></div>
