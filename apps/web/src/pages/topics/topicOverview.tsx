@@ -1880,7 +1880,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   <div className={cls("lgi-tm-row")}>
                     {[...group.works.values()].map((w, _k) =>
                       w ? (
-                        btn(esc(title(w)), "reader", w.workRef, "lgi-tm-quiet")
+                        <Fragment key={w.workRef}>
+                          {btn(esc(title(w)), "reader", w.workRef, "lgi-tm-quiet")}
+                        </Fragment>
                       ) : (
                         <span key={_k}>{"比较中的另一篇作品（当前列表未展开）"}</span>
                       ),
@@ -2488,7 +2490,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
           <div className={cls("lgi-tm-section-head")}>
             <div>
               <h3>
-                {`${context.state.stage ? stageNames[context.state.stage] || otherNames[context.state.stage] : "全部阶段"} · 具体场景`}
+                {`${context.state.stage ? esc(stageNames[context.state.stage] || otherNames[context.state.stage] || context.state.stage) : "全部阶段"} · 具体场景`}
               </h3>
               <p>
                 {`${sceneWorks.length} 篇当前材料 · ${groups.length} 个场景${context.state.sceneQuery ? "匹配" : ""}`}

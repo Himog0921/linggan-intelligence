@@ -1,4 +1,4 @@
-//! Retired entry points fail before leases, credentials, a child process or a new ledger row.
+//! Retired entry points fail before leases, credentials, or a new ledger row.
 use super::*;
 use linggan_intelligence::{model_secrets::ModelSecretStore, model_settings::ModelError};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,8 +18,8 @@ impl ModelSecretStore for NoSecrets {
     }
 }
 #[tokio::test]
-#[ignore = "owned PostgreSQL and blocked local process proof only"]
-async fn ai_foundation_retired_handlers_cannot_read_a_secret_touch_work_or_spawn_any_runtime() {
+#[ignore = "owned PostgreSQL proof only"]
+async fn ai_foundation_retired_handlers_cannot_read_a_secret_or_write_ledger_rows() {
     use linggan_intelligence as ai;
     let db = fixture::proof_database("ai_legacy_cutoff").await;
     let secrets = NoSecrets(AtomicUsize::new(0));

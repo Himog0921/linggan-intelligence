@@ -263,3 +263,4 @@
 .assetClosePrompt button {border:1px solid currentColor;background:transparent;padding:var(--lgi-space-1) var(--lgi-space-3);}
 
 .assetLayer {display:contents;}
+:global(.gm-studio .write .cand).titleRisk {color:var(--lgi-danger);background:var(--lgi-danger-soft)}

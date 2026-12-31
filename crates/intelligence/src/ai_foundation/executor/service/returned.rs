@@ -80,9 +80,10 @@ pub(super) async fn claim(
          FROM linggan_ai_returned_response saved JOIN linggan_ai_batch_item_control c USING(invocation_ref,item_ref)
          JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref)
          JOIN linggan_ai_batch_control bc USING(batch_ref)
-         WHERE ((c.state='running' AND bc.state='open'
+         WHERE saved.local_state IS NULL
+           AND ((c.state='running' AND bc.state='open'
            AND (c.lease_expires_at<=clock_timestamp() OR NOT linggan_ai_executor_is_owner(c.lease_instance_ref,c.lease_instance_generation,false)))
-             OR (c.state='failed' AND c.failure_code='ai_dispatch_unknown' AND saved.local_state IS NULL
+             OR (c.state='failed' AND c.failure_code='ai_dispatch_unknown'
                  AND (saved.reconcile_after IS NULL OR saved.reconcile_after<=clock_timestamp())))
            AND (($1::uuid IS NULL AND NOT (item.input_ref ? 'collectionRunRef')) OR (true ", include_str!("../selected_collection_item.sql"),
          ")) ORDER BY saved.received_at,c.item_ref LIMIT 1 FOR UPDATE OF saved,bc,c SKIP LOCKED"

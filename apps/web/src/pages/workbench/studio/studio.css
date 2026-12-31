@@ -728,6 +728,7 @@
 .gm-studio .desk ::placeholder{color:var(--lgi-muted);opacity:1}
 .gm-studio .desk ::selection{background:var(--lgi-studio-selection);color:var(--lgi-ink)}
 .gm-studio .desk :is(.d-search,.gm-studio .d-insp) .aux{color:var(--lgi-muted)}
+.gm-studio .desk :is(.d-search,.insp-body){scrollbar-color:var(--lgi-studio-scroll-line) transparent;scrollbar-width:thin}
 
 .gm-studio .desk .d-search{gap:16px;padding:16px}
 .gm-studio .desk .find{border-color:var(--lgi-studio-edge);height:40px;flex:none}

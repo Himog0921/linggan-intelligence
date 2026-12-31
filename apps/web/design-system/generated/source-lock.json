@@ -1,5 +1,5 @@
 {
-  "fingerprint": "72d72ae642e2840dcf53a5514c2a39ab972b8da5d70f38efc954f091eba6336c",
+  "fingerprint": "7a444f34d0ce6e9e52a7fd834af15b578f93171f39493056572ee752571513c1",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -479,7 +479,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "d84830567b3fe381634840c623c354a9914148fb726c41c01278753dbfa36b6f"
+      "sha256": "c35cc8dcafaccf3172f29af7042f42116d1d08c15624953845aab5a1132f3ddd"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",
@@ -499,7 +499,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "c436f4dbd3c783b2f2d2a5730ebd665ee51c001af08118c9e2aa7b028ab4c932"
+      "sha256": "6602423856d1d050501da7beb0e33b208983392e387655a60b6bd2434d58b3ae"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -519,7 +519,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
-      "sha256": "dba6a85841bc23745ddc8b943b085ca36685a0dc51c1f22e40eb32fad18d258c"
+      "sha256": "1c9337835610eb624fe7f02ef5c3bfbdd3f994cb352df056a41d0a97fdae1444"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",

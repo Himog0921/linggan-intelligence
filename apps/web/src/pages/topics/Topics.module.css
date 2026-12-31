@@ -3433,6 +3433,9 @@ body.topic-map-page {
 :global(#topic-map-root) .lgi-tm-map-nodes > .lgi-tm-journey-node:nth-child(n).is-active .lgi-tm-node-rel::after { background: var(--lgi-signal); }
 
 /* Remove remaining light dividers on the main reading surface. */
+:global(#topic-map-root) .lgi-tm-main :is(.lgi-tm-section, .lgi-tm-callout, .lgi-tm-pattern-grid, .lgi-tm-footer) {
+  border-color: transparent;
+}
 
 /* ---- Responsive ---- */
 @media (max-width: 1360px) {

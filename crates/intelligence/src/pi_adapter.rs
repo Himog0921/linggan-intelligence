@@ -290,18 +290,6 @@ impl PiAdapter {
         adapter
     }
 
-    /// Compatibility constructor for legacy retirement proofs passing both semantic and retired
-    /// embedding lane paths; only the semantic adapter lane remains active.
-    #[doc(hidden)]
-    pub fn configured_with_test_runtimes(
-        node: PathBuf,
-        script: PathBuf,
-        _wemm_python: PathBuf,
-        _wemm_script: PathBuf,
-    ) -> Self {
-        Self::configured_with_test_command(node, script)
-    }
-
     pub async fn call(&self, request: &PiRequest) -> Result<PiResponse, ModelError> {
         self.call_with_submitted(request, None, false).await
     }
