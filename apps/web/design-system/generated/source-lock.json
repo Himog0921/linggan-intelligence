@@ -1,5 +1,5 @@
 {
-  "fingerprint": "187a3245d29c7507b31e71f11085e5a0894e1ef33074f709ff8ae5610b64d981",
+  "fingerprint": "72d72ae642e2840dcf53a5514c2a39ab972b8da5d70f38efc954f091eba6336c",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -391,7 +391,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "0c37f38ff5f11181ae8a4992d227056c4d75be65ad49626614ee1b7a64d2a7db"
+      "sha256": "4518569d086cd5b2d539216a67c2eb98792a9f0b2a37f43101bc75da73667118"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -495,11 +495,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "8a822ae032a378f6f3f1241d795495920641b52d62aed135fa736a19f983045f"
+      "sha256": "f40d7e51a606a46f3833b72b5662782dc3448369f8ac27a0b39d0525fb8c82e1"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "2e5ba4f294c198bd66c8e15608e2365b3dc0cf7a3c99d12c1b880293c27c4d56"
+      "sha256": "c436f4dbd3c783b2f2d2a5730ebd665ee51c001af08118c9e2aa7b028ab4c932"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",

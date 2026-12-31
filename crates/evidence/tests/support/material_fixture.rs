@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 #[path = "../../../../apps/api/src/local_web/full_schema_fixture.rs"]
 mod full_schema;
 use linggan_contracts::{

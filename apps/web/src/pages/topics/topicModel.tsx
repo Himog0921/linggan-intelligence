@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ApiError } from "../../shared/api";
 import { c as cls } from "./styles";
 import type * as T from "./types";
@@ -352,12 +352,12 @@ export function highlighted(text: string, spans: T.Span[] = []) {
   const out: ReactNode[] = [];
   merged.forEach((s) => {
     out.push(
-      <>
+      <Fragment key={s.start}>
         {esc(chars.slice(position, s.start).join(""))}
         {
           <mark>{esc(chars.slice(s.start, s.end).join(""))}</mark>
         }
-      </>,
+      </Fragment>,
     );
     position = s.end;
   });

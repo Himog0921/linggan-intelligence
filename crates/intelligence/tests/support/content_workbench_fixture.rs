@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! #425 isolated PostgreSQL + filesystem proof. Synthetic authorship, no external calls.
 #[path = "../../../evidence/tests/support/research_dossier_fixture.rs"]
 pub mod dossier;

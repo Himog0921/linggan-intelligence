@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use crate::fixture::{submit_package, submit_package_at};
 use linggan_storage_postgres::Database;
 use serde_json::json;

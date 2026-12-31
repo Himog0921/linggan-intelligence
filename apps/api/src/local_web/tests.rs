@@ -1213,26 +1213,6 @@ async fn post_discovery_package(application: Router, package: String) -> axum::r
         .unwrap()
 }
 
-async fn assert_discovery_package_is_accepted(application: Router, package: String) {
-    let response = post_discovery_package(application, package).await;
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-async fn get_successful_utf8_response(application: Router, uri: &str) -> String {
-    let response = application
-        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap()
-}
-
 fn discovery_package(observed_at: &str) -> String {
     format!(
         r#"{{
@@ -1243,20 +1223,6 @@ fn discovery_package(observed_at: &str) -> String {
           "cards":[
             {{"content":{{"platformContentId":"note-api-known","title":"API 接纳卡片 ADHD","creatorDisplayName":"A娃家长","publishedAtSourceText":"{observed_at}","coverCandidate":{{"observedExternalUri":"https://xhscdn.example/api-cover"}}}},"occurrence":{{"query":"ADHD","sort":"comprehensive","observedAt":"{observed_at}","resultPosition":1}}}},
             {{"content":{{"platformContentId":"note-api-unknown","title":"ADHD 未知发布时间","creatorDisplayName":"另一位家长"}},"occurrence":{{"query":"ADHD","sort":"comprehensive","observedAt":"{observed_at}","resultPosition":2}}}}
-          ]
-        }}"#,
-    )
-}
-
-fn shared_api_content_unknown_package(observed_at: &str) -> String {
-    format!(
-        r#"{{
-          "contractVersion":"xhs.discovery.visible-card.v1",
-          "acquisitionSpec":{{"platform":"xhs","query":"ADHD","sort":"comprehensive","target":{{"basis":"maximum_quota","unit":"visible_search_card","maximumQuota":20}}}},
-          "observedAt":"{observed_at}",
-          "coverage":{{"unit":"visible_search_card","visibleCards":1,"stoppedReason":"risk_control"}},
-          "cards":[
-            {{"content":{{"platformContentId":"note-api-known","title":"API 接纳卡片 ADHD","creatorDisplayName":"A娃家长"}},"occurrence":{{"query":"ADHD","sort":"comprehensive","observedAt":"{observed_at}","resultPosition":1}}}}
           ]
         }}"#,
     )

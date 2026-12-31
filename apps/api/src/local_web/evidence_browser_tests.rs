@@ -47,7 +47,6 @@ async fn effects(db: &Database) -> Effects {
 struct Write {
     path: String,
     status: u64,
-    updated: Option<i64>,
 }
 
 fn writes(report: &Value) -> Vec<Write> {
@@ -58,7 +57,6 @@ fn writes(report: &Value) -> Vec<Write> {
         .map(|entry| Write {
             path: entry["path"].as_str().unwrap().to_owned(),
             status: entry["status"].as_u64().unwrap(),
-            updated: entry["updated"].as_i64(),
         })
         .collect()
 }

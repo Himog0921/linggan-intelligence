@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 pub(super) const FULL_MIGRATIONS: &str = concat!(
     "CREATE TABLE linggan_local_schema_migration (\n",
     "  migration_id text PRIMARY KEY,\n",

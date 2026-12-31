@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 #[path = "material_fixture.rs"]
 pub mod fixture;
 use linggan_evidence::*;

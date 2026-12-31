@@ -69,7 +69,8 @@ export function RunLedger({ runs, message, onOpen, summary, refresh }: { runs: r
         setExpanded(event.currentTarget.open);
         if (!event.currentTarget.open) return;
         const bounds = event.currentTarget.getBoundingClientRect();
-        const gap = parseFloat(getComputedStyle(event.currentTarget).getPropertyValue('--lgi-space-4'));
+        const rawGap = parseFloat(getComputedStyle(event.currentTarget).getPropertyValue('--lgi-space-4'));
+        const gap = Number.isFinite(rawGap) ? rawGap : 16;
         const below = window.innerHeight - bounds.bottom - gap;
         const above = bounds.top - gap;
         const opensAbove = above > below;

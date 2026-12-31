@@ -2,7 +2,6 @@
 //! Provider output is explicitly seeded; no model network request is made.
 use super::*;
 use crate::ai_foundation::{TaskKey, batch_store::InputRef, store::Command};
-const TASK: TaskKey = TaskKey::ContentUnderstanding;
 #[allow(dead_code)]
 #[path = "../../topic_map_research/tests/saved_source_fixture.rs"]
 mod support;

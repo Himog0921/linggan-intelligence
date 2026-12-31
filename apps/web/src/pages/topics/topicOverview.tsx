@@ -92,18 +92,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
   ) => (
     <label className={cls("lgi-tm-control")}>
         <span>{esc(label)}</span>
-        <select data-filter={key}>
+        <select data-filter={key} value={String(context.state[key])} onChange={() => {}}>
           {options.map(([value, text]) => (
-            <option
-                value={esc(value)}
-                {...attributes(
-                  String(context.state[key]) === String(value)
-                    ? "selected"
-                    : "",
-                )}
-              >
-                {esc(text)}
-              </option>
+            <option key={value} value={esc(value)}>
+              {esc(text)}
+            </option>
           ))}
         </select>
       </label>
@@ -156,21 +149,25 @@ export function createTopicOverview(context: TopicOverviewContext) {
     const chips = [];
     if (context.state.query)
       chips.push(
-        btn(
-          `关键词：${esc(context.state.query)} · 清除`,
-          "clear-filter",
-          "query",
-          "lgi-tm-quiet",
-        ),
+        <Fragment key="query">
+          {btn(
+            `关键词：${esc(context.state.query)} · 清除`,
+            "clear-filter",
+            "query",
+            "lgi-tm-quiet",
+          )}
+        </Fragment>,
       );
     if (context.state.view === "journey" && context.state.stage)
       chips.push(
-        btn(
-          `${esc(stageNames[context.state.stage] || otherNames[context.state.stage])} · 全部阶段`,
-          "clear-filter",
-          "stage",
-          "lgi-tm-quiet",
-        ),
+        <Fragment key="stage">
+          {btn(
+            `${esc(stageNames[context.state.stage] || otherNames[context.state.stage])} · 全部阶段`,
+            "clear-filter",
+            "stage",
+            "lgi-tm-quiet",
+          )}
+        </Fragment>,
       );
     return (
       <div className={cls("lgi-tm-scope-chips lgi-tm-row")}>
@@ -741,14 +738,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
       if (path.includes(t.topicRef)) return;
       const next = [...path, t.topicRef];
       pickerOptions.push(
-        <option
-            value={esc(t.topicRef)}
-            {...attributes(
-              context.state.topicRef === t.topicRef ? "selected" : "",
-            )}
-          >
-            {`${"　".repeat(path.length)}${esc(t.displayName)}`}
-          </option>,
+        <option key={t.topicRef} value={esc(t.topicRef)}>
+          {`${"　".repeat(path.length)}${esc(t.displayName)}`}
+        </option>,
       );
       childrenByParent.get(t.topicRef)?.forEach((c) => optionBranch(c, next));
     }
@@ -763,13 +755,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
       <>
         <label className={cls("lgi-tm-mobile-tree-picker lgi-tm-control")}>
           <span>{"主题层级 · 全部方向可选择"}</span>
-          <select data-filter={"topicRef"}>
-            <option
-              value={""}
-              {...attributes(!context.state.topicRef ? "selected" : "")}
-            >
-              {"全部方向"}
-            </option>
+          <select data-filter={"topicRef"} value={esc(context.state.topicRef)} onChange={() => {}}>
+            <option value={""}>{"全部方向"}</option>
             {pickerOptions}
           </select>
         </label>
@@ -969,14 +956,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
     return (
       <label className={cls("lgi-tm-control")}>
           <span>{"表现图平台"}</span>
-          <select data-filter={"plotPlatform"}>
+          <select data-filter={"plotPlatform"} value={esc(id)} onChange={() => {}}>
             {platforms.map((p) => (
-              <option
-                  value={esc(p.platform)}
-                  {...attributes(p.platform === id ? "selected" : "")}
-                >
-                  {esc(platformName(p.platform))}
-                </option>
+              <option key={p.platform} value={esc(p.platform)}>
+                {esc(platformName(p.platform))}
+              </option>
             ))}
           </select>
         </label>
@@ -1131,8 +1115,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => (
-                <tr>
+              {rows.map((t, _k) => (
+                <tr key={_k}>
                     <td>
                       <input
                         type={"checkbox"}
@@ -1179,8 +1163,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     </td>
                     <td>
                       {withEmpty(
-                        platformStats(t.statistics).map((p) => (
-                          <p>
+                        platformStats(t.statistics).map((p, _k) => (
+                          <p key={_k}>
                               {`${esc(platformName(p.platform))} · ${p.highPerformanceThreshold == null ? "规则未设置" : pct( p.highPerformanceCount, p.knownLikeCount, )}`}
                               <span className={cls("lgi-tm-subline")}>
                                 {p.highPerformanceThreshold == null
@@ -1200,8 +1184,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     </td>
                     <td>
                       {withEmpty(
-                        platformStats(t.statistics).map((p) => (
-                          <p>
+                        platformStats(t.statistics).map((p, _k) => (
+                          <p key={_k}>
                               {esc(platformName(p.platform))}
                               <br />
                               <span className={cls("lgi-tm-num")}>
@@ -1264,8 +1248,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   className={cls("lgi-tm-scatter-axis")}
                   d={"M67 35V293H916"}
                 ></path>
-                {[0, 0.25, 0.5, 0.75, 1].map((v) => (
-                  <>
+                {[0, 0.25, 0.5, 0.75, 1].map((v, _k) => (
+                  <Fragment key={_k}>
                     <path
                       className={cls("lgi-tm-scatter-grid")}
                       d={"M67 " + String(293 - v * 240) + "H916"}
@@ -1276,7 +1260,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     <text x={67 + v * 800} y={"317"} textAnchor={"middle"}>
                       {Math.round(v * max)}
                     </text>
-                  </>
+                  </Fragment>
                 ))}
                 <text x={"70"} y={"20"}>
                   {`样本爆款率 · ${esc(platformName(platform))}`}
@@ -1288,7 +1272,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   const x = 67 + (p.workCount / max) * 800,
                     y = 293 - (p.highPerformanceCount / p.knownLikeCount) * 240;
                   return (
-                    <g
+                    <g key={i}
                         role={"button"}
                         tabIndex={0}
                         className={cls("lgi-tm-scatter-point")}
@@ -1372,7 +1356,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                 <span>{`${ns.length} 篇当前读取作品`}</span>
               </div>
               {bins.map((b, i) => (
-                <button
+                <button key={i}
                     type={"button"}
                     className={cls("lgi-tm-bin-row")}
                     data-action={"subset"}
@@ -1472,8 +1456,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
               <h4>{"纳入条件"}</h4>
               {inclusion.length ? (
                 <ul>
-                    {inclusion.map((v) => (
-                      <li>{esc(v)}</li>
+                    {inclusion.map((v, _k) => (
+                      <li key={_k}>{esc(v)}</li>
                     ))}
                   </ul>
               ) : (
@@ -1484,8 +1468,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
               <h4>{"排除条件"}</h4>
               {exclusion.length ? (
                 <ul>
-                    {exclusion.map((v) => (
-                      <li>{esc(v)}</li>
+                    {exclusion.map((v, _k) => (
+                      <li key={_k}>{esc(v)}</li>
                     ))}
                   </ul>
               ) : (
@@ -1520,13 +1504,13 @@ export function createTopicOverview(context: TopicOverviewContext) {
     return (
       <details className={cls("lgi-tm-core-details")}>
           <summary>{`与已有主题的关系 · ${rows.length}`}</summary>
-          {rows.map((r) => {
+          {rows.map((r, _k) => {
             const t = list(source?.topics).find(
                 (t) => t.topicRef === r.topicRef,
               ),
               name = t?.displayName || r.displayName || r.label || "已有主题";
             return (
-              <p>
+              <p key={_k}>
                   {r.topicRef
                     ? btn(esc(name), "topic", r.topicRef, "lgi-tm-title-link")
                     : esc(name)}
@@ -1686,12 +1670,12 @@ export function createTopicOverview(context: TopicOverviewContext) {
           )}
           {d.assignments.length ? (
             <div className={cls("lgi-tm-unit-assignments")}>
-                {d.assignments.map((a) => {
+                {d.assignments.map((a, _k) => {
                   const t = list(source?.topics).find(
                     (t) => t.topicRef === a.topicRef && (!a.definitionRef || t.definitionRef === a.definitionRef),
                   );
                   return (
-                    <p>
+                    <p key={_k}>
                         {"归属主题："}
                         {a.topicRef
                           ? btn(
@@ -1734,8 +1718,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
           )}
           {reader ? (
             <div className={cls("lgi-tm-row")}>
-                {citations.map((c) => (
-                  <a
+                {citations.map((c, _k) => (
+                  <a key={_k}
                       className={cls("lgi-tm-button lgi-tm-quiet")}
                       href={
                         "#" +
@@ -1768,7 +1752,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
           <summary>
             {`查看 ${g.rows.length} 条具体讨论、来源与归属依据`}
           </summary>
-          {g.rows.map((r) => discussionUnitView(r))}
+          {g.rows.map((r, _k) => (
+            <Fragment key={`${r.work.workRef}:${_k}`}>{discussionUnitView(r)}</Fragment>
+          ))}
         </details>
     );
   }
@@ -1790,8 +1776,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
           <h3>{"哪些具体问题已形成回答任务？"}</h3>
           <div className={cls("lgi-tm-pattern-grid")}>
             {withEmpty(
-              tasks.slice(0, 6).map(({ angle }) => (
-                <article className={cls("lgi-tm-panel")}>
+              tasks.slice(0, 6).map(({ angle }, _k) => (
+                <article key={_k} className={cls("lgi-tm-panel")}>
                     <h4>{esc(angle.label)}</h4>
                     <p>{esc(angle.answerTask)}</p>
                     {comparisonScopeNote(angle)}
@@ -1873,8 +1859,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
     const groups = sceneGroups(ns, queryText);
     return groups.length ? (
       <div className={cls("lgi-tm-scene-grid")}>
-          {groups.slice(0, limit).map((group) => (
-            <article className={cls("lgi-tm-panel lgi-tm-scene-card")}>
+          {groups.slice(0, limit).map((group, _k) => (
+            <article key={_k} className={cls("lgi-tm-panel lgi-tm-scene-card")}>
                 <h4 title={esc(group.label)}>{esc(group.label)}</h4>
                 <p>
                   {`${group.works.size} 篇${group.unknownOwner ? "已知" : "独立"}来源作品 · ${group.citations.size} 条去重定位依据`}
@@ -1892,11 +1878,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
                 <details className={cls("lgi-tm-scene-sources")}>
                   <summary>{"阅读来源与上下文"}</summary>
                   <div className={cls("lgi-tm-row")}>
-                    {[...group.works.values()].map((w) =>
+                    {[...group.works.values()].map((w, _k) =>
                       w ? (
                         btn(esc(title(w)), "reader", w.workRef, "lgi-tm-quiet")
                       ) : (
-                        <span>{"比较中的另一篇作品（当前列表未展开）"}</span>
+                        <span key={_k}>{"比较中的另一篇作品（当前列表未展开）"}</span>
                       ),
                     )}
                   </div>
@@ -2146,7 +2132,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   function card(w: T.Work) {
     return (
-      <article className={cls("lgi-tm-material")}>
+      <article key={w.workRef} className={cls("lgi-tm-material")}>
           <button
             type={"button"}
             className={cls("lgi-tm-cover")}
@@ -2262,7 +2248,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
             </svg>
             <div className={cls("lgi-tm-map-nodes")}>
               {stations.map((station, i) => (
-                <button
+                <button key={i}
                     type={"button"}
                     className={cls(
                       "lgi-tm-journey-node lgi-tm-station " +
@@ -2392,7 +2378,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   ),
                   label = groups[0]?.label;
                 return (
-                  <tr
+                  <tr key={i}
                       className={cls(
                         context.state.stage === e.stage ? "is-active" : "",
                       )}

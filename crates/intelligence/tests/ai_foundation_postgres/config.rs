@@ -402,7 +402,6 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
     use linggan_intelligence::ai_foundation::prompt::{self, ActivatePrompt, SavePrompt};
     use linggan_intelligence::ai_foundation::skill_binding::{SwitchSkill, switch_skill};
     use linggan_intelligence::ai_foundation::skill_store::{ImportSkill, import_skill};
-    use linggan_intelligence::ai_foundation::store::FoundationError;
     let db = fixture::proof_database("ai_research_methods_current").await;
     let skill = import_skill(
         &db,

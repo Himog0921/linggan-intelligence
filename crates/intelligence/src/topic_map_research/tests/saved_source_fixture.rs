@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Canonical preparation and live saved-source readers against an owned PostgreSQL.
 //! Accepted decisions below are explicit SYNTHETIC fixtures, never provider output.
 //! No retired scheduler, model secret, adapter process, or real model is invoked.

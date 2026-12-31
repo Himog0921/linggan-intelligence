@@ -1155,7 +1155,9 @@ export function createTopicEngine(
                 {`定义 v${esc(t.definitionVersion)} · ${esc(labelState(t.lifecycleState))}`}
               </p>
               <div className={cls("lgi-tm-row")}>
-                {list(t.aliases).map((alias) => badge(alias))}
+                {list(t.aliases).map((alias, _k) => (
+                  <Fragment key={`${alias}:${_k}`}>{badge(alias)}</Fragment>
+                ))}
               </div>
             </>
           ) : (
