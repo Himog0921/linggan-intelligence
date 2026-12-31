@@ -1,0 +1,51 @@
+.cmdk :where(input,button){padding:0;border:none;background:transparent;color:inherit;font:inherit;min-width:0}
+.cmdk[open]{
+  width:min(calc(620 * var(--lgi-v13-unit)),92vw);max-height:min(74vh,calc(560 * var(--lgi-v13-unit)));background:var(--lgi-v13-surface);
+  border-radius:var(--lgi-v13-radius-lg);box-shadow:var(--lgi-v13-shadow-lg);
+  display:flex;flex-direction:column;overflow:hidden;animation:cmdPop .18s var(--lgi-v13-ease);
+}
+@keyframes cmdPop{from{opacity:0;transform:translateY(calc(-8 * var(--lgi-v13-unit))) scale(.985)}to{opacity:1;transform:none}}
+.cmdkHead{
+  display:flex;align-items:center;gap:calc(11 * var(--lgi-v13-unit));padding:0 calc(18 * var(--lgi-v13-unit));height:calc(52 * var(--lgi-v13-unit));flex:none;
+}
+.cmdkHead svg{width:var(--lgi-space-4);height:var(--lgi-space-4);color:var(--lgi-v13-green)}
+.cmdkHead input{flex:1;font-size:calc(15 * var(--lgi-v13-unit));color:var(--lgi-v13-ink-strong);height:100%}
+.cmdkHead input::placeholder{color:var(--lgi-v13-subtle)}
+.cmdkTabs{
+  display:flex;align-items:center;gap:var(--lgi-space-1);padding:calc(6 * var(--lgi-v13-unit)) var(--lgi-space-4) calc(10 * var(--lgi-v13-unit));flex:none;
+}
+.cmdkTabs button{
+  font-size:var(--lgi-space-3);padding:var(--lgi-space-1) calc(10 * var(--lgi-v13-unit));border-radius:calc(7 * var(--lgi-v13-unit));color:var(--lgi-v13-muted);
+}
+.cmdkTabs button:hover{background:var(--lgi-v13-tint);color:var(--lgi-v13-ink-strong)}
+.cmdkTabs button.on{background:var(--lgi-v13-ink-strong);color:var(--lgi-v13-paper);font-weight:560}
+.cmdkList{flex:1;overflow:auto;padding:var(--lgi-space-1) calc(10 * var(--lgi-v13-unit)) calc(10 * var(--lgi-v13-unit))}
+.cmdkSec{font-size:calc(11 * var(--lgi-v13-unit));font-weight:600;color:var(--lgi-v13-subtle);padding:calc(10 * var(--lgi-v13-unit)) calc(10 * var(--lgi-v13-unit)) var(--lgi-space-1);letter-spacing:calc(var(--lgi-ls-data) / 2)}
+.cmdkRow{
+  display:flex;align-items:center;gap:calc(11 * var(--lgi-v13-unit));width:100%;text-align:left;white-space:normal;
+  padding:calc(9 * var(--lgi-v13-unit)) calc(10 * var(--lgi-v13-unit));border-radius:calc(9 * var(--lgi-v13-unit));justify-content:flex-start;
+  font-size:calc(13.5 * var(--lgi-v13-unit));color:var(--lgi-v13-ink);
+}
+.cmdkRow:hover,.cmdkRow.sel{background:var(--lgi-v13-rail);color:var(--lgi-v13-ink-strong)}
+.cmdkRow.sel{background:var(--lgi-v13-green-soft)}
+.cmdkRow .cmdkIcon{
+  width:calc(28 * var(--lgi-v13-unit));height:calc(28 * var(--lgi-v13-unit));border-radius:calc(7 * var(--lgi-v13-unit));background:var(--lgi-v13-rail);color:var(--lgi-v13-muted);
+  display:grid;place-items:center;flex:none;
+}
+.cmdkRow.sel .cmdkIcon{background:var(--lgi-v13-surface);color:var(--lgi-v13-green)}
+.cmdkRow .cmdkMain{flex:1;min-width:0}
+.cmdkRow .cmdkMain b{display:block;font-size:calc(13.5 * var(--lgi-v13-unit));font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmdkRow .cmdkMain small{display:block;font-size:calc(11.5 * var(--lgi-v13-unit));color:var(--lgi-v13-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmdkRow .cmdkTag{font-size:calc(11 * var(--lgi-v13-unit));color:var(--lgi-v13-subtle);flex:none}
+.cmdkFoot{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:calc(9 * var(--lgi-v13-unit)) var(--lgi-space-4);background:var(--lgi-v13-rail);font-size:calc(11 * var(--lgi-v13-unit));color:var(--lgi-v13-muted);flex:none;
+}
+
+.cmdk{border:none;padding:0;margin:min(12vh,var(--lgi-space-24)) auto 0;color:var(--lgi-v13-ink);font:400 calc(14 * var(--lgi-v13-unit))/1.68 var(--lgi-v13-font)}
+.cmdk::backdrop{background:color-mix(in srgb,var(--lgi-v13-ink-strong) 28%,transparent);backdrop-filter:blur(calc(6 * var(--lgi-v13-unit)))}
+.cmdk button{cursor:pointer;line-height:1.45;font-weight:520}
+.cmdk .cmdkHead input,.cmdk .cmdkHead input:focus{font:400 calc(15 * var(--lgi-v13-unit))/1.68 var(--lgi-v13-font);background:var(--lgi-v13-surface);border:none;border-radius:0;padding:0}
+.cmdkMain small{line-height:1.55;font-weight:420}
+.cmdk .cmdkHead input:focus{outline:none;box-shadow:none}
+.cmdk kbd{font:500 calc(10.5 * var(--lgi-v13-unit))/var(--lgi-space-4) var(--lgi-v13-font);min-width:calc(18 * var(--lgi-v13-unit));display:inline-block;text-align:center;white-space:nowrap;background:var(--lgi-v13-tint);color:var(--lgi-v13-ink-2);padding:0 calc(5 * var(--lgi-v13-unit));border-radius:var(--lgi-space-1)}

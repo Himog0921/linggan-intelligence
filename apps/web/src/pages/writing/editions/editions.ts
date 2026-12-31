@@ -73,8 +73,8 @@ export function template(plan: Plan, kind: Angle) {
 
 // A new angle takes the source bindings as candidates. Only a full copy
 // carries the readable text and its adopted links.
-export async function createEdition(plan: Plan, kind: Angle | 'copy', id: string) {
-  const available = new Set(plan.sources.filter(row => row.state === 'available').map(row => row.material_id));
+export async function createEdition(plan: Plan, kind: Angle | 'copy', id: string, omitted: string[] = []) {
+  const available = new Set(plan.sources.filter(row => row.state === 'available' && (kind === 'copy' || !omitted.includes(row.material_id))).map(row => row.material_id));
   const content = kind === 'copy' ? null : template(plan, kind);
   const paragraphs = content ? content.lines.map(text => ({ id: crypto.randomUUID(), text, material_id: null })) : readableParagraphs(plan);
   const adopted = new Set(paragraphs.map(row => row.material_id));

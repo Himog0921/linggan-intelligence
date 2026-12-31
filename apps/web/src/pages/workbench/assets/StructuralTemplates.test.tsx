@@ -150,6 +150,6 @@ it('retains unsaved name and tags when a search excludes the selection and histo
 it('样板库为空时直接引导选择运营稿，避免显示无用的筛选', async () => {
   vi.mocked(api.listTemplates).mockResolvedValue([]);
   wrap(<StructuralTemplateLibrary domainRef={work} onPendingChange={() => {}} />);
-  expect(await screen.findByRole('link', { name: /去选择运营稿/ })).toHaveAttribute('href', '/ops/creation?domain=' + work + '&section=works');
+  expect(await screen.findByRole('link', { name: /去选择运营稿/ })).toHaveAttribute('href', '/ops/creation?view=writing&domain=' + work + '&hub=history');
   expect(screen.queryByRole('combobox', { name: '样板状态' })).toBeNull();
 });

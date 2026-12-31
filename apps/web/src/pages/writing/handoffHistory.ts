@@ -16,7 +16,7 @@ export function rememberHandoff(owner: string, domain: string, receipt: Receipt)
     return true;
   } catch { return false; }
 }
-export const workHref = (domain: string, work: string) => '/ops/creation?' + new URLSearchParams({ domain, work, view: 'body' });
+export const workHref = (domain: string, work: string) => '/ops/creation?' + new URLSearchParams({ domain, work, view: 'writing' });
 
 export function useHandoffs(owner: string | undefined, domain: string, active = true) {
   const remote = useQuery({
@@ -28,5 +28,5 @@ export function useHandoffs(owner: string | undefined, domain: string, active = 
   const local = owner && active ? read(owner,domain) : [];
   const ids = new Set(remote.data?.map(row => row.work));
   // Older servers created the work without a receipt. Keep genuine local links.
-  return { receipts: [...local.filter(row => !ids.has(row.work)), ...remote.data ?? []], unavailable: remote.isError };
+  return { receipts: [...local.filter(row => !ids.has(row.work)), ...remote.data ?? []], pending: remote.isPending, unavailable: remote.isError };
 }

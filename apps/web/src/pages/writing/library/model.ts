@@ -2,7 +2,7 @@ import { authorOrUnknown } from '../../../shared/formatting';
 import type { Detail } from '../../insights/api';
 import type { ReaderMaterial } from '../../insights/materialsApi';
 import type { Experience } from '../../workbench/assets/assetsModel';
-import { sourceKey, writingUrl, type Plan } from '../api';
+import { sourceKey, writingUrl, type Plan, type Material } from '../api';
 import type { EvidenceItem } from '../evidence/model';
 import { readableParagraphs } from '../presentation';
 import { fromQuote, fromWork } from './candidate';
@@ -14,22 +14,30 @@ export type LibraryItem = EvidenceItem & {
   saved?: boolean;
   date?: string | null;
   held?: boolean;
+  heldMaterial?: Material;
   oldPlan?: string;
   manual?: boolean;
   lastUse?: { href: string; label: string };
 };
 
 export function readerItems(reader: ReaderMaterial): LibraryItem[] {
-  if (reader.counter) return [];
-  return reader.quotes.map(quote => {
+  return reader.quotes.flatMap<LibraryItem>(quote => {
+    const citation = quote.citation;
+    const counter = reader.counter || citation?.role === 'counter';
+    if (!quote.text.trim()) return [];
+    // A material can mix several voices. Only expose an explicitly cited counterexample,
+    // and only as a read-only comparison, never as a supporting quotation.
+    if (counter && (!citation || citation.role !== 'counter' || citation.ref !== quote.ref ||
+        citation.profile !== reader.profile || citation.quote !== quote.text)) return [];
     const candidate = fromQuote(reader, quote);
-    return {
-      id: sourceKey(candidate.material.source), kind: 'reader', label: '读者原话', text: quote.text,
+    return [{
+      id: sourceKey(candidate.material.source), kind: 'reader', label: counter ? '反例' : '读者原话', text: quote.text,
       title: reader.workTitle || '作品标题待补', context: quote.context ?? undefined,
       research: [reader.scene, reader.action, reader.trigger, reader.condition, reader.outcome, reader.statement]
         .filter(Boolean).join(' '),
       date: quote.occurredAt || reader.observedAt, candidate, reader, saved: reader.bookmarked,
-    };
+      ...(counter ? {referenceOnly:true} : {}),
+    }];
   });
 }
 
@@ -45,7 +53,7 @@ export function materialItems(plan: Plan): LibraryItem[] {
       id: reader ? sourceKey(material.source) : JSON.stringify([material.source, pin]),
       text, title: source.title || '作品标题待补', kind: reader ? 'reader' : 'work',
       label: reader ? '读者原话' : material.source.kind === 'work' ? '作品参考' : '选题素材',
-      context: source.context ?? undefined, candidate: { material, source, pin }, held: true,
+      context: source.context ?? undefined, candidate: { material, source, pin }, held: true, heldMaterial: material,
     }];
   });
 }

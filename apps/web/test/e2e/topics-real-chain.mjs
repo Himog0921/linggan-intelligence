@@ -428,41 +428,52 @@ try {
       assert.equal(work.revision.document.angle, "切入角度：只保留这条明确材料\n\n复用意图：未指定");
       assert.equal(work.revision.document.ideaRef, target.ideaRef);
       assert.deepEqual(work.revision.document.materials.map(material => material.workRef), [selectedRef], "handoff retains the frozen source work");
-      await page.getByRole("region", { name: "正文编辑" }).getByText("选题意图", { exact: true }).waitFor();
-      await page.getByRole("region", { name: "正文编辑" }).locator(".intent b").filter({ hasText: "切入角度：只保留这条明确材料" }).waitFor();
+      const paper = page.getByRole("main", { name: "历史稿件编辑" });
+      await paper.getByText("选题意图", { exact: true }).waitFor();
+      await paper.getByText(/切入角度：只保留这条明确材料/).waitFor();
+      await paper.getByText("关联素材 · 1", { exact: true }).click();
+      await paper.locator("details p").filter({ hasText: "合成材料" }).waitFor();
       await page.screenshot({ path: path.join(dir, "topic-handoff-creation.png"), fullPage: true });
-      await page.goto(`${origin}/ops/creation?${new URLSearchParams({domain, work: target.workId, view: "desk"})}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "找材料", exact: true }).click();
-      const shelf = page.getByRole("complementary", { name: "找材料", exact: true });
-      await shelf.getByRole("button", { name: "本篇材料", exact: true }).waitFor();
-      assert.equal(await shelf.getByRole("button", { name: "本篇材料", exact: true }).getAttribute("aria-pressed"), "true");
-      const savePath = `/ops/api/creation/works/${target.workId}/save`;
-      commandPaths.add(savePath);
-      const savedCanvas = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === savePath);
-      const source = shelf.locator(".d-res-item").filter({ hasText: "SYNTHETIC ONLY" });
-      await source.waitFor();
-      assert.equal(await shelf.getByRole("button", { name: "放进框", exact: true }).count(), 2, "fixture must expose both title and body fragments");
-      const anchored = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/ops/api/creation/sources/validate");
-      await source.getByRole("button", { name: "放进框", exact: true }).click();
-      const anchorResponse = await anchored;
-      assert.equal(anchorResponse.status(), 200);
-      const anchor = await anchorResponse.json();
+
+      // Source validation stays a server contract even after retiring the old material desk.
+      const resolved = await page.request.post(origin + "/ops/api/creation/sources/resolve", {
+        headers: { Origin: origin }, data: { domainRef: domain, selections: work.revision.document.materials },
+      });
+      assert.equal(resolved.status(), 200);
+      const { documents } = await resolved.json();
+      assert.equal(documents.length, 1);
+      const { fragments } = documents[0];
+      assert.deepEqual(fragments.map(f => f.field).sort(), ["body", "title"]);
+      const { asOf, blockRef, sourceKind, sourceRef, workRef, field, sourceVersion, text: sourceText } = fragments.find(f => f.field === "body");
+      assert.match(sourceText, /SYNTHETIC ONLY/);
+      const validated = await page.request.post(origin + "/ops/api/creation/sources/validate", {
+        headers: { Origin: origin },
+        data: { domainRef: domain, asOf, blockRef, sourceKind, sourceRef, workRef, field, sourceVersion, start: 0, end: Array.from(sourceText).length },
+      });
+      assert.equal(validated.status(), 200);
+      const anchor = await validated.json();
       assert.equal(anchor.citation.workRef, selectedRef);
       assert.equal(anchor.citation.field, "body");
-      const card = page.locator(".mcard").filter({ hasText: "SYNTHETIC ONLY" });
-      await card.waitFor();
-      assert.equal((await savedCanvas).status(), 200);
-      await source.getByText("已在这个框里", { exact: true }).waitFor();
-      assert.equal(await shelf.getByRole("button", { name: "放进框", exact: true }).count(), 1, "adding body must not mark the separate title fragment as placed");
-      await shelf.getByRole("button", { name: "收起找材料", exact: true }).click();
-      await card.click();
-      await card.getByRole("button", { name: "展开原文", exact: true }).click();
-      await page.getByRole("region", { name: "原文与来源", exact: true }).getByText(anchor.selectedText, { exact: true }).waitFor();
-      await page.screenshot({ path: path.join(dir, "topic-handoff-source-consumed.png"), fullPage: true });
+      assert.equal(anchor.selectedText, sourceText);
+
+      const savePath = `/ops/api/creation/works/${target.workId}/save`;
+      commandPaths.add(savePath);
+      const newText = "只保留手工选定的来源。";
+      await paper.getByLabel("正文", { exact: true }).fill(newText);
+      const savedPaper = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === savePath);
+      await paper.getByRole("button", { name: "保存稿件", exact: true }).click();
+      assert.equal((await savedPaper).status(), 200);
+      await paper.getByText("✓ 已保存", { exact: true }).waitFor();
       const consumed = await (await page.request.get(`${origin}/ops/api/creation/works/${target.workId}`)).json();
-      assert.equal(consumed.revision.document.canvas.length, 1);
-      assert.equal(consumed.revision.document.excerpts[0].citation.workRef, selectedRef);
-      assert.equal(consumed.revision.document.excerpts[0].selectedText, anchor.selectedText);
+      assert.deepEqual(consumed.revision.document.paragraphs.map(p => p.text), [newText]);
+      for (const key of ["angle", "ideaRef", "materials", "canvas", "excerpts"]) {
+        assert.deepEqual(consumed.revision.document[key], work.revision.document[key], "正文改稿保留 " + key);
+      }
+      await page.goto(`${origin}/ops/creation?${new URLSearchParams({domain, work: target.workId, view: "desk"})}`, { waitUntil: "networkidle" });
+      assert.equal(await paper.getByLabel("正文", { exact: true }).inputValue(), newText);
+      await paper.getByText("关联素材 · 1", { exact: true }).click();
+      await paper.locator("details p").filter({ hasText: "合成材料" }).waitFor();
+      await page.screenshot({ path: path.join(dir, "topic-handoff-source-consumed.png"), fullPage: true });
       await go();
       await action("saved");
       await action("saved-materials", saved.body.subjectRef);

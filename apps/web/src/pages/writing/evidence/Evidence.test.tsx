@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import * as api from '../api';
+import { useEvidence } from './context';
+import { readNotes,noteKey } from './notes';
 import type { Plan } from '../api';
 import { EvidenceProvider, EvidenceField, EvidenceToolbar, EvidenceCount, EvidenceNotes } from './index';
 import { appendNotes, parseCommand, rankEvidence, type EvidenceItem } from './model';
@@ -82,7 +86,7 @@ it('方向键选取、Tab 仅挂证，回车看出处后回到原文光标，Esc
   expect(onRequestLibrary).toHaveBeenCalledTimes(4);
   expect(screen.getByText(other.text)).toBeVisible();
   await user.click(screen.getByText('取下'));
-  expect(screen.getByText('证据 0')).toBeVisible();
+  expect(screen.getByRole('button',{name:'证据 0'})).toBeVisible();
   await user.click(screen.getByText('撤销'));
   expect(screen.getByText('证据 1')).toBeVisible();
 });
@@ -113,9 +117,9 @@ it('只存标识，切换账号、稿件、成员和段落后不重现失效内�
   expect(screen.queryByText(personal.text)).toBeNull();
   expect(screen.getByText(/当前无法核对出处/)).toBeVisible();
   view.rerender(editor(items, { ...plan, plan_ref: 'elsewhere' }));
-  expect(screen.getByText('证据 0')).toBeVisible();
+  expect(screen.getByRole('button',{name:'证据 0'})).toBeVisible();
   view.rerender(editor(items, plan, 'another'));
-  expect(screen.getByText('证据 0')).toBeVisible();
+  expect(screen.getByRole('button',{name:'证据 0'})).toBeVisible();
   view.rerender(editor(items, { ...plan, document: { ...plan.document, paragraphs: plan.document.paragraphs.slice(1) } }));
   expect(screen.getByText(/待重挂/)).toBeVisible();
   expect(screen.queryByText(personal.text)).toBeNull();
@@ -137,7 +141,7 @@ it('粗纲逐段预览、换选、固定、跳过和批量撤销，不写入原�
   expect(screen.getByText('证据 2')).toBeVisible();
   expect(onText).not.toHaveBeenCalled();
   await user.click(screen.getByText('撤销'));
-  expect(screen.getByText('证据 0')).toBeVisible();
+  expect(screen.getByRole('button',{name:'证据 0'})).toBeVisible();
 });
 
 it('空白首段仍可检索，收藏加载后 @ 可选取第四条及以后，掉权立即撤下', async () => {
@@ -204,4 +208,56 @@ it('粗纲预览按出处标识核对，失效时撤下原话，保留其他可�
   expect(screen.getByText('证据 1')).toBeVisible();
   expect(screen.getByRole('button', { name: '第 2 段的出处' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '第 1 段的出处' })).toBeNull();
+});
+
+function MatchedPanel() {
+  return <aside>{useEvidence().dock}</aside>;
+}
+
+it('V13 配证据先开弹窗，确认后才打开右侧，页脚证据弹窗关闭后仍保留右侧匹配结果', async () => {
+  const user = userEvent.setup();
+  render(<EvidenceProvider docked draft={plan} owner="writer" library={{items,loading:false,readerLoading:false,personalLoading:false}}>
+    <EvidenceToolbar/><MatchedPanel/><EvidenceCount/>
+  </EvidenceProvider>);
+  await user.click(screen.getByText('配证据'));
+  const outline = screen.getByRole('dialog',{name:'给粗纲配证据'});
+  expect(within(outline).getByRole('textbox',{name:'粗纲'})).toHaveValue('周一作业😀\n怎么做作业');
+  expect(screen.getByRole('complementary')).toBeEmptyDOMElement();
+  await user.click(within(outline).getByText('匹配原话'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const panel = within(screen.getByRole('complementary'));
+  expect(panel.getByText('调整分段')).toBeVisible();
+  await user.click(panel.getAllByText('固定')[0]!);
+  await user.click(screen.getAllByRole('button',{name:'证据 0'}).at(-1)!);
+  const evidence = screen.getByRole('dialog',{name:'本篇证据'});
+  expect(within(evidence).getByText('置顶评论备忘')).toBeVisible();
+  await user.click(within(evidence).getByRole('button',{name:'关闭'}));
+  expect(panel.getByText('已固定')).toBeVisible();
+  await user.click(panel.getByText('采用所选证据'));
+  expect(screen.getByRole('complementary')).toBeEmptyDOMElement();
+  expect(screen.getByText('证据 2')).toBeVisible();
+});
+
+it('粗纲重新分段仅在显式确认后建立新写案，证据绑定新段落且不进入正文', async () => {
+  const user = userEvent.setup();
+  const create = vi.spyOn(api,'createPlan').mockImplementation(async (_,title,document,plan_ref) =>
+    ({...plan,title,document:document!,plan_ref:plan_ref!}));
+  const save = vi.fn(async()=>true);
+  const recheck = vi.fn(async()=>plan);
+  render(<MemoryRouter><EvidenceProvider docked draft={plan} owner="writer" library={{items,loading:false,readerLoading:false,personalLoading:false}}
+    save={save} recheck={recheck}>
+    <EvidenceToolbar/><MatchedPanel/>
+  </EvidenceProvider></MemoryRouter>);
+  await user.click(screen.getByText('配证据'));
+  fireEvent.change(screen.getByRole('textbox',{name:'粗纲'}),{target:{value:'周一作业，结尾留个互动'}});
+  await user.click(screen.getByText('匹配原话'));
+  expect(create).not.toHaveBeenCalled();
+  await user.click(screen.getByText('另存为新稿并挂证据'));
+  expect(save).toHaveBeenCalledOnce();
+  expect(recheck).toHaveBeenCalledOnce();
+  const [, , document, id] = create.mock.calls[0]!;
+  expect(document!.paragraphs.map(p=>p.text)).toEqual(['周一作业','结尾留个互动']);
+  expect(readNotes(noteKey('writer',id!))).toContainEqual({no:1,paragraphId:document!.paragraphs[0]!.id,sourceId:scene.id});
+  expect(readNotes(noteKey('writer',plan.plan_ref))).toEqual([]);
+  create.mockRestore();
 });

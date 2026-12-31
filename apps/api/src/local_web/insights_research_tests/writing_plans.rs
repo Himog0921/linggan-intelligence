@@ -94,6 +94,66 @@ async fn writing_command(t: &Proof, seed: &Seed, aid: Uuid, linked: &str) -> Val
     json!({"plan_ref":aid,"domain_ref":t.domain,"title":"我的写案","document":document})
 }
 
+async fn check_visibility(t: &Proof, aid: Uuid, path: &str, listing: &str, made: &Value) {
+    let visibility = format!("{path}/visibility");
+    let removed = format!("{listing}&removed=true");
+    let hide = json!({"domain_ref":t.domain,"removed":true});
+    call(t, &t.owner, "PUT", &visibility, hide.clone(), 404).await;
+    call(t, &t.outsider, "PUT", &visibility, hide.clone(), 403).await;
+    call(
+        t,
+        &t.reader,
+        "PUT",
+        &visibility,
+        json!({"domain_ref":t.domain}),
+        422,
+    )
+    .await;
+    let active = call(t, &t.reader, "GET", listing, Value::Null, 200).await;
+    for _ in 0..2 {
+        assert_eq!(
+            call(t, &t.reader, "PUT", &visibility, hide.clone(), 200).await,
+            json!({"plan_ref":aid,"removed":true})
+        );
+    }
+    assert_eq!(
+        call(t, &t.reader, "GET", listing, Value::Null, 200).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        call(t, &t.reader, "GET", &removed, Value::Null, 200).await,
+        active
+    );
+    assert_eq!(
+        call(t, &t.owner, "GET", &removed, Value::Null, 200).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        call(t, &t.reader, "GET", path, Value::Null, 200).await,
+        *made
+    );
+    assert_eq!(
+        call(
+            t,
+            &t.reader,
+            "PUT",
+            &visibility,
+            json!({"domain_ref":t.domain,"removed":false}),
+            200
+        )
+        .await,
+        json!({"plan_ref":aid,"removed":false})
+    );
+    assert_eq!(
+        call(t, &t.reader, "GET", listing, Value::Null, 200).await,
+        active
+    );
+    assert_eq!(
+        call(t, &t.reader, "GET", &removed, Value::Null, 200).await["items"],
+        json!([])
+    );
+}
+
 #[tokio::test]
 #[ignore = "isolated PostgreSQL with synthetic external work, exact source evidence and member sessions"]
 async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
@@ -141,6 +201,8 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     );
     call(&t, &t.outsider, "GET", &listing, Value::Null, 403).await;
     call(&t, &t.owner, "GET", &path, Value::Null, 404).await;
+
+    check_visibility(&t, aid, &path, &listing, &made).await;
 
     let save = json!({"expected_revision":1,"title":"改过的写案","document":made["document"]});
     call(&t, &t.restricted, "PUT", &path, save.clone(), 404).await;

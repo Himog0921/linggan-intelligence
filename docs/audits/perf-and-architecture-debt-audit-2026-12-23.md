@@ -155,7 +155,7 @@ worker、API 仅有二进制目标。原验收命令指定 `--lib` 会报错，w
 
 ### 4.5 前端容错与退役配置 · ARCH-06
 
-路由已有 `PageLoadFailure`。[MaterialDeskLoadBoundary](../../apps/web/src/app/PageLoadFailure.tsx)已用于[工作台](../../apps/web/src/pages/workbench/WorkbenchPage.tsx)，可在材料区失败时保留编辑器。其他区域应按实际影响补齐。`env.example`、部署说明及运行脚本未找到仍有效的 `LINGGAN_OPPORTUNITY_CARD`、`LINGGAN_OPPORTUNITY_V2` 配置，部署机实际环境未核实。
+路由已有 `PageLoadFailure`。[MaterialDeskLoadBoundary](../../apps/web/src/app/PageLoadFailure.tsx)已用于当时的工作台（`WorkbenchPage.tsx` 已下线，现见[写作入口](../../apps/web/src/pages/writing/WritingPage.tsx)），可在材料区失败时保留编辑器。其他区域应按实际影响补齐。`env.example`、部署说明及运行脚本未找到仍有效的 `LINGGAN_OPPORTUNITY_CARD`、`LINGGAN_OPPORTUNITY_V2` 配置，部署机实际环境未核实。
 
 ## 5. 证据边界
 

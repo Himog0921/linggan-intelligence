@@ -13,7 +13,7 @@ out = pathlib.Path(sys.argv[1])
 dump = (B04 / 'app-css.txt').read_text()
 chunks = re.split(r'(?m)^/\* (\S+) \*/\n', dump)
 keep = ('styles/lids_tokens.css', 'styles/shell.css', 'styles/typography.css', 'FontNotice.module.css',
-        'ContextTexture.module.css', 'AppShell.module.css', 'IntelligenceIcon.css', 'PatternWaves.css')
+        'ContextTexture.module.css', 'IntelligenceIcon.css', 'PatternWaves.css')
 TOKENS = P.parents[1] / 'src/styles/lids_tokens.css'   # 运行 Token 取仓库当前文件，不用导出快照里的旧版本
 app_css = [f'/* {chunks[i].split("/apps/web/")[-1]} */\n' + (TOKENS.read_text() if chunks[i].endswith('styles/lids_tokens.css') else chunks[i + 1])
            for i in range(1, len(chunks), 2) if chunks[i].endswith(keep)]

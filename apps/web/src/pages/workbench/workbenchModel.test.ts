@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { GROUPS, newDocument, parseWorkDocument, parseSaveReceipt, parseSourceList, parseAiStatus, scalarRange, WorkbenchContractError, type CanvasGroup } from './workbenchModel';
-import { groupLabel } from './deskCards';
 const id = '00000000-0000-4000-8000-000000000001';
 describe('what a material card is for', () => {
   // Names as the server stores them (CanvasGroup in content_workbench/types.rs).
@@ -19,11 +18,10 @@ describe('what a material card is for', () => {
       expect(() => parseWorkDocument({ ...newDocument(), canvas: [card(bad)] })).toThrow(WorkbenchContractError);
     }
   });
-  it('lists each role once, with one label each, and every picker and card chip uses that list', () => {
+  it('lists each role once, with one label each', () => {
     expect(GROUPS.map(item => item.id)).toEqual(SERVER_ROLES);
     expect(new Set(GROUPS.map(item => item.label)).size).toBe(GROUPS.length);
     expect(GROUPS.map(item => item.label)).toEqual(['待分', '开头', '共鸣', '经历', '观点', '例子', '结尾', '标题参考', '只做参考', '反例']);
-    for (const item of GROUPS) expect(groupLabel[item.id]).toBe(item.label);
   });
 });
 

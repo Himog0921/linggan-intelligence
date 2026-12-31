@@ -10,7 +10,7 @@ out = pathlib.Path(sys.argv[1])
 dump = (P / 'app-css.txt').read_text()
 chunks = re.split(r'(?m)^/\* (\S+) \*/\n', dump)
 keep = ('styles/lids_tokens.css', 'styles/shell.css', 'styles/typography.css', 'FontNotice.module.css',
-        'ContextTexture.module.css', 'AppShell.module.css', 'IntelligenceIcon.css', 'PatternWaves.css')
+        'ContextTexture.module.css', 'IntelligenceIcon.css', 'PatternWaves.css')
 app_css = []
 for i in range(1, len(chunks), 2):
     if chunks[i].endswith(keep):

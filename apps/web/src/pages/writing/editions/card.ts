@@ -19,14 +19,14 @@ export async function draw(canvas: HTMLCanvasElement, art: Art, signal?: AbortSi
   if (!ctx) throw new RenderError('render_failure', '无法建立图页画布，请重新打开预览。');
   const [, paper, ink, accent] = palettes[art.theme] ?? palettes[0];
   const { title, body, index, total } = art;
-  const font = (size: number, weight: number) => { ctx.font = weight + ' ' + size + 'px "' + family + '"'; };
+  const font = (size: number, weight: number) => { ctx.font = weight + ' ' + size + 'px OPPO,"PingFang SC",-apple-system,"' + family + '",sans-serif'; };
   const rect = (color: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
   rect(paper, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
   rect(accent, 82, 84, 28, 28);
   ctx.fillStyle = ink;
   font(32, 560);
   ctx.globalAlpha = 0.78;
-  ctx.fillText(index ? '观察手记 · 内页' : '观察手记', 132, 110);
+  ctx.fillText(index ? '观察手记 · 内页' : '家庭教育手记', 132, 110);
   ctx.textAlign = 'right';
   ctx.fillText([index + 1, total].map(n => String(n).padStart(2, '0')).join(' / '), 996, 110);
   ctx.textAlign = 'left';
@@ -62,6 +62,11 @@ export async function draw(canvas: HTMLCanvasElement, art: Art, signal?: AbortSi
     if (y > 1245 || ctx.measureText(line).width > 872) overflow = true;
     ctx.fillText(line, 98, y);
     y += index ? 82 : 70;
+  }
+  if (art.account) {
+    font(32, 520);
+    ctx.globalAlpha = 0.78;
+    ctx.fillText('@ ' + art.account, 82, 1352, Math.max(250, 866 - (total - 1) * 40));
   }
   const pitch = Math.min(40, 900 / total);
   for (let i = 0; i < total; i++) {

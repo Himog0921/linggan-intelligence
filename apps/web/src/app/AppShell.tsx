@@ -5,7 +5,6 @@ import { ContextBar, type ContextBarContent } from '../shared/ContextBar';
 
 import { SidebarState } from '../shared/sidebarState';
 import { PERSONAL_MENU_LINKS, PRIMARY_ENTRIES, type PrimaryEntry, type PrimarySurface } from './navigation';
-import styles from './AppShell.module.css';
 
 interface AppShellProps {
   /** 当前页面所属的一级责任；设置页不属于任何一级入口，传 null。 */
@@ -16,8 +15,6 @@ interface AppShellProps {
   /** Shared context rail; business values are supplied by the page, layout by AppShell. */
   contextBar: ContextBarContent;
   children: ReactNode;
-  /** V3 创作专用空间；其他页面继续使用迁移期标准页头。 */
-  workbenchMode?: 'compact' | 'immersive';
   restrictedOps?: boolean;
   corpusDomain?: string;
 }
@@ -43,7 +40,7 @@ function PrimaryEntryLink({ entry, active }: { entry: PrimaryEntry; active: Prim
 /**
  * 全站唯一 React 页头；样式由 apps/web/src/styles/shell.css 提供。
  */
-export function AppShell({ className, active, boundaryLabel, contextBar, children, workbenchMode, restrictedOps = false, corpusDomain }: AppShellProps) {
+export function AppShell({ className, active, boundaryLabel, contextBar, children, restrictedOps = false, corpusDomain }: AppShellProps) {
   const entries = PRIMARY_ENTRIES.filter(entry => !restrictedOps || entry.surface === 'ops' || entry.surface === 'insights')
     .map(entry => entry.surface === 'corpus' && corpusDomain
       ? { ...entry, href: `/corpus/evidence?${new URLSearchParams({ domain: corpusDomain })}` } : entry);
@@ -67,9 +64,8 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
   }
 
   // 固定抽屉的起点必须等于实际共享页头的下沿：窄屏一级导航换行、三级导航及字体完成加载都会改变它。
-  // Collection 抽屉经 portal 挂到 body，故写入既有根变量；卸载时原样恢复，工作台特例不受影响。
+  // Collection 抽屉经 portal 挂到 body，故写入既有根变量；卸载时原样恢复。
   useLayoutEffect(() => {
-    if (workbenchMode) return;
     const root = document.documentElement;
     const shellHeader = header.current;
     if (!shellHeader) return;
@@ -106,27 +102,7 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
       if (previous) root.style.setProperty('--v7-header-height', previous);
       else root.style.removeProperty('--v7-header-height');
     };
-  }, [workbenchMode]);
-  if (workbenchMode) {
-    return <div className={`${styles.workbench} ${workbenchMode === 'immersive' ? styles.immersive : ''}`}>
-      {workbenchMode === 'compact' ? <header className={styles.header}>
-        <div className={styles.crumb}>{contextBar.breadcrumb}</div>
-        <div className={styles.menus}>
-          <details className={styles.menu} onKeyDown={event => {
-            if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); }
-          }}>
-            <summary>intelligence <span aria-hidden="true">⌄</span></summary>
-            <nav aria-label="一级导航">
-              {entries.map(entry => entry.href ? <AppLink key={entry.zh} href={entry.href} aria-current={entry.surface === active ? 'page' : undefined} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); }}>{entry.zh}</AppLink> : <span key={entry.zh} aria-disabled="true">{entry.zh} · 未开放</span>)}
-              {PERSONAL_MENU_LINKS.filter(link => !restrictedOps || link.href === '/settings/account').map(link => <AppLink key={link.href} href={link.href} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); }}>{link.label}</AppLink>)}
-              <FontNotice/>
-            </nav>
-          </details>
-        </div>
-      </header> : null}
-      {children}
-    </div>;
-  }
+  }, []);
   return (
     <SidebarState value={{ collapsed, toggle: () => setCollapsed(value => !value) }}>
     <div className={["v7-app", className].filter(Boolean).join(" ")} data-sidebar={collapsed ? "collapsed" : "expanded"}>

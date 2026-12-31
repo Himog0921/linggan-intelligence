@@ -1673,7 +1673,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "b8f0093afcc1cf57c6b2e9b159ca0348b202a776bdda4967dea0ce96113814d3",
+  "fingerprint": "ade2a014fffcb1b8c8810499d45133c6c7e50998b79058c33f456207b3c9f47d",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
@@ -1727,7 +1727,7 @@
         "apps/web/src/pages/collection/tasks/TasksPage.tsx",
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/ops/TargetDialog.tsx",
-        "apps/web/src/pages/workbench/WorkbenchPage.tsx",
+        "apps/web/src/pages/writing/WritingPage.tsx",
         "apps/web/src/pages/insights/DiscoveryPage.tsx",
         "apps/web/src/shared/actionClassName.ts"
       ],
@@ -1779,7 +1779,7 @@
       ],
       "consumers": [
         "apps/web/src/pages/ops/LedgerPage.tsx",
-        "apps/web/src/pages/workbench/TopicLibrary.tsx",
+        "apps/web/src/pages/writing/CreationList.tsx",
         "apps/web/src/pages/insights/Filters.tsx"
       ],
       "certified": false,
@@ -1886,8 +1886,8 @@
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/corpus/evidence/Lightbox.tsx",
         "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-        "apps/web/src/pages/workbench/MaterialDesk.tsx",
-        "apps/web/src/pages/workbench/ImagePages.tsx",
+        "apps/web/src/pages/writing/library/Feed.tsx",
+        "apps/web/src/pages/writing/library/WritingLibrary.tsx",
         "apps/web/src/pages/login/LoginPage.tsx"
       ],
       "certified": false

@@ -1,3 +1,4 @@
+import { writingUrl } from '../../writing/api';
 import { Link } from 'react-router';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -107,7 +108,7 @@ export function StructuralTemplateLibrary({ domainRef, onPendingChange, onDirtyC
     {query.isPending ? <p role="status">正在读取…</p> : null}{query.isError ? <p role="alert">读取失败。<ActionButton variant="quiet" onClick={() => void query.refetch()}>重试</ActionButton></p> : null}
     {query.isSuccess && !items.length && !submittedSearch ? <div className="lib-empty">
       <p>还没有样板。打开一篇运营稿，在底栏选择「存为样板」，按顺序记录段落写法。</p>
-      <Link to={'/ops/creation?' + new URLSearchParams({ domain: domainRef, section: 'works' })}>去选择运营稿 ↗</Link>
+      <Link to={writingUrl(domainRef) + '&hub=history'}>去选择运营稿 ↗</Link>
     </div> : query.isSuccess && !filtered.length ? <p className="lib-empty">没有符合条件的样板。</p> : null}
     {filtered.length || current ? <div className="lib">
       <div className="lib-table">

@@ -9,7 +9,7 @@ import { listWorks, readWork } from '../workbench/workbenchApi';
 import { createPlan, getPlan, listPlans, type Plan } from './api';
 import { StartPlanAction } from './StartPlanAction';
 import { CreationList } from './CreationList';
-import { creationRows, rememberEditor, workHref } from './creationRows';
+import { creationRows, rememberEditor } from './creationRows';
 import { rememberHandoff } from './handoffHistory';
 import { readPublications, type Publication } from './library/publications';
 
@@ -64,14 +64,14 @@ it('同标题不合并，最近一次打开的个人稿优先，旧稿按原 ID 
   expect(listWorks).not.toHaveBeenCalled();
   expect(checkSavedDrafts).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '待交付' }));
-  expect(screen.getByRole('link', { name: '继续编辑' })).toHaveAttribute('href', '/ops/creation?domain=domain&work=work&view=body&focus=1');
+  expect(screen.getByRole('link', { name: '继续编辑' })).toHaveAttribute('href', '/ops/creation?domain=domain&work=work&view=writing');
   expect(screen.queryByText('继续写')).toBeNull();
 });
 
 it('交付回执提供单独的交付副本和原写案入口，原稿不进入沉浸编辑', async () => {
   rememberHandoff('me', 'domain', { plan: 'plan', work: 'work', revision: 1 });
   open();
-  expect(await screen.findByRole('link', { name: '检查与交付' })).toHaveAttribute('href', '/ops/creation?domain=domain&work=work&view=body');
+  expect(await screen.findByRole('link', { name: '检查与交付' })).toHaveAttribute('href', '/ops/creation?domain=domain&work=work&view=writing');
   expect(screen.getByText('原写案')).toBeVisible();
   expect(screen.getByText('交付副本')).toBeVisible();
   expect(screen.getByRole('link', { name: '回原写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=plan');
@@ -109,7 +109,7 @@ it('仅凭授权领域、稿件和发布版本关联，改稿与历史发布各�
   expect(changed[0]?.note).toBe('登记后修改过');
   expect(creationRows('domain', [], [{ ...adminWork, domainRef: 'other' }], [linked])[0]?.work).toBeUndefined();
   expect(creationRows('domain', [], [{ ...adminWork, publicationUnavailable: true }], [])[0]?.kind).toBe('unknown');
-  expect(workHref('domain', { ...mine, ownership: 'team' }, true)).not.toContain('focus');
+  expect(creationRows('domain', [], [{ ...mine, ownership: 'team' }], [])[0]?.kind).toBe('unknown');
 });
 
 it('管理员只对待交付的当前版本批量读取必改数', async () => {
@@ -168,13 +168,14 @@ it('导入记录把全文当作标题时，列表与另写一版只取短标题�
   expect(createPlan).toHaveBeenCalledWith('domain', title, undefined, expect.any(String));
 });
 
-it('自己起题先填标题，空标题或取消不创建写案', () => {
+it('自己起题先填标题，空标题或关闭不创建写案', () => {
   const router = createMemoryRouter([{ path: '/', element: <StartPlanAction domain="domain" /> }]);
   render(<RouterProvider router={router} />);
   fireEvent.click(screen.getByRole('button', { name: '自己起题' }));
   expect(screen.getByRole('button', { name: '开始写' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('新写案标题'), { target: { value: '先写一题' } });
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  expect(screen.queryByRole('dialog', { name:'自拟选题' })).toBeNull();
   expect(createPlan).not.toHaveBeenCalled();
 });
 

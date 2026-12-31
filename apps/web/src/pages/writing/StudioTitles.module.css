@@ -1,0 +1,33 @@
+.panel {
+  padding: calc(18 * var(--lgi-v13-unit)) calc(2 * var(--lgi-v13-unit)) var(--lgi-space-12);
+}
+.option {
+  padding: calc(13 * var(--lgi-v13-unit)) calc(15 * var(--lgi-v13-unit));
+  border-radius: var(--lgi-v13-radius-md);
+  background: var(--lgi-v13-surface);
+  margin-bottom: calc(10 * var(--lgi-v13-unit));
+  box-shadow: var(--lgi-v13-shadow-paper);
+}
+.panel .option p {
+  margin: calc(6 * var(--lgi-v13-unit)) 0 var(--lgi-space-2);
+  font-size: calc(14.5 * var(--lgi-v13-unit));
+  color: var(--lgi-v13-ink-strong);
+}
+.intro {
+  position: relative;
+}
+.custom summary {
+  position: absolute;
+  top: 0;
+  right: 0;
+  cursor: pointer;
+  color: var(--lgi-v13-muted);
+  font-size: var(--lgi-space-3);
+}
+.custom[open] {
+  padding-top: var(--lgi-space-3);
+}
+.custom summary:hover { color: var(--lgi-v13-ink-strong); }
+@media (hover: hover) {
+  .intro:not(:hover) .custom:not([open]):not(:focus-within) summary { opacity: 0; }
+}

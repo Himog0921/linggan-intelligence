@@ -2,7 +2,7 @@ import { pickKey, type Paragraph, type Plan } from './api';
 import type { LibraryItem } from './library/model';
 import { readableParagraphs } from './presentation';
 
-export type Cursor = { id: string; start: number; end: number };
+export type Cursor = { id: string; start: number; end: number; endId?: string; direction?: HTMLTextAreaElement['selectionDirection'] };
 
 export function splitLines(paragraph: Paragraph, start: number, end: number, value: string) {
   // Paragraph spacing is rendered by the editor. A blank separator in pasted
@@ -17,12 +17,21 @@ export function splitLines(paragraph: Paragraph, start: number, end: number, val
 // A sourced extract owns its own paragraph. A handoff of self-authored text must
 // preserve both sides of the cursor without carrying the quotation with them.
 export function insertExtract(plan: Plan, cursor: Cursor | undefined, item: LibraryItem) {
+  if (item.referenceOnly) return null;
   const doc = plan.document;
   const available = readableParagraphs(plan);
   const target = cursor && available.find(p => p.id === cursor.id);
   const start = target && cursor ? cursor.start : 0;
   const end = target && cursor ? cursor.end : 0;
   const index = target ? doc.paragraphs.indexOf(target) : doc.paragraphs.length;
+  if (cursor?.endId && cursor.endId !== cursor.id) {
+    const last = doc.paragraphs.findIndex(row => row.id === cursor.endId);
+    if (!target || last <= index || doc.paragraphs.slice(index, last + 1).some(row => row.material_id)) return null;
+    const paragraphs = doc.paragraphs.slice();
+    const rest = paragraphs[last]!.text.slice(end);
+    paragraphs.splice(index, last - index + 1, { ...target, text: target.text.slice(0, start) + rest });
+    return insertExtract({ ...plan, document: { ...doc, paragraphs } }, {id:target.id,start,end:start},item);
+  }
   const candidate = item.candidate;
   const original: Paragraph = target ?? { id: crypto.randomUUID(), text: '' };
   const paragraphs = [...doc.paragraphs];
@@ -83,4 +92,20 @@ export function dropOffset(field: HTMLTextAreaElement, x: number, y: number) {
     range && range.startContainer === mirror.firstChild ? range.startOffset : field.selectionStart;
   mirror.remove();
   return offset;
+}
+
+export function tidyParagraphs(paragraphs: Paragraph[]) {
+  return paragraphs.flatMap(p => {
+    if (p.material_id || !p.text.trim()) return [p];
+    const parts = p.text.trim().split(/\n+/).flatMap(s => {
+      if (s.length <= 90) return [s];
+      const lines: string[] = [];
+      for (const sentence of s.match(/[^。！？]*[。！？]+|[^。！？]+$/gu) ?? [s]) {
+        if (lines.length && lines.at(-1)!.length + sentence.length <= 72) lines[lines.length-1] += sentence;
+        else lines.push(sentence);
+      }
+      return lines;
+    });
+    return parts.map((text, i) => i ? {id: crypto.randomUUID(), text} : {...p, text});
+  });
 }

@@ -12050,7 +12050,7 @@
       "regionContents": [
         {
           "id": "Z04-N",
-          "content": "今日选题/我的创作位于Z02；作品内选题/材料/画布/正文/图页保留对象局部导航"
+          "content": "选题池/我的创作/写作资产位于Z02；作品内选题/材料/画布/正文/图页保留对象局部导航"
         },
         {
           "id": "Z04-T",
@@ -12084,7 +12084,7 @@
       "modes": [
         {
           "id": "library",
-          "name": "今日选题/我的创作",
+          "name": "选题池/我的创作/写作资产",
           "patternId": "PT02",
           "zoneOrder": [
             "Z04-N",
@@ -12884,8 +12884,9 @@
           "每日数据"
         ],
         "tertiaryCreation": [
-          "今日选题",
-          "我的创作"
+          "选题池",
+          "我的创作",
+          "写作资产"
         ],
         "host": "Z03",
         "objectSteps": "保留编辑对象内局部导航"
@@ -12896,10 +12897,19 @@
         "apps/web/src/app/ContextTexture.tsx",
         "apps/web/src/pages/ops/OpsFrame.tsx",
         "apps/web/src/pages/ops/OpsScopePicker.tsx",
-        "apps/web/src/pages/workbench/ImagePages.module.css",
-        "apps/web/src/pages/workbench/TopicLibrary.tsx",
-        "apps/web/src/pages/workbench/WorkbenchPage.module.css",
-        "apps/web/src/pages/workbench/WorkbenchPage.tsx",
+        "apps/web/src/pages/writing/HistoryDelivery.tsx",
+        "apps/web/src/pages/writing/HistoryEditor.tsx",
+        "apps/web/src/pages/writing/HubDrafts.module.css",
+        "apps/web/src/pages/writing/HubDrafts.tsx",
+        "apps/web/src/pages/writing/HubTopics.tsx",
+        "apps/web/src/pages/writing/StudioDesk.module.css",
+        "apps/web/src/pages/writing/StudioDesk.tsx",
+        "apps/web/src/pages/writing/StudioTitles.tsx",
+        "apps/web/src/pages/writing/WritingEditor.tsx",
+        "apps/web/src/pages/writing/WritingHub.module.css",
+        "apps/web/src/pages/writing/WritingHub.tsx",
+        "apps/web/src/pages/writing/WritingPage.tsx",
+        "apps/web/src/pages/writing/editions/Editions.module.css",
         "apps/web/src/shared/ContextBar.tsx",
         "apps/web/src/shared/ContextTabs.tsx",
         "apps/web/src/shared/DomainScopePicker.tsx",
@@ -15711,8 +15721,8 @@
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/corpus/evidence/Lightbox.tsx",
         "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-        "apps/web/src/pages/workbench/MaterialDesk.tsx",
-        "apps/web/src/pages/workbench/ImagePages.tsx",
+        "apps/web/src/pages/writing/library/Feed.tsx",
+        "apps/web/src/pages/writing/library/WritingLibrary.tsx",
         "apps/web/src/pages/login/LoginPage.tsx"
       ],
       "certified": false

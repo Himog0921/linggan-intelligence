@@ -750,6 +750,7 @@ apply_migrations() {
   apply_migration_once "0316_hot_table_read_indexes" "$project_root/database/migrations/0316_hot_table_read_indexes.sql"
   apply_migration_once "0317_optimize_collection_summary_views" "$project_root/database/migrations/0317_optimize_collection_summary_views.sql"
   apply_migration_once "0318_fix_collection_user_order_dedup" "$project_root/database/migrations/0318_fix_collection_user_order_dedup.sql"
+  apply_migration_once "0319_writing_plan_visibility" "$project_root/database/migrations/0319_writing_plan_visibility.sql"
 }
 
 case "$command_name" in

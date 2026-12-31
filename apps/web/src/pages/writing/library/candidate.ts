@@ -5,18 +5,19 @@ import type { Candidate } from '../RelatedMaterials';
 import type { Material } from '../api';
 
 export function fromQuote(item: ReaderMaterial, quote: ReaderMaterial['quotes'][number]): Candidate {
+  const reference = item.counter || quote.citation?.role === 'counter';
   const matches = item.uses.filter(use => supportsQuote(use, quote.ref));
   const use = matches.find(value => value.editorialUse);
   const material: Material = {
     id: quote.ref,
-    usage: item.counter ? 'reference_only' : 'candidate',
+    usage: reference ? 'reference_only' : 'candidate',
     source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
   };
   return {
     material,
     source: {
       material_id: quote.ref, state: 'available', profile_ref: item.profile, title: item.workTitle,
-      text: quote.text, context: quote.context, expression_only: item.counter,
+      text: quote.text, context: quote.context, expression_only: reference,
       editorial_use: use?.editorialUse,
       limits: use ? use.limits : matches.find(value => value.limits)?.limits,
     },

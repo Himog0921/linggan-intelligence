@@ -4,12 +4,22 @@ import 'fake-indexeddb/auto';
 import db from '../src/db/index.js';
 import { LINGGAN_RUNTIME_ACTION } from '../src/linggan/runtimeActions.js';
 
+import { connectedRuntime } from './media-worker-fixture.mjs';
+import { registerMediaWorkerPort } from '../src/linggan/mediaWorkerChannel.js';
+
 const storage = new Map();
+let mediaWakes = 0;
 let handleMessage;
 let handleCommand;
 const sidePanelOpens = [];
 globalThis.chrome = {
+  offscreen: {
+    hasDocument: async () => true,
+    createDocument: async () => assert.fail('media worker is already registered'),
+  },
   runtime: {
+    ...connectedRuntime(),
+    getURL: path => 'chrome-extension://synthetic-extension/' + path,
     id: 'synthetic-extension',
     onMessage: { addListener(listener) { handleMessage = listener; } },
     getManifest: () => ({ version: 'test' }),
@@ -25,6 +35,10 @@ globalThis.chrome = {
   sidePanel: { async open(target) { sidePanelOpens.push(target); } },
 };
 globalThis.fetch = async () => { throw new Error('offline fixture'); };
+registerMediaWorkerPort({ runtime: chrome.runtime, processMedia: async () => {
+  mediaWakes++;
+  return { success: true, processed: 0 };
+} });
 await import('../src/linggan/background.js');
 
 
@@ -62,6 +76,9 @@ test('dashboard deepening queues content, media slots and byte work for both pla
     success: true, detailQueued: 0, detailExisting: 2,
     mediaSlotsQueued: 0, mediaBytesQueued: 0, rejected: [],
   });
+  const result = await send(LINGGAN_RUNTIME_ACTION.FLUSH_LOCAL_OUTBOX, {});
+  assert.equal(result.mediaPending, 2);
+  assert.ok(mediaWakes > 0);
 });
 
 

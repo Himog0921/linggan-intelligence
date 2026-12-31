@@ -1,18 +1,25 @@
+import { useVectorQuery } from '../evidence/useVectorQuery';
 import { Link } from 'react-router';
 import { displayLimits } from '../presentation';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { InlineNotice } from '../../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { SelectField } from '../../../shared/SelectField';
 import { Frame, Moment } from '../../insights/Notes';
-import { matchesPurpose, rankEvidence } from '../evidence/model';
+import { fromDraft, matchesPurpose, rankEvidence } from '../evidence/model';
 import { Highlights } from './Highlights';
 import { Handle } from './WorkStory';
 import { Feed, type Actions } from './Feed';
 import { compactTitle, previewText, searchItems } from './extracts';
 import { sceneTerms, type LibraryItem } from './model';
 import { issue, type Library } from './useLibrary';
+import { StudioIcon } from '../StudioIcon';
+import { rankComments, usePrimarySuggestion, type RailContext } from './rail';
+import { Comment, Controls, Trace } from './Comments';
+import { ArchiveCard } from './ArchiveCard';
+import { MemoryForm } from './MemoryForm';
+import railStyles from './Rail.module.css';
 import styles from './Library.module.css';
 
 const tabs = { feed: '对标', reader: '评论库', held: '本篇', personal: '积累', history: '旧稿', search: '速搜' };
@@ -77,7 +84,8 @@ function canInsert(item: LibraryItem, standalone?: Standalone) {
   return !standalone || item.manual || (item.historyKind === 'plan' && !item.candidate);
 }
 
-function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standalone, search, destination, words, purpose }: Actions & {
+function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standalone, search, destination, words, purpose, edit }: Actions & {
+  edit?: (item: LibraryItem) => void;
   item: LibraryItem; selected: boolean; standalone?: Standalone; search: string; destination?: string; words?: string[]; purpose: typeof filters[number];
 }) {
   const { source } = item.candidate ?? {};
@@ -107,6 +115,8 @@ function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standal
     </div>
     {words && study && <div className={styles.study}><strong>研究</strong> {study}</div>}
     {words && source?.editorial_use && <small>写作用途 · {source.editorial_use}</small>}
+    {item.manual && item.context && <small>{item.context}</small>}
+    {item.manual && item.title !== '我的手记' && <small>出处 · {item.title}</small>}
     {!item.manual && <details>
       <summary title={title}>出处 · {title}</summary>
       {title !== item.title && <p>{item.title}</p>}
@@ -124,6 +134,7 @@ function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standal
       {destination && item.saved && <a className={styles.use} href={destination + '&collect=' + encodeURIComponent(item.id)}>用于写作 <IntelligenceIcon name="forward" /></a>}
       {onPick && item.candidate && !item.held && <button type="button" disabled={library.full}
         onClick={() => onPick(item.candidate!)}>{library.full ? '画布素材已满' : '加入画布'}</button>}
+      {item.manual && edit && <button type="button" onClick={() => edit(item)}>编辑积累</button>}
       {canSave && <button type="button" disabled={item.reader ? library.bookmark.isPending : library.pocket.disabled}
         onClick={() => library.save(item)}>{item.saved ? item.reader ? '移除收藏' : '移除' : item.reader ? '收藏原话材料' : '加入积累'}</button>}
       {!standalone && <button type="button" onClick={() => onAttach(item)}>挂到本段</button>}
@@ -132,35 +143,56 @@ function ItemCard({ item, selected, library, onInsert, onAttach, onPick, standal
   </article>;
 }
 
-export function WritingLibrary({ initialMode = 'feed', contextText, onClose, standalone, onImmerse, focusAsset, destination, ...props }: Actions & {
-  standalone?: Standalone; contextText?: string; initialMode?: 'search' | 'feed' | 'history' | 'collection'; onClose: () => void;
+export function WritingLibrary({ initialMode = 'reader', contextText, contextStage, onResearch, onCommand, onCanvas, onMethods, onDropHeld, adopted, onClose, standalone, onImmerse, focusAsset, destination, ...props }: Actions & RailContext & {
+  standalone?: Standalone; initialMode?: 'reader' | 'search' | 'feed' | 'history' | 'collection'; onClose: () => void;
   onImmerse?: () => void; focusAsset?: string; destination?: string;
 }) {
   const { library, onInsert, onAttach } = props;
   const { history, openHistory, openFeed, openReaders } = library;
-  const [tab, setTab] = useState<Tab>(standalone === 'collection' || initialMode === 'collection' ? 'personal' : standalone === 'picker' ? 'history' : initialMode);
-  const [search, setSearch] = useState('');
+  const { rail } = library;
+  const [entry] = useState<Tab>(standalone === 'collection' || initialMode === 'collection' ? 'personal' :
+    standalone === 'picker' ? 'history' : initialMode === 'reader' ? rail.tab : initialMode);
+  const { search, setSearch, group, setGroup, limit, setLimit, offset, rememberOffset } = rail;
+  const startTab = useEffectEvent(() => rail.navigate(entry));
+  useLayoutEffect(() => { if (initialMode !== 'reader' || standalone) startTab(); }, [initialMode, standalone]);
+  const tab = rail.tab;
+  const [trace, inspect] = useState<string>();
+  const [advanced, more] = useState(false);
+  const [form, setForm] = useState<LibraryItem | 'new'>();
+  const isReader = !standalone && tab === 'reader';
+  const automatic = rail.lock?.stage || contextStage || '正文';
+  const stage = rail.stage || automatic;
+  const target = rail.lock?.text || (stage === '标题' ? library.title : contextText) || library.topic || '';
+  const direct = library.items.filter(item => item.kind === 'reader' && item.held);
+  function setTab(next: Tab) {
+    setFilter('全部'); setFocus(undefined); setIndex(0);
+    rail.navigate(next);
+  }
   const [pick, setIndex] = useState(0);
   const [focus, setFocus] = useState(initialMode === 'collection' ? focusAsset : undefined);
   function setPick(index: number) { setFocus(undefined); setIndex(index); }
   const [filter, setFilter] = useState<typeof filters[number]>('全部');
   const list = useRef<HTMLDivElement>(null);
-  const terms = sceneTerms([library.topic, contextText].filter(Boolean).join(' '));
-  const [group, setGroup] = useState('全部');
-  const [limit, setLimit] = useState(12);
+  const terms = sceneTerms(isReader ? target : [library.topic, contextText].filter(Boolean).join(' '));
+
   const channel = history.channel(group);
   const readerSearch = tab === 'search' || tab === 'reader';
-  const showSearch = readerSearch || tab === 'personal' || tab === 'history';
-  const groups = tab === 'personal' ? ['全部', '手记', '对标', '旧稿', '已发布', '读者原话'] :
+  const archive = !standalone && !!onCommand && tab === 'personal';
+  const showSearch = (!isReader && readerSearch) || (tab === 'personal' && (!archive || advanced)) || tab === 'history';
+  const groups = tab === 'personal' ? (standalone ? ['全部', '手记', '对标', '旧稿', '已发布', '读者原话'] :
+    ['全部', '原话', '句式', '结构', '摘录', '图片', '原作', '旧稿', '手记', '已发布']) :
     ['全部', '运营稿', '个人写案', '已发布', ...(standalone ? ['积累'] : [])];
   useEffect(() => {
-    if (tab === 'feed') openFeed(true);
+    if (tab === 'feed' || (tab === 'reader' && onCommand)) openFeed(true);
     if (tab === 'history') openHistory(true);
     if (tab === 'reader') openReaders(true);
-  }, [openFeed, openHistory, openReaders, tab]);
+  }, [openFeed, openHistory, openReaders, tab, onCommand]);
   useEffect(() => {
-    if (showSearch) list.current?.querySelector('[data-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [pick, showSearch]);
+    if (showSearch && search.trim()) list.current?.querySelector('[data-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [pick, showSearch, search]);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = offset.current;
+  }, [tab, offset, rail.lens]);
   let rows = library.items.filter(item => {
     switch (tab) {
       case 'reader': return item.kind === 'reader';
@@ -184,18 +216,34 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
       return true;
     });
   }
-  if (showSearch && search.trim()) rows = searchItems(rows, search);
+  const reference = (tab === 'personal' || tab === 'history' || tab === 'search')
+    ? [library.topic,contextText].filter(Boolean).join(' ') : '';
+  const semantic = useVectorQuery(library,isReader ? (rail.lock ? target : [library.title,target].filter(Boolean).join('。')) :
+    (showSearch && search.trim()) || reference || (tab === 'reader' ? contextText || '' : ''));
+  if (showSearch && search.trim()) {
+    const literal = searchItems(rows, search);
+    const close = semantic.scores ? rankEvidence(rows, '相似', '', search.trim(), semantic.scores)
+      .filter(item=>(semantic.scores!.get(item.id) ?? -1) >= .48) as LibraryItem[] : [];
+    rows = [...new Set([...literal,...close])];
+  }
   if (tab === 'personal' && filter !== '全部') rows = rows.filter(item => matchesPurpose(item.text, filter));
-  if (tab === 'reader') {
+  if (isReader) {
+    rows = rankComments(rows, target, stage, rail.lens, rail, direct, semantic.scores);
+  } else if (tab === 'reader') {
     if (filter !== '全部') rows = rankEvidence(rows, filter, '');
-    if (!search.trim() && contextText) rows = [...new Set([...rankEvidence(rows, '相似', contextText), ...rows])];
+    if (!search.trim() && contextText) rows = [...new Set([...rankEvidence(rows, '相似', contextText, '', semantic.scores), ...rows])];
   }
   if (tab === 'personal' || tab === 'history') {
     rows = rows.filter(item => {
       switch (group) {
-        case '手记': return item.manual;
+        case '手记': return item.manual && (standalone ? !fromDraft(item) : item.label === '手记');
+        case '原话': return !!item.reader || item.label === '原话';
+        case '句式': case '结构': return item.label === group;
+        case '摘录': return item.label === '摘录' || ['对标正文','对标摘录'].includes(item.label);
+        case '图片': return item.label === '对标图片';
+        case '原作': return item.label === '对标标题';
         case '对标': return item.id.startsWith('work:');
-        case '旧稿': return item.historyKind === 'plan' || item.historyKind === 'draft';
+        case '旧稿': return fromDraft(item);
         case '个人写案': return item.historyKind === 'plan';
         case '运营稿': return item.historyKind === 'draft';
         case '已发布': return item.historyKind === 'published';
@@ -205,10 +253,9 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
       }
     });
   }
-  const relevant = (tab === 'personal' || (tab === 'history' && !history.current) || tab === 'search') &&
-    [library.topic, contextText].filter(Boolean).join(' ');
+  const relevant = (tab !== 'history' || !history.current) && reference;
   if (relevant && !search.trim()) {
-    const ranked = rankEvidence(rows, '相似', relevant);
+    const ranked = rankEvidence(rows, '相似', relevant, '', semantic.scores);
     const first = new Map<string, LibraryItem>();
     for (const item of ranked) {
       const source = item.historyKind ?? item.kind;
@@ -222,6 +269,7 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
   }
   if (focus && tab === 'personal') rows = [...rows.filter(row => row.id === focus), ...rows.filter(row => row.id !== focus)];
   const index = pick < rows.length ? pick : 0;
+  usePrimarySuggestion(rail, !standalone && tab!=='feed' ? rows[index] : undefined);
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;
     if (!rows.length || standalone === 'collection') return;
@@ -240,22 +288,34 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
     tab === 'personal' ? library.personalLoading : tab === 'history' && channel.loading;
   const error = readerSearch ? library.readers.error || remote?.error : tab === 'personal' ? library.personalError :
     tab === 'history' && channel.error;
-  return <div className={styles.panel} data-standalone={standalone} onKeyDown={event => {
+  const traced = library.items.find(item => item.id === trace);
+  const fromFeed = trace === 'feed';
+  const profile = fromFeed ? library.feed.current?.ref : traced?.reader?.profile;
+  const siblings = library.items.filter(item => (profile && item.reader?.profile === profile) || item === traced);
+  return <div className={standalone ? styles.panel : styles.panel + ' ' + railStyles.rail} data-standalone={standalone} onKeyDown={event => {
     if (!standalone && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented &&
         !(event.target instanceof HTMLElement && event.target.closest('dialog,[role="listbox"]'))) {
       event.preventDefault();
       onClose();
     }
   }}>
+    {form && <MemoryForm library={library} item={form === 'new' ? undefined : form}
+      close={changed => { setForm(undefined); if (changed) setTab('personal'); }} />}
+    {(fromFeed || traced) && <Trace {...props} item={traced} siblings={siblings} trace={inspect} stage={stage} close={() => inspect(undefined)} />}
     {standalone !== 'collection' && <nav aria-label="参考内容" className={styles.tabs}>
-      {(Object.keys(tabs) as Tab[]).filter(mode => !standalone || ['feed', 'reader', 'history'].includes(mode)).map(mode =>
+      {(Object.keys(tabs) as Tab[]).filter(mode => standalone ? ['feed', 'reader', 'history'].includes(mode) : mode !== 'search' &&
+        (!onCommand || mode !== 'history' || tab === 'history')).map(mode =>
         <button type="button" key={mode} aria-label={tabs[mode]} aria-pressed={tab === mode}
-          onClick={() => { setTab(mode); setPick(0); setSearch(''); setFilter('全部'); setGroup('全部'); setLimit(12); }}>
-          {mode === 'search' ? <IntelligenceIcon name="search" /> : tabs[mode]}
-          {mode === 'held' && <small>{library.items.filter(row => row.held).length}</small>}
-          {mode === 'personal' && !library.personalLoading && !library.personalError && <small>{library.items.filter(row => row.saved).length}</small>}
+          onClick={() => setTab(mode)}>
+          {tabs[mode]}
+          {mode === 'held' && library.items.some(row => row.held) && <small>{library.items.filter(row => row.held).length}</small>}
+          {mode === 'personal' && library.items.some(row => row.saved) && !library.personalLoading && !library.personalError && <small>{library.items.filter(row => row.saved).length}</small>}
         </button>)}
-      {!standalone && <button type="button" aria-label="关闭参考" onClick={onClose}><IntelligenceIcon name="close" /></button>}
+      {!standalone && <div className={railStyles.tools}>
+        <button type="button" title="全局速搜 ⌘K" aria-label="全局速搜 ⌘K" onClick={onCommand ?? (() => setTab('search'))}><StudioIcon name="search"/></button>
+        <button type="button" title="记一条语料或句式" aria-label="记一条语料或句式" onClick={() => setForm('new')}><StudioIcon name="plus"/></button>
+        <button type="button" title="专注写作" aria-label="关闭参考" onClick={onClose}><StudioIcon name="expand"/></button>
+      </div>}
     </nav>}
     {standalone && library.pocket.importFailed && !library.pocket.error && <InlineNotice tone="warning"
       action={<ActionButton size="compact" disabled={library.pocket.disabled} onClick={library.pocket.retry}>重试导入</ActionButton>}>
@@ -266,7 +326,9 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
       手记和摘录读取失败。
     </InlineNotice> : library.pocket.failed ? <InlineNotice tone="error">积累变更未确认，请重试刚才的操作。</InlineNotice> :
       library.pocket.loading && tab === 'personal' && <InlineNotice>正在读取手记和摘录…</InlineNotice>}
-    {tab === 'feed' ? <Feed library={library} {...(standalone ? {} : props)} onImmerse={onImmerse} /> : <>
+    {tab === 'feed' ? <Feed library={library} {...(standalone ? {} : props)}
+      contextText={target} contextStage={automatic} trace={inspect} onResearch={onResearch}
+      onVoices={standalone ? undefined : () => inspect('feed')} onImmerse={onImmerse} /> : <>
       {showSearch && <div className={styles.search}>
         <div className={styles.row}>
           <input key={tab} type="search" autoFocus={tab === 'search' || standalone === 'picker'} aria-label="搜索材料"
@@ -289,17 +351,32 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
           {filters.map(value => <button type="button" key={value} aria-pressed={filter === value}
             onClick={() => { setFilter(value); setPick(0); }}>{value}</button>)}
         </div>}
-        {!readerSearch && <div className={styles.filters}>
+        {!readerSearch && !archive && <div className={styles.filters}>
           {groups.map(value => <button key={value} type="button" aria-label={tab === 'personal' && (value === '对标' || value === '旧稿') ? '已存' + value : undefined} aria-pressed={group === value}
             onClick={() => { setGroup(value); setPick(0); setLimit(12); history.open(''); }}>{value}</button>)}
         </div>}
         {tab === 'search' && <small>↑ ↓ 选择 · 回车挂证 · ⇧ 回车插入可用片段</small>}
         {standalone === 'picker' && <small>自己的手记和自写段落可以插入。其他内容仅供参考。</small>}
       </div>}
-      <div key={tab} className={styles.scroll} ref={list}>
+      <div key={tab} className={styles.scroll} ref={list} onScroll={e => rememberOffset(e.currentTarget.scrollTop)}>
+        {isReader && <Controls semantic={semantic} library={library} context={contextText || ''} stage={automatic} direct={direct} onResearch={onResearch} />}
+        {!standalone && tab === 'held' && <div className={railStyles.held}><strong>本篇已摘录</strong>
+          {onCanvas && <button type="button" onClick={onCanvas}><StudioIcon name="grid" /> 去画布排顺序</button>}
+        </div>}
+        {archive && <div className={railStyles.filters}>
+          {groups.slice(0,advanced ? undefined : 8).map(value => <button key={value} type="button" aria-pressed={group === value}
+            onClick={() => { setGroup(value); setPick(0); setLimit(12); }}>{value}</button>)}
+          <button type="button" aria-label="更多积累筛选" aria-expanded={advanced} title="搜索、账号经历与更多筛选"
+            onClick={() => { more(!advanced); if (advanced) { setGroup('全部'); setFilter('全部'); setSearch(''); } }}>···</button>
+        </div>}
+        {!standalone && tab === 'personal' && <div className={railStyles.batch}>
+          <button type="button" onClick={() => setForm('new')}><StudioIcon name="plus"/> 记一条或批量粘贴</button>
+          {advanced && onCommand && <button type="button" onClick={() => setTab('history')}>浏览旧稿</button>}
+          {advanced && onMethods && <button type="button" onClick={onMethods}>写法库</button>}
+        </div>}
         {focus && !library.personalLoading && !library.readerLoading && !rows.some(row => row.id === focus) &&
           <p role="status">这条积累暂不可用，请核对收藏和来源。</p>}
-        {tab === 'personal' && <Personal library={library} reset={() => { setFilter('全部'); setGroup('全部'); setPick(0); setSearch(''); }} />}
+        {tab === 'personal' && (!archive || advanced) && <Personal library={library} reset={() => { setFilter('全部'); setGroup('全部'); setPick(0); setSearch(''); }} />}
         {tab === 'history' && <div className={styles.historyTools}>
           {history.publication && !history.current && !search.trim() && ['全部', '已发布'].includes(group) && <>
             <Progress query={history.original} label="本次改写原作" />
@@ -321,19 +398,23 @@ export function WritingLibrary({ initialMode = 'feed', contextText, onClose, sta
             <div className={styles.between} key={id}><small>摘录暂不可用，原记录可能已变更或受限。</small>
               <button type="button" disabled={library.pocket.disabled} onClick={() => void library.pocket.toggle(id)}>移除摘录</button></div>)}
         {library.bookmark.isError && <p role="status">收藏变更未确认，请重新核对本人收藏。</p>}
-        {tab === 'held' && !rows.length && <div className={styles.empty}>
-          <p>这里收录画布素材和本次对标摘录。段旁出处可在底栏「证据」查看。</p>
-          <button type="button" onClick={() => setTab('feed')}>去对标摘录</button>
-          <button type="button" onClick={() => setTab('reader')}>去评论库找原话</button>
+        {tab === 'held' && !rows.length && <div className={railStyles.emptyHeld}>
+          刷到打动你的原话，点「摘录」或拖入正文，就会自动收在这里。
         </div>}
         {!loading && !error && rows.length === 0 && tab !== 'held' && <p role="status">
-          {tab === 'personal' ? '暂无可用积累。' :
+          {semantic.state === 'pending' ? '正在本机查找相关材料…' : tab === 'personal' ? '暂无可用积累。' :
             tab === 'history' ? '暂无可读旧稿内容。' : '已读取的材料里没有匹配项，请换个词或继续读取。'}
         </p>}
+        {isReader && !rows.length && library.readerLoading && <div aria-hidden="true">{[0,1,2].map(i =>
+          <div className={railStyles.skeleton} key={i}><i/><i/><i/></div>)}</div>}
         <div className={styles.results}>
-          {rows.slice(0, Math.max(limit, index + 1)).map((item, i) => <ItemCard key={item.id} item={item} {...props}
+          {rows.slice(0, Math.max(limit, index + 1)).map((item, i) => isReader ?
+            <Comment similarity={semantic.scores?.get(item.id)} key={item.id} highlight={!!onCommand} terms={terms} {...props} item={item} trace={inspect} stage={stage} /> :
+            (archive && !advanced && !focus) || (tab === 'held' && onCommand) ?
+            <ArchiveCard key={item.id} item={item} {...props} context={target} edit={setForm} trace={inspect} onDropHeld={onDropHeld} adopted={adopted} /> :
+            <ItemCard key={item.id} item={item} {...props} edit={standalone === 'picker' ? undefined : setForm}
             destination={destination} purpose={filter} words={tab === 'reader' ? (search.trim() ? search.trim().split(/\s+/u) : terms) : undefined}
-            standalone={standalone} search={search} selected={standalone !== 'collection' && showSearch && i === index} />)}
+            standalone={standalone} search={search} selected={standalone !== 'collection' && showSearch && (tab === 'search' || !!search.trim() || !!focus) && i === index} />)}
         </div>
         {rows.length > limit && <button className={styles.more} type="button" onClick={() => setLimit(limit + 12)}>显示更多片段</button>}
         {readerSearch && <>

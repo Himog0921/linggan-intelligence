@@ -16,9 +16,9 @@ import { checkDraft } from '../workbench/assets/assetsApi';
 import { listWorks, readWork } from '../workbench/workbenchApi';
 import { PublicationPreview, PublicationCover } from '../ops/PublicationDetail';
 import { getPlan, listPlans, writingUrl } from './api';
-import { creationRows, lastEditor, matches, rememberEditor, sections, workHref,
+import { creationRows, lastEditor, matches, rememberEditor, sections,
   type CreationRow, type Manuscript, type Section } from './creationRows';
-import { useHandoffs } from './handoffHistory';
+import { useHandoffs, workHref } from './handoffHistory';
 import { creationPublicationHref, readPublications } from './library/publications';
 import { StartPlanAction } from './StartPlanAction';
 import styles from './CreationList.module.css';
@@ -164,10 +164,10 @@ function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipt
   const source = work && receipts.find(receipt => receipt.work === work.workId)?.plan;
   const transfers = plan ? receipts.filter(receipt => receipt.plan === plan.plan_ref && byWork.has(receipt.work)) : [];
   const handed = source && planIds.has(source);
-  const focus = kind === 'delivery' && !source;
+  const standalone = kind === 'delivery' && !source;
   const to = publication ? creationPublicationHref(domain, publication.ref) :
-    plan ? writingUrl(domain, plan.plan_ref) : workHref(domain, work!, focus);
-  const action = publication ? '查看发布' : plan ? '继续写' : focus ? '继续编辑' :
+    plan ? writingUrl(domain, plan.plan_ref) : workHref(domain, work!.workId);
+  const action = publication ? '查看发布' : plan ? '继续写' : standalone ? '继续编辑' :
     kind === 'delivery' ? '检查与交付' : '查看稿件';
   const summary = row.summary.toLowerCase();
   const hit = terms.find(term => summary.includes(term));
@@ -208,16 +208,16 @@ function CreationItem({ row, memberRef, domain, recent, planIds, byWork, receipt
         {row.date ? <time dateTime={row.date}>{publication ? row.date : humanMoment(row.date)}</time> : <span>修改时间未知</span>}
         {publication?.dateState === 'suspect_year' && <span>年份待核对</span>}
         {transfers.map(({ work: id, revision }, index) =>
-          <Link key={id} title={byWork.get(id)?.title} to={workHref(domain, byWork.get(id)!, false)}>
+          <Link key={id} title={byWork.get(id)?.title} to={workHref(domain, id)}>
             查看交接稿{transfers.length > 1 ? ' ' + (index + 1) : ''} · 写案第 {revision} 版
           </Link>)}
         {source && handed && <Link to={writingUrl(domain, source)}>回原写案</Link>}
       </div>
     </div>
     <div className={styles.links}>
-      {publication && work && <Link to={workHref(domain, work, false)}>关联稿件</Link>}
+      {publication && work && <Link to={workHref(domain, work.workId)}>关联稿件</Link>}
       <Link state={plan ? state : undefined} to={to} className={actionClassName('outline', 'compact')}
-        onClick={() => { if (focus) rememberEditor(memberRef, domain, row.key); }}>{action}</Link>
+        onClick={() => { if (standalone) rememberEditor(memberRef, domain, row.key); }}>{action}</Link>
       {publication && <StartPlanAction domain={domain} publication={publication} />}
     </div>
   </li>;

@@ -1,8 +1,71 @@
-/* 创作工作台作用域：只在 .gm-studio 内把焦点色与 info 色换成 demo 的墨黑，写稿区的警告圆点用更深的警告色；全站值不变。 */
+/* 创作工作台作用域：只在 .gm-studio 内把焦点色与 info 色换成 demo 的墨黑；全站值不变。 */
 .gm-studio{--lgi-focus:var(--lgi-studio-focus);--lgi-info:var(--lgi-studio-info)}
-.gm-studio .write{--lgi-warning-dot:var(--lgi-warning)}
 
 [data-theme="linggan-intelligence"] {
+  /* 个人创作 V13，限定写作页面使用 */
+  --lgi-v13-paper:var(--lgi-canvas);
+  --lgi-v13-unit:calc(var(--lgi-space-1) / 4);
+  --lgi-v13-rail:#F6F6F3;
+  --lgi-v13-rail-hover:#FFFFFF;
+  --lgi-v13-surface:#FFFFFF;
+  --lgi-v13-tint:rgba(20,26,29,.036);
+  --lgi-v13-tint-hover:rgba(20,26,29,.068);
+  --lgi-v13-ink:#1D2226;
+  --lgi-v13-floater:#182024;
+  --lgi-v13-floater-text:#F3F5F5;
+  --lgi-v13-ink-strong:#111518;
+  --lgi-v13-ink-2:#4B555B;
+  --lgi-v13-muted:#808A90;
+  --lgi-v13-subtle:#A3ACB2;
+  --lgi-v13-hairline:rgba(20,26,29,.055);
+  --lgi-v13-line:rgba(20,26,29,.07);
+  --lgi-v13-line-strong:rgba(20,26,29,.12);
+  --lgi-v13-red:#C83A1B;
+  --lgi-v13-red-hover:#AE2E12;
+  --lgi-v13-red-soft:rgba(200,58,27,.075);
+  --lgi-v13-rust:#B6361A;
+  --lgi-v13-oxide:#A43318;
+  --lgi-v13-green:#136D52;
+  --lgi-v13-green-soft:rgba(19,109,82,.075);
+  --lgi-v13-green-line:rgba(19,109,82,.22);
+  --lgi-v13-amber:#A8620C;
+  --lgi-v13-amber-soft:rgba(204,132,24,.09);
+  --lgi-v13-amber-line:rgba(204,132,24,.24);
+  --lgi-v13-soft:#F4F5F3;
+  --lgi-v13-slate:#546166;
+  --lgi-v13-hair:rgba(20,26,29,.055);
+  --lgi-v13-dots:radial-gradient(rgba(20,26,29,.11) 1px,transparent 1px);
+  --lgi-v13-shadow-paper:0 1px 2px rgba(15,23,26,.035),0 6px 20px rgba(15,23,26,.045);
+  --lgi-v13-shadow-xs:0 1px 2px rgba(15,23,26,.035);
+  --lgi-v13-shadow-sm:0 2px 10px rgba(15,23,26,.055),0 1px 2px rgba(15,23,26,.03);
+  --lgi-v13-shadow-md:0 10px 28px rgba(15,23,26,.08),0 2px 6px rgba(15,23,26,.035);
+  --lgi-v13-shadow-lg:0 24px 64px rgba(12,18,22,.14),0 4px 16px rgba(12,18,22,.06);
+  --lgi-v13-radius-xs:6px;
+  --lgi-v13-radius-sm:9px;
+  --lgi-v13-radius-md:13px;
+  --lgi-v13-radius-lg:16px;
+  --lgi-v13-ease:cubic-bezier(.22,1,.36,1);
+  --lgi-v13-divider4:52%;
+
+  --lgi-v13-font: OPPO,"PingFang SC",-apple-system,BlinkMacSystemFont,"Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --lgi-v13-body: #23282c;
+  --lgi-v13-backdrop: rgba(20,26,29,.32);
+  --lgi-v13-dim: rgba(20,26,29,.16);
+  --lgi-v13-selection: #fce5c8;
+  --lgi-v13-faint: #b5bec4;
+  --lgi-v13-mask: rgba(20,26,29,.22);
+  --lgi-v13-tight: -.022em;
+  --lgi-v13-tracking: .018em;
+  --lgi-v13-mark-time:#FCE6A6;
+  --lgi-v13-mark-turn:#FFD5C4;
+  --lgi-v13-mark-scene:#C3E9DB;
+  --lgi-v13-mark-toggle:#E89B54;
+  --lgi-v13-clay:#a5442c;
+  --lgi-v13-clay-soft:#fcf0ea;
+  --lgi-v13-ochre:#946020;
+  --lgi-v13-ochre-soft:#faf2df;
+  --lgi-v13-blue:#415e8d;
+  --lgi-v13-blue-soft:#eaf0f8;
   /* Canvas */
   --lgi-canvas: #ffffff;
   --lgi-canvas-hi: #ffffff;

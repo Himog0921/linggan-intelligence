@@ -1,3 +1,4 @@
+import type { LocalVectors, Scores } from './useVectorQuery';
 import type { Candidate } from '../RelatedMaterials';
 
 export type EvidenceItem = {
@@ -16,7 +17,18 @@ export type EvidenceItem = {
   href?: string;
 };
 
+// A delivered opening or ending is a saved passage, not a link to a live revision.
+export const fromDraft = (item: EvidenceItem) => item.historyKind === 'plan' || item.historyKind === 'draft' ||
+  (item.kind === 'personal' && item.label === '旧稿');
+
+// Automatic recall should not send the just-delivered title or paragraph back to its author.
+export function excludeDraftCopies<T extends EvidenceItem>(items: T[], lines: string[]) {
+  const used = new Set(lines.map(line => line.trim()));
+  return items.filter(item => !(item.kind === 'personal' && fromDraft(item) && used.has(item.text.trim())));
+}
+
 export type EvidenceLibrary = {
+  vectors?: LocalVectors;
   items: EvidenceItem[];
   readerLoading: boolean;
   readerError?: string;
@@ -34,9 +46,9 @@ export function parseCommand(value: string, caret: number) {
   if (!match || /[a-z0-9.:/／@＠]/i.test(value.charAt(match.index - 1))) return null;
   const word = match[2]!;
   const personal = /[@＠]/.test(match[1]!);
-  const label = personal ? '积累' : commands.find(k => word.startsWith(k));
+  const label = personal ? '积累' : commands.find(k => word.includes(k));
   const command = label ?? (/瞬间|案例|细节/.test(word) ? '现场' : '相似');
-  const query = word.slice(!personal && label ? label.length : 0).replace(/给个|找个|具体|来个|帮我找|找一下|瞬间|案例|细节/g, '');
+  const query = word.replace(!personal && label ? label : '', '').replace(/给个|找个|具体|来个|帮我找|找一下|瞬间|案例|细节/g, '');
   return { start: match.index, end: caret, menu: !personal && !word, command, query };
 }
 
@@ -53,6 +65,10 @@ export function matchesPurpose(text: string, purpose: keyof typeof signals | '�
   if (purpose === '全部') return true;
   if (purpose === '追问' && /猜我为什么|不知道怎么|怎么也|怎么都|^怎么办呢[？?]?$/.test(text)) return false;
   return signals[purpose].test(text);
+}
+
+export function matchesRole(item: EvidenceItem, purpose: keyof typeof signals) {
+  return item.kind === 'reader' && item.referenceOnly ? item.label === purpose : matchesPurpose(item.text, purpose);
 }
 
 export function intent(text: string): Command {
@@ -82,7 +98,7 @@ function phrases(text: string) {
   return [...terms];
 }
 
-export function rankEvidence(items: EvidenceItem[], command: Command, text: string, query = '') {
+export function rankEvidence(items: EvidenceItem[], command: Command, text: string, query = '', scores?: Scores) {
   const words = phrases(text.slice(-220)).filter(term => !['如果', '可以', '就是', '自己', '这个', '一个', '什么', '时候', '孩子', '家长', '有人', '有一', '还有', '已经', '只是', '最后', '开始', '我们', '他们', '突然', '之前', '之后', '怎么', '这样', '那个', '可能'].includes(term));
   const search = query.toLowerCase();
   const keywords = phrases(query);
@@ -93,7 +109,7 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
   const ranked: { item: EvidenceItem; score: number }[] = [];
   for (const item of items) {
     if (!item.text.trim()) continue;
-    if (command === '旧稿' && item.historyKind !== 'draft' && item.historyKind !== 'plan') continue;
+    if (command === '旧稿' && !fromDraft(item)) continue;
     if (command === '已发布' && item.historyKind !== 'published') continue;
     if (command === '积累' && !item.saved && (item.kind !== 'personal' || item.historyKind)) continue;
     if (!archive && command !== '积累' && command !== '相似' && item.kind !== 'reader') continue;
@@ -107,15 +123,23 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
     const match = search && (body.includes(search) || title.includes(search) || item.label.includes(search) ||
       (command === '积累' && item.context?.toLowerCase().includes(search)));
     const partial = keywords.filter(word => body.includes(word) || title.includes(word)).length;
-    if (search && !match && !partial) continue;
-    if (command in signals && !matchesPurpose(body, command as keyof typeof signals)) continue;
+    const similarity = scores?.get(item.id);
+    // V13 admits semantically close passages even with no shared Chinese bigram.
+    const threshold = command === '相似' || archive || command === '积累' ? .48 : .63;
+    const semantic = similarity !== undefined && similarity >= threshold;
+    if (search && !match && !partial && !semantic) continue;
+    if (command in signals && !matchesRole(item, command as keyof typeof signals)) continue;
     const research = [item.context, item.research].filter(Boolean).join(' ').toLowerCase();
     const related = words.reduce((sum, word) =>
       sum + (body.includes(word) ? 4 : research.includes(word) ? 2 : title.includes(word) ? 1 : 0), 0);
-    if (!search && words.length && !related && !archive && command !== '积累') continue;
-    if (command === '下一段' && !search && words.length && !words.some(word => body.includes(word) || title.includes(word))) continue;
+    if (!semantic && !search && words.length && !related && !archive && command !== '积累') continue;
+    if (!semantic && command === '下一段' && !search && words.length && !words.some(word => body.includes(word) || title.includes(word))) continue;
     const topic = command === '下一段' ? Math.min(related, 12) : related;
-    const score = (item.saved && related ? 3 : 0) + (match ? 100 : 0) + partial * 10 + topic + (command === '下一段' && signals[next].test(body) ? 12 : 0);
+    const lexical = partial * 10 + topic;
+    const relevance = similarity === undefined ? lexical :
+      100 * similarity + Math.min(10, lexical) + (research && semantic ? 2 : 0);
+    const score = (item.saved && (related || semantic) ? 3 : 0) + (match ? 100 : 0) + relevance +
+      (command === '下一段' && matchesRole(item, next) ? 12 : 0);
     ranked.push({ item, score });
   }
   const sorted = ranked.sort((a, b) => b.score - a.score).flatMap(({ item }) => {
@@ -132,7 +156,7 @@ export function rankEvidence(items: EvidenceItem[], command: Command, text: stri
     row.text.includes(item.text) || item.text.includes(row.text));
   const roles = [next, '反例', '边界', '做法', '追问', '现场'] as const;
   for (const role of new Set(roles)) {
-    const item = sorted.find(row => signals[role].test(row.text) && different(row));
+    const item = sorted.find(row => matchesRole(row, role) && different(row));
     if (item) lead.push(item);
     if (lead.length === 3) break;
   }

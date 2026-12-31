@@ -124,6 +124,24 @@ function parseNote(row: Json) {
 }
 export type Note = ReturnType<typeof parseNote>;
 
+// Title lookup returns only authorized peer metadata. Read the complete work
+// and its current usage permissions separately when opening an original.
+export async function readTitleExamples(domain: string, terms: string[], profiles: string[], signal: AbortSignal) {
+  const params = new URLSearchParams({domain_ref:domain});
+  const words = terms.filter(t => t && !t.includes(',') && Array.from(t).length <= 24).slice(0,16);
+  if (words.length) params.set('q',words.join(','));
+  if (profiles.length) params.set('profiles',profiles.slice(0,16).join(','));
+  return decode(await requestJson(root + '/discovery/title-examples?' + params, {signal}), row => {
+    if (str(row,'domain_ref') !== domain) throw new ShapeError('domain_ref');
+    return list(row,'items', item => {
+      const use = str(item,'allowed_use');
+      if (use !== 'content' && use !== 'expression_only') return null;
+      const note = parseNote(item);
+      return note.domain === domain && !note.own ? note : null;
+    }).filter((n):n is Note => n !== null);
+  });
+}
+
 export async function page(query: string, cursor: string | null, signal: AbortSignal) {
   const params = new URLSearchParams(query);
   if (cursor) params.set('cursor', cursor);

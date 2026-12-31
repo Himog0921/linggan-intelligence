@@ -41,7 +41,7 @@ export function SaveStructuralTemplate({ workId, domainRef, saveCurrent, disable
     } finally { setBusy(false); }
   }
   const blockedNotice = blocked ? <p role="alert">样板保存结果未确认，请先留在此稿并重试。 <button type="button" onClick={onResetBlock}>返回稿件</button></p> : null;
-  return <>{!open ? blockedNotice : null}<ActionButton variant="outline" disabled={disabled && !pending} onClick={() => { setNotice(''); setOpen(true); }}>存为样板</ActionButton>{open ? <ModalDialog labelledBy={`${uid}-title`} className={styles.dialog} onClose={() => { if (!busy) setOpen(false); }}>
+  return <>{!open ? blockedNotice : null}<ActionButton variant="quiet" size="compact" disabled={disabled && !pending} onClick={() => { setNotice(''); setOpen(true); }}>存为样板</ActionButton>{open ? <ModalDialog labelledBy={`${uid}-title`} className={styles.dialog} onClose={() => { if (!busy) setOpen(false); }}>
     <h2 id={`${uid}-title`}>存为样板</h2>{blockedNotice}<p>按顺序选择写法结构。只保存结构和当前稿件版本的关联，不复制正文；保存后需在资产库审核。</p>
     <TemplateLabelFields name={pending?.labels?.name ?? name} tags={pending?.labels?.tags.join('，') ?? tags} onName={setName} onTags={setTags} disabled={busy || !!pending} />
     {!pending && !validLabels ? <p role="status">名称或标签超过长度或数量上限。</p> : null}

@@ -19,6 +19,31 @@ type Result<T> = std::result::Result<T, ReadError>;
 pub struct Search {
     domain_ref: Uuid,
     cursor: Option<String>,
+    #[serde(default)]
+    removed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Visibility {
+    domain_ref: Uuid,
+    removed: bool,
+}
+
+/// Visibility is independent of editing and of the immutable delivery receipts.
+pub async fn set_visibility(viewer: &Viewer, plan: Uuid, input: Visibility) -> Result<bool> {
+    permit(viewer, input.domain_ref)?;
+    sqlx::query_scalar(
+        "UPDATE insights_personal_writing_plan SET removed=$4
+         WHERE plan_ref=$1 AND owner_member_ref=$2 AND domain_ref=$3 RETURNING removed",
+    )
+    .bind(plan)
+    .bind(viewer.member)
+    .bind(input.domain_ref)
+    .bind(input.removed)
+    .fetch_optional(viewer.db.pool())
+    .await?
+    .ok_or(ReadError::NotVisible)
 }
 
 #[derive(Deserialize)]
@@ -134,8 +159,14 @@ fn permit(viewer: &Viewer, domain: Uuid) -> Result<()> {
     }
 }
 
-fn cursor_key(viewer: &Viewer, domain: Uuid, time: &str, plan: Uuid) -> String {
-    content_hash(&serde_json::json!([viewer.member, domain, time, plan]).to_string())
+fn cursor_key(viewer: &Viewer, domain: Uuid, time: &str, plan: Uuid, removed: bool) -> String {
+    // Keep pre-migration cursors valid only for the original, active list.
+    let key = serde_json::json!([viewer.member, domain, time, plan]).to_string();
+    if removed {
+        content_hash(&format!("removed:{key}"))
+    } else {
+        content_hash(&key)
+    }
 }
 
 #[derive(Deserialize)]
@@ -181,7 +212,7 @@ pub async fn list(viewer: &Viewer, input: Search) -> Result<Page> {
         Some(token) if token.len() <= 256 => {
             let (key, at, id): (String, String, Uuid) =
                 serde_json::from_str(&token).map_err(|_| ReadError::Invalid)?;
-            if key != cursor_key(viewer, input.domain_ref, &at, id) {
+            if key != cursor_key(viewer, input.domain_ref, &at, id, input.removed) {
                 return Err(ReadError::Invalid);
             }
             (Some(at), Some(id))
@@ -192,7 +223,7 @@ pub async fn list(viewer: &Viewer, input: Search) -> Result<Page> {
         r#"SELECT plan_ref,domain_ref,revision,title,
                   to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at
            FROM insights_personal_writing_plan
-           WHERE owner_member_ref=$1 AND domain_ref=$2
+           WHERE owner_member_ref=$1 AND domain_ref=$2 AND removed=$6
              AND ($3::text IS NULL OR (updated_at,plan_ref)<($3::text::timestamptz,$4::uuid))
            ORDER BY updated_at DESC,plan_ref DESC LIMIT $5"#,
     )
@@ -201,13 +232,20 @@ pub async fn list(viewer: &Viewer, input: Search) -> Result<Page> {
     .bind(at)
     .bind(id)
     .bind((PAGE_SIZE + 1) as i64)
+    .bind(input.removed)
     .fetch_all(viewer.db.pool())
     .await?;
     let mut items = rows.iter().map(summary).collect::<sqlx::Result<Vec<_>>>()?;
     let more = items.len() > PAGE_SIZE;
     items.truncate(PAGE_SIZE);
     let next_cursor = items.last().filter(|_| more).map(|row| {
-        let key = cursor_key(viewer, row.domain_ref, &row.updated_at, row.plan_ref);
+        let key = cursor_key(
+            viewer,
+            row.domain_ref,
+            &row.updated_at,
+            row.plan_ref,
+            input.removed,
+        );
         serde_json::json!([key, row.updated_at, row.plan_ref]).to_string()
     });
     Ok(Page { items, next_cursor })

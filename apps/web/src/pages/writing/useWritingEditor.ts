@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPlan, savePlan, type Plan } from './api';
+import type { Cursor } from './draftFlow';
 import { hasStatus, recheckedSources, writingError } from './presentation';
+
+type Bookmark = { cursor?: Cursor; separators: Map<string,string> };
+type Snapshot = { plan: Plan; bookmark: Bookmark };
 
 type Status = 'saved' | 'dirty' | 'saving' | 'failed' | 'conflict';
 
@@ -24,7 +28,8 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
   const [needsCheck, setNeedsCheck] = useState(false);
   const current = useRef(initial);
   const saved = useRef(initial);
-  const before = useRef<Plan[]>([]);
+  const before = useRef<Snapshot[]>([]);
+  const after = useRef<Snapshot[]>([]);
   const saving = useRef<Promise<boolean> | null>(null);
   const uncertain = useRef<Plan | null>(null);
   const composition = useRef(false);
@@ -35,26 +40,33 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     setDraft(next);
   }, []);
 
-  function edit(change: (plan: Plan) => Plan) {
+  function edit(change: (plan: Plan) => Plan, bookmark: Bookmark, spacingChanged = false) {
     const old = current.current;
     const next = change(old);
-    if (content(next) === content(old)) return;
-    before.current = [...before.current.slice(-39), old];
+    if (!spacingChanged && content(next) === content(old)) return;
+    before.current = [...before.current.slice(-39), { plan:old, bookmark }];
+    after.current = [];
     setCanUndo(true);
     update(next);
     const clean = content(next) === content(saved.current);
     setStatus(previous => previous === 'failed' || previous === 'conflict' || previous === 'saving' ? previous : clean ? 'saved' : 'dirty');
   }
 
-  function undo() {
-    const old = before.current.pop();
-    if (!old) return;
+  // Native undo can disappear when a save receipt refreshes the input.
+  // Keep the selection alongside the document, never the old server revision.
+  function restore(bookmark: Bookmark, redo: boolean) {
+    const snapshot = (redo ? after : before).current.pop();
+    if (!snapshot) return;
+    const old = snapshot.plan;
+    const destination = redo ? before : after;
+    destination.current.push({plan:current.current, bookmark});
     setCanUndo(before.current.length > 0);
     const ids = new Set(old.document.materials.map(material => material.id));
     const next = { ...current.current, title: old.title, document: old.document, expression_pins: old.expression_pins, sources: current.current.sources.filter(source => ids.has(source.material_id)) };
     update(next);
     const clean = content(next) === content(saved.current);
     setStatus(previous => previous === 'conflict' || previous === 'saving' || uncertain.current ? previous : clean ? 'saved' : 'dirty');
+    return snapshot.bookmark;
   }
 
   const refreshSources = useCallback((latest: Plan) => {
@@ -153,7 +165,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
         setSourceFailed(false);
         const dirtyBeforeRead = content(current.current) !== content(saved.current);
         if (!saving.current && !dirtyBeforeRead && !uncertain.current) {
-          if (latest.revision > saved.current.revision) { before.current = []; setCanUndo(false); }
+          if (latest.revision > saved.current.revision) { before.current = []; after.current = []; setCanUndo(false); }
           acknowledge(latest, current.current);
         } else {
           refreshSources(latest);
@@ -194,10 +206,11 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
   function takeServerVersion() {
     if (!conflict) return;
     before.current = [];
+    after.current = [];
     setCanUndo(false);
     acknowledge(conflict, current.current);
   }
 
   const safeDraft = checking || sourceFailed ? { ...draft, sources: [] } : draft;
-  return { draft: safeDraft, dirty, status, message, conflict, takeServerVersion, canUndo, checking, sourceFailed, needsCheck, composing, compose, edit, undo, save, recheck };
+  return { draft: safeDraft, dirty, status, message, conflict, takeServerVersion, canUndo, checking, sourceFailed, needsCheck, composing, compose, edit, restore, save, recheck };
 }

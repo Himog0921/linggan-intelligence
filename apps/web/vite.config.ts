@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -76,8 +78,45 @@ function earlyTopicRead(): Plugin {
   };
 }
 
+// Keep the normal app and worker chunks small. Both assets are static files under
+// the existing same-origin JS/JSON allowlist, with no model host or third-party CDN.
+function writingModel(): Plugin {
+  const name = 'virtual:writing-model';
+  const runtime = path.resolve(webRoot, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded');
+  const model = path.resolve(webRoot, 'models/bge-small-zh-v1.5');
+  const files = {
+    'ort-wasm.js': () => readFileSync(runtime + '.mjs'),
+    'bge-small-zh.json': () => JSON.stringify({
+      notice: readFileSync(path.resolve(webRoot, 'models/LICENSE.txt'), 'utf8'),
+      wasm: gzipSync(readFileSync(runtime + '.wasm')).toString('base64'),
+      model: readFileSync(model + '.onnx.gz').toString('base64'),
+      vocab: readFileSync(model + '.vocab.txt', 'utf8').split('\n'),
+    }),
+  };
+  let dev = false;
+  return {
+    name: 'writing-model',
+    configResolved(config) { dev = config.command === 'serve'; },
+    configureServer(server) {
+      for (const [file, read] of Object.entries(files)) {
+        server.middlewares.use('/' + file, (_req, res) => {
+          res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : 'application/json');
+          res.end(read());
+        });
+      }
+    },
+    resolveId(id) { if (id === name) return '\0' + name; },
+    load(id) {
+      if (id !== '\0' + name) return;
+      const urls = Object.entries(files).map(([file, read]) => dev ? JSON.stringify('/' + file) :
+        'import.meta.ROLLUP_FILE_URL_' + this.emitFile({type:'asset', name:file, source:read()}));
+      return 'export const [moduleUrl, dataUrl] = [' + urls.join(',') + ']';
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), buildInfo(), cliHandbook(), earlyTopicRead()],
+  plugins: [react(), buildInfo(), writingModel(), cliHandbook(), earlyTopicRead()],
   base: '/ui-assets/',
   // Frozen legacy Collection geometry keeps the existing DOM classes during the React port.
   css: { modules: { globalModulePaths: [/CollectionSurface\.module\.css$/] } },
