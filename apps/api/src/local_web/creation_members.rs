@@ -504,14 +504,11 @@ async fn account_assets(
     let identity = assets::read_identity_in(&mut tx, account)
         .await
         .map_err(|_| unavailable())?;
-    let persona_facts = assets::list_persona_facts_in(&mut tx, account)
-        .await
-        .map_err(|_| unavailable())?;
     let experiences = assets::list_experiences_in(&mut tx, account)
         .await
         .map_err(|_| unavailable())?;
     tx.commit().await.map_err(|_| unavailable())?;
     Ok(Json(
-        json!({"identity": identity, "personaFacts": persona_facts, "experiences": experiences}),
+        json!({"identity": identity, "personaFacts": [], "experiences": experiences}),
     ))
 }

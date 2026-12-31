@@ -6,7 +6,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api';
 import { domains } from '../insights/api';
 import { create as createMemberWork } from '../workbench/memberWorkbenchApi';
-import { deskCardPositions, deskPositions, saveDeskCardPosition } from '../workbench/workbenchApi';
 import { newDocument } from '../workbench/workbenchModel';
 import { createPlan, getPlan, listPlans, savePlan, writingUrl, type Material, type Plan, type Resolved } from './api';
 import { getWritingAssets, changeWritingAssets, type Asset } from './assetsApi';
@@ -18,9 +17,6 @@ vi.mock('./api', async original => ({ ...(await original<typeof import('./api')>
 }));
 vi.mock('../insights/api', async original => ({ ...(await original<typeof import('../insights/api')>()), domains: vi.fn() }));
 vi.mock('../workbench/memberWorkbenchApi', async original => ({ ...(await original<typeof import('../workbench/memberWorkbenchApi')>()), create: vi.fn() }));
-vi.mock('../workbench/workbenchApi', async original => ({ ...(await original<typeof import('../workbench/workbenchApi')>()),
-  deskPositions: vi.fn(), deskCardPositions: vi.fn(), saveDeskCardPosition: vi.fn(),
-}));
 vi.mock('./RelatedMaterials', async original => ({
   ...(await original<typeof import('./RelatedMaterials')>()), RelatedMaterials: () => null,
 }));
@@ -107,9 +103,6 @@ it('复用真实无限画布，键盘移动卡片并通过私有写案保存布�
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({ document: expect.objectContaining({ layout: { [sourceA.id]: { x: 240, y: 108 } } }) })));
   expect(await screen.findByText('已自动保存')).toBeVisible();
-  expect(deskPositions).not.toHaveBeenCalled();
-  expect(deskCardPositions).not.toHaveBeenCalled();
-  expect(saveDeskCardPosition).not.toHaveBeenCalled();
 });
 
 it('替换选中素材后保留文字、解除旧出处并保存，撤销可恢复原关联', async () => {

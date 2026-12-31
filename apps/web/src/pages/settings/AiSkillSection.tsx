@@ -214,7 +214,7 @@ export function AiSkillSection({ data, action, linkBase = '?section=skills&task=
     {historicalTask ? <p>洞察研究使用服务端固定的研究方法。</p> : null}
     <nav className={styles.selector} aria-label="做法绑定的工作">{tasks.map(t => <Link key={t.taskKey} to={linkBase + encodeURIComponent(t.taskKey)} aria-current={task?.taskKey === t.taskKey ? 'page' : undefined}>{t.label}</Link>)}</nav>
     {historicalTask ? <PromptPanel key={historicalTask.taskKey} task={historicalTask} action={action} historical/> : null}
-    {task && ['ocr_recognition', 'writing_legacy', 'creation_title', 'creation_template_replication', 'work_comparison', 'ops_title_label'].includes(task.taskKey) ? <PromptPanel key={task.taskKey} task={task} action={action} /> : null}
+    {task && ['ocr_recognition', 'creation_template_replication', 'work_comparison', 'ops_title_label'].includes(task.taskKey) ? <PromptPanel key={task.taskKey} task={task} action={action} /> : null}
     {task ? <SkillSwitch key={`skill:${task.taskKey}:${task.bindingRevision}`} data={data} task={task} action={action} /> : null}
     {task?.taskKey === 'writing_legacy' ? <TrialPanel key={`trial:${task.taskKey}:${task.revision}`} data={data} task={task} action={action} /> : null}
   </section>;

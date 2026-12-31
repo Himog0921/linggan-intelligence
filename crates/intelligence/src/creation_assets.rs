@@ -3,13 +3,11 @@
 mod bridge_sentences;
 mod checks;
 mod copy_format;
-mod creative_budget;
 mod drafts;
 pub mod experience_policy;
 mod experiences;
 mod fact_cards;
 mod identity;
-mod persona_facts;
 mod publications;
 mod requests;
 mod styles;
@@ -25,10 +23,6 @@ pub use bridge_sentences::{
 };
 pub use checks::{blocks_entry, check_manuscript, check_sentence, title_has_cure_promise};
 pub use copy_format::{CopyText, SPACER, format_copy, normalize_tags};
-pub use creative_budget::{
-    ChangeCreativeBudget, CreativeBudget, CreativeBudgetReceipt, change_creative_budget,
-    read_creative_budget,
-};
 pub use drafts::{
     check_draft, check_draft_for_work, check_saved_drafts, confirm_copy, copy_status, prepare_copy,
     preview_copy,
@@ -41,11 +35,6 @@ pub use experiences::{
 pub use fact_cards::{confirm_fact_card, list_fact_cards, put_fact_card, put_fact_card_in};
 pub use identity::{
     latest_in as read_identity_in, list_accounts, put_identity, put_identity_in, read_identity,
-};
-pub use persona_facts::{
-    cancel_persona_request, confirm_persona_fact, list_persona_facts, list_persona_facts_in,
-    persona_fact_history, persona_request_status, put_persona_fact, put_persona_fact_in,
-    withdraw_persona_fact,
 };
 pub use publications::{
     existing_native_publication_in, link_native_publication_in, link_publication,

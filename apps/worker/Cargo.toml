@@ -65,10 +65,6 @@ name = "linggan-comment-catalog"
 path = "src/bin/comment_catalog.rs"
 
 [[bin]]
-name = "linggan-creation-recovery"
-path = "src/bin/creation_recovery.rs"
-
-[[bin]]
 name = "linggan-ops-content-lens"
 path = "src/bin/ops_content_lens.rs"
 

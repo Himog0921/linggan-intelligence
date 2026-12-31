@@ -428,11 +428,8 @@ pub(crate) async fn prepare(
         }
     }
     for page in &doc.pages {
-        if let Some(asset) = page.asset_id {
-            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_creation_asset WHERE asset_ref=$1 AND work_ref=$2)").bind(asset).bind(work).fetch_one(&mut **tx).await?;
-            if !valid {
-                return Err(WorkbenchError::Invalid("assetId"));
-            }
+        if page.asset_id.is_some() {
+            return Err(WorkbenchError::Invalid("assetId"));
         }
     }
     let snapshot = doc.clone();

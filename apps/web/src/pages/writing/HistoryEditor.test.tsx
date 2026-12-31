@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   revision=first();
   vi.mocked(admin.accounts).mockResolvedValue([{...account, identity:null}]);
-  vi.mocked(admin.readWork).mockImplementation(async()=>({workId,domainRef,revision,savedBy:'member',sourceStatuses:[],exports:[]}));
+  vi.mocked(admin.readWork).mockImplementation(async()=>({workId,domainRef,revision,savedBy:'member',sourceStatuses:[]}));
   vi.mocked(member.readWorkspace).mockResolvedValue({works:[],ideas:[],accounts:[{...account,canPublish:true}]});
   vi.mocked(member.readDraft).mockImplementation(async()=>({workId,domainRef,document:revision.document,
     revisionId:revision.id,editable:true,ownership:'mine',restricted:false,sourceWithdrawn:false,publications:[]}));
@@ -120,7 +120,7 @@ it('普通运营浏览他人记录时不能保存、登记或复制', async () =
 
 it('管理员必须先解决已撤回经历，不能通过交付面板读取或复制', async () => {
   vi.mocked(admin.readWork).mockResolvedValueOnce({workId,domainRef,revision,savedBy:'member',sourceStatuses:[],
-    experienceResetRequired:true,exports:[]});
+    experienceResetRequired:true});
   open('admin');
   expect(await screen.findByRole('button',{name:'清除已撤回内容'})).toBeVisible();
   expect(screen.queryByText('纸没带。')).toBeNull();

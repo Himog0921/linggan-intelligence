@@ -194,21 +194,15 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
     cargo_proof -p linggan-api --bin linggan-api ai_settings_http_ --locked -- --ignored --nocapture
     AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test unit --locked -- ai_adapter_transport:: --ignored --nocapture
   fi
-  if [[ "${1:-}" != "--ai-compatibility" ]]; then
-    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- ai_writing_executor_postgres:: --ignored --nocapture
-  fi
   export LINGGAN_PI_NODE="$ledger_asset_root/no-model-process"
-  if [[ "${1:-}" == "--ai-writing" ]]; then
-    cargo_proof -p linggan-intelligence --test postgres --locked -- content_workbench_ai_postgres:: --ignored --nocapture
-  fi
   if [[ "${1:-}" == "--ai-ledger" || "${1:-}" == "--ai-compatibility" ]]; then
     export CREATOR_PROOF_NODE="$(command -v node)"
-    ledger_consumers=(content_workbench_ai_postgres comment_study_start_postgres)
+    ledger_consumers=(comment_study_start_postgres)
     if [[ $# -gt 1 ]]; then
       ledger_consumers=()
       for ledger_selection in "${@:2}"; do
         case "$ledger_selection" in
-          content_workbench_ai_postgres|comment_study_start_postgres) ledger_consumers+=("$ledger_selection") ;;
+          comment_study_start_postgres) ledger_consumers+=("$ledger_selection") ;;
           *) echo "unsupported AI ledger consumer proof" >&2; exit 1 ;;
         esac
       done

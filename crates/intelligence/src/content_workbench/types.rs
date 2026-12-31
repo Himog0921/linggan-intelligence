@@ -429,36 +429,6 @@ pub struct CreateRequest {
     pub domain_ref: Uuid,
     pub document: WorkDocument,
 }
-/// Opens one draft per account for an existing idea in a single transaction (一题多号).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenIdeaDraftsRequest {
-    pub request_id: Uuid,
-    /// One to `IDEA_ACCOUNT_LIMIT` accounts, in the order the drafts should be offered.
-    pub account_refs: Vec<Uuid>,
-}
-/// One account's draft under the idea: made by this command, or already there.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenedIdeaDraft {
-    pub work_id: Uuid,
-    pub account_ref: Uuid,
-    /// This command made the draft: now, or when it first ran (see `OpenedIdeaDrafts::replayed`).
-    pub created: bool,
-    pub revision_id: Uuid,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenedIdeaDrafts {
-    pub request_id: Uuid,
-    pub idea_ref: Uuid,
-    pub drafts: Vec<OpenedIdeaDraft>,
-    /// Material cards of the idea's anchor that were not carried over because their source cannot be
-    /// read right now (changed, restricted or unavailable). Nothing is carried over unread.
-    pub skipped_excerpts: usize,
-    /// The same command (same `request_id`) had already made some of these drafts.
-    pub replayed: bool,
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RestoreRequest {
@@ -505,7 +475,6 @@ pub struct WorkEnvelope {
     pub revision: Revision,
     pub experience_reset_required: bool,
     pub source_statuses: Vec<SourceStatus>,
-    pub exports: Vec<ExportRecord>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -560,106 +529,6 @@ pub struct IdeaBoxSummary {
     pub source_withdrawn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_list_summary: Option<WorkListSummary>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeskPosition {
-    pub work_id: Uuid,
-    pub x: f64,
-    pub y: f64,
-    /// Frame size the reader dragged to; null keeps the frame sized to its materials.
-    pub width: Option<f64>,
-    pub height: Option<f64>,
-}
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DeskPositionRequest {
-    pub domain_ref: Uuid,
-    pub work_id: Uuid,
-    pub x: f64,
-    pub y: f64,
-    pub width: Option<f64>,
-    pub height: Option<f64>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeskCardPosition {
-    pub work_id: Uuid,
-    pub block_id: Uuid,
-    pub x: f64,
-    pub y: f64,
-}
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DeskCardPositionRequest {
-    pub domain_ref: Uuid,
-    pub work_id: Uuid,
-    pub block_id: Uuid,
-    pub x: f64,
-    pub y: f64,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AssetRecord {
-    pub id: Uuid,
-    pub work_id: Uuid,
-    pub sha256: String,
-    pub byte_size: i64,
-    pub mime_type: String,
-    pub width: u32,
-    pub height: u32,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FreezeRequest {
-    pub request_id: Uuid,
-    pub expected_revision: Uuid,
-    pub renderer_version: String,
-    pub font_version: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportPage {
-    pub page_id: Uuid,
-    pub ordinal: u32,
-    pub sha256: Option<String>,
-    pub byte_size: Option<i64>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportRecord {
-    pub id: Uuid,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<String>,
-    pub work_id: Uuid,
-    pub revision_id: Uuid,
-    pub state: String,
-    pub failure_code: Option<String>,
-    pub renderer_version: String,
-    pub font_version: String,
-    pub pages: Vec<ExportPage>,
-    pub package_sha256: Option<String>,
-    pub package_byte_size: Option<i64>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinalizeRequest {
-    pub request_id: Uuid,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExportFailureRequest {
-    pub request_id: Uuid,
-    pub code: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AdoptionLink {
-    pub suggestion_id: Uuid,
-    pub action: String,
-    pub input_revision: Uuid,
-    pub model_invocation_ref: Uuid,
-    pub method_version: String,
 }
 
 #[cfg(test)]

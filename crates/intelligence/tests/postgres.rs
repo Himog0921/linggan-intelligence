@@ -40,9 +40,6 @@ mod comment_research_fixture;
 #[path = "support/content_workbench_fixture.rs"]
 mod content_workbench_fixture;
 #[allow(dead_code)]
-#[path = "support/legacy_workbench_fixture.rs"]
-mod legacy_workbench_fixture;
-#[allow(dead_code)]
 #[path = "support/material_time_dataset.rs"]
 mod material_time_dataset;
 #[allow(dead_code)]
@@ -61,8 +58,6 @@ mod ai_executor_service_postgres;
 mod ai_foundation_postgres;
 #[path = "ai_pool_cancellation_postgres.rs"]
 mod ai_pool_cancellation_postgres;
-#[path = "ai_writing_executor_postgres.rs"]
-mod ai_writing_executor_postgres;
 #[path = "automation_readiness_postgres.rs"]
 mod automation_readiness_postgres;
 #[path = "comment_like_library_postgres.rs"]
@@ -85,12 +80,8 @@ mod comment_study_work_catalog_postgres;
 mod comment_understanding_schema_postgres;
 #[path = "content_understanding_executor_postgres.rs"]
 mod content_understanding_executor_postgres;
-#[path = "content_workbench_ai_postgres.rs"]
-mod content_workbench_ai_postgres;
 #[path = "content_workbench_postgres.rs"]
 mod content_workbench_postgres;
-#[path = "content_workbench_recovery_postgres.rs"]
-mod content_workbench_recovery_postgres;
 #[path = "content_workbench_sources_postgres.rs"]
 mod content_workbench_sources_postgres;
 #[path = "creation_assets_postgres.rs"]

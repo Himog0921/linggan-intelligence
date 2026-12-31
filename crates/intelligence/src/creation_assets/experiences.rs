@@ -533,10 +533,6 @@ pub async fn withdraw_experience(
     if current.state == "withdrawn" {
         return Err(AssetsError::Invalid("experience_state"));
     }
-    sqlx::query("DELETE FROM linggan_creation_ai_experience_material WHERE experience_ref=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query("SELECT set_config('linggan.experience_erasure','on',true)")
         .execute(&mut *tx)
         .await?;

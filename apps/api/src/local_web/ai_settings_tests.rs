@@ -3,116 +3,33 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
+use linggan_storage_postgres::testing::isolated_proof_schema;
 use tower::ServiceExt;
 use uuid::Uuid;
 #[path = "../../../../crates/evidence/tests/support/material_fixture.rs"]
 mod fixture;
+#[allow(dead_code)]
 #[path = "../../../../crates/intelligence/tests/support/content_workbench_fixture.rs"]
 mod writing_fixture;
+#[allow(dead_code)]
 #[path = "../../../../crates/intelligence/tests/support/ai_writing_fixture.rs"]
 mod writing_setup;
 
 #[tokio::test]
 #[ignore = "disposable PostgreSQL and actual Axum HTTP proof only"]
-async fn ai_settings_http_writing_confirmation_is_queued_and_cancelled_without_inline_invocation() {
-    use linggan_intelligence::content_workbench_ai as ai;
-    let db = writing_fixture::db("ai_writing_http_queue").await;
-    let config = writing_setup::configure_fake_prerequisites(&db).await;
-    let work = writing_fixture::create(&db, writing_fixture::doc()).await;
-    let app = super::creation_members_tests::admin_app(db.clone()).await;
-    let preview = ai::PreviewRequest {
-        draft_context_excerpt_ids: None,
-        selection: None,
-        preview_ref: Uuid::new_v4(),
-        work_ref: work.work_id,
-        expected_revision: work.revision.id,
-        action: ai::WritingAction::Draft,
-        config_ref: config,
-        citations: vec![],
-        paragraph_ids: vec![],
-        instruction: "Synthetic local HTTP queue proof".into(),
-    };
-    let (status, p) = call(
-        app.clone(),
-        "/ops/api/creation/ai/preview",
-        Some(serde_json::to_value(&preview).unwrap()),
+async fn ai_settings_http_writing_samples_report_not_connected_after_retirement() {
+    let db = isolated_proof_schema(
+        &std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap(),
+        "ai_writing_retired_http",
+        full_schema_fixture::FULL_MIGRATIONS,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{p}");
-    let (status, samples) = call(app.clone(), "/api/local/ai-settings/writing-samples", None).await;
+    .await
+    .unwrap();
+    let app = super::creation_members_tests::admin_app(db).await;
+    let (status, samples) = call(app, "/api/local/ai-settings/writing-samples", None).await;
     assert_eq!(status, StatusCode::OK, "{samples}");
-    assert_eq!(samples["state"], "connected");
-    assert_eq!(samples["samples"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        samples["samples"][0]["previewRef"],
-        json!(preview.preview_ref)
-    );
-    assert!(!samples.to_string().contains("inputHash"));
-    assert!(
-        !samples
-            .to_string()
-            .contains("Synthetic local HTTP queue proof")
-    );
-    let confirmed = ai::ExecuteRequest {
-        request_id: Uuid::new_v4(),
-        preview_ref: preview.preview_ref,
-        expected_revision: work.revision.id,
-        confirmed_input_hash: p["inputHash"].as_str().unwrap().into(),
-        budget_tokens: p["reservedTokens"].as_i64().unwrap(),
-        confirmed: true,
-    };
-    for _ in 0..2 {
-        let (status, queued) = call(
-            app.clone(),
-            "/ops/api/creation/ai/requests",
-            Some(serde_json::to_value(&confirmed).unwrap()),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{queued}");
-        assert_eq!(queued["state"], "queued");
-        assert!(queued["invocationRef"].is_null());
-        assert_eq!(queued["usage"]["state"], "not_reserved");
-    }
-    let (status, cancelled) = call(
-        app.clone(),
-        &format!(
-            "/ops/api/creation/ai/requests/{}/cancel",
-            confirmed.request_id
-        ),
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{cancelled}");
-    assert_eq!(cancelled["state"], "cancelled");
-    assert!(cancelled["invocationRef"].is_null());
-    let calls: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM linggan_model_invocation WHERE task_key='writing_legacy'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(calls, 0);
-    let requests: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_creation_ai_request")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!(requests, 1);
-    let mut document = work.revision.document.clone();
-    document.title = "Synthetic later revision".into();
-    linggan_intelligence::content_workbench::save(
-        &db,
-        work.work_id,
-        &linggan_intelligence::content_workbench::SaveRequest {
-            request_id: Uuid::new_v4(),
-            expected_revision: work.revision.id,
-            document,
-        },
-    )
-    .await
-    .unwrap();
-    let (status, stale) = call(app, "/api/local/ai-settings/writing-samples", None).await;
-    assert_eq!(status, StatusCode::OK, "{stale}");
-    assert_eq!(stale["samples"], json!([]));
+    assert_eq!(samples["state"], "not_connected");
+    assert_eq!(samples["samples"], json!([]));
 }
 
 async fn call(app: Router, uri: &str, body: Option<Value>) -> (StatusCode, Value) {

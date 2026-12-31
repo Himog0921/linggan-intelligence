@@ -1,24 +1,13 @@
 //! Local content authorship, immutable revisions and frozen exports; never publication.
-mod assets;
 mod experience_fragments;
-mod exports;
-mod idea_drafts;
-pub mod recovery;
 mod requests;
 mod source_usage;
 mod store;
 pub mod topic_handoff;
 pub mod types;
 mod validation;
-pub use assets::{asset_file, upload_asset};
 pub use experience_fragments::all_available as experience_fragments_available_in;
-pub(crate) use experience_fragments::strip as strip_experience_text;
 pub(crate) use experience_fragments::withdrawn_history as withdrawn_experience_history_in;
-pub use exports::{
-    export_file, export_page_file, finalize_export, freeze_export, mark_export_failed, read_export,
-    retry_export, upload_export_page,
-};
-pub use idea_drafts::{open_idea_drafts, open_idea_drafts_as_in};
 pub use requests::read_request;
 pub(crate) use requests::{RequestOwner, ensure_request_owner_in, lock as work_lock};
 use sha2::{Digest, Sha256};
@@ -26,11 +15,10 @@ pub use source_usage::{
     propagate_adopted_sources_in, redact_revision_in, redact_revision_with_statuses_in,
 };
 pub use store::{
-    IDEA_ACCOUNT_LIMIT, WritingOrigin, adopt_in, create_work, create_work_as_in,
-    create_work_with_origin_in, desk_card_positions, desk_positions, list_idea_boxes,
-    list_idea_boxes_in, list_works, list_works_in, lock_save_in, place, read_revision_in,
-    read_work, reset_withdrawn, restore, revision, revision_index, revisions, save, save_as_in,
-    save_desk_card_position, save_desk_position, withdrawn_ideas_in,
+    IDEA_ACCOUNT_LIMIT, WritingOrigin, create_work, create_work_as_in,
+    create_work_with_origin_in, list_idea_boxes, list_idea_boxes_in, list_works, list_works_in,
+    lock_save_in, place, read_revision_in, read_work, reset_withdrawn, restore, revision,
+    revision_index, revisions, save, save_as_in, withdrawn_ideas_in,
 };
 pub use types::*;
 pub(crate) use validation::document as validate_document;

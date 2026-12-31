@@ -208,26 +208,18 @@ async fn handoff_withdrawal_redacts_reads_and_rejects_stale_editor_without_hidin
     )
     .await;
     assert!(matches!(stale, Err(WorkbenchError::Source)));
-    // The existing transaction consumer used by exports also rejects the withdrawn original.
     let mut tx = db.pool().begin().await.unwrap();
     assert!(matches!(
         super::topic_handoff::qualify_document_in(&mut tx, support::D, &before.document).await,
         Err(WorkbenchError::Source)
     ));
-    crate::content_workbench_ai::assert_handoff_outbound_unavailable(
-        &mut tx,
-        linked.work_id,
-        edited.revision.id,
-        before.id,
-    )
-    .await;
     tx.rollback().await.unwrap();
     let mut clean = independent.clone();
     clean.cover_title_candidates.clear();
     clean.note_title_candidates.clear();
     clean.material_preparation = None;
     clean.materials[0].match_reasons.clear();
-    let clean = save(
+    save(
         &db,
         linked.work_id,
         &SaveRequest {
@@ -238,13 +230,4 @@ async fn handoff_withdrawal_redacts_reads_and_rejects_stale_editor_without_hidin
     )
     .await
     .unwrap();
-    let mut tx = db.pool().begin().await.unwrap();
-    crate::content_workbench_ai::assert_handoff_instruction_recheck(
-        &mut tx,
-        linked.work_id,
-        clean.revision.id,
-        &quote,
-    )
-    .await;
-    tx.rollback().await.unwrap();
 }

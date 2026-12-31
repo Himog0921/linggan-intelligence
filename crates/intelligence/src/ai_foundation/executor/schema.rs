@@ -54,6 +54,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     migration!("0311_insights_single_dispatch"),
     migration!("0312_ai_equal_input_and_cache_write_quote"),
     migration!("0320_retire_creator_research"),
+    migration!("0321_retire_content_workbench_legacy"),
 ];
 
 pub(super) async fn require_ready(db: &Database) -> Result<(), ExecutorError> {
@@ -77,9 +78,6 @@ pub(super) async fn require_ready(db: &Database) -> Result<(), ExecutorError> {
         "SELECT
         to_regclass('linggan_ai_executor_current') IS NOT NULL
         AND to_regclass('linggan_ai_batch_item_control') IS NOT NULL
-        AND to_regclass('linggan_creation_ai_request') IS NOT NULL
-        AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-            AND table_name='linggan_creation_ai_request' AND column_name='task_config_ref')
         AND to_regprocedure('linggan_ai_executor_is_owner(uuid,bigint,boolean)') IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
             AND table_name='linggan_model_workspace' AND column_name IN('default_config_ref','worker_last_seen_at','worker_state','worker_last_error'))",

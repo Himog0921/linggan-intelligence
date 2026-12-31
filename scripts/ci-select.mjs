@@ -181,7 +181,6 @@ paths.web_real_chain = [
   'apps/web/src/pages/ops/targetSave.ts',
   'apps/web/src/pages/ops/OpsPage.tsx',
   'apps/web/src/pages/settings/AccountSecurityPage.tsx',
-  'apps/web/src/pages/settings/CreativeBudget.tsx',
   'apps/web/src/pages/workbench/draftChecks.ts',
   'apps/web/src/pages/topics/topicRequest.ts',
   'apps/web/src/pages/topics/startup.ts',

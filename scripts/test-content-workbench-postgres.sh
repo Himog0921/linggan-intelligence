@@ -131,10 +131,8 @@ if [[ "${1:-}" == "--http" ]]; then
   cargo test -p linggan-api --bin linggan-api creation_assets_http_ --locked -- --ignored --nocapture
   exit 0
 fi
-cargo test -p linggan-intelligence --test postgres --locked -- content_workbench_recovery_postgres:: --ignored --nocapture
 cargo test -p linggan-intelligence --test postgres --locked -- content_workbench_postgres:: --ignored --nocapture
 cargo test -p linggan-intelligence --test postgres --locked -- content_workbench_sources_postgres:: --ignored --nocapture
-cargo test -p linggan-intelligence --test postgres --locked -- content_workbench_ai_postgres:: --ignored --nocapture
 cargo test -p linggan-intelligence --test postgres --locked -- creation_assets_postgres:: --ignored --nocapture
 cargo test -p linggan-intelligence --lib --locked -- creation_assets::
 cargo test -p linggan-api --bin linggan-api content_workbench_http_ --locked -- --ignored --nocapture

@@ -752,6 +752,7 @@ apply_migrations() {
   apply_migration_once "0318_fix_collection_user_order_dedup" "$project_root/database/migrations/0318_fix_collection_user_order_dedup.sql"
   apply_migration_once "0319_writing_plan_visibility" "$project_root/database/migrations/0319_writing_plan_visibility.sql"
   apply_migration_once "0320_retire_creator_research" "$project_root/database/migrations/0320_retire_creator_research.sql"
+  apply_migration_once "0321_retire_content_workbench_legacy" "$project_root/database/migrations/0321_retire_content_workbench_legacy.sql"
 }
 
 case "$command_name" in

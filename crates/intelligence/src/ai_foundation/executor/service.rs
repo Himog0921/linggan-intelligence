@@ -1,5 +1,5 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
-use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
+use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema};
 use crate::{
     ai_foundation::{TaskKey, batch_store::InputRef},
     model_secrets::ModelSecretStore,
@@ -205,9 +205,6 @@ async fn fill_slots(
                 }
                 TaskKey::OcrRecognition => {
                     ocr_recognition::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::WritingLegacy | TaskKey::CreationTitle => {
-                    writing::execute_writing(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::WorkComparison => {
                     work_comparison::execute(&db, &item, secrets.as_ref(), &adapter).await

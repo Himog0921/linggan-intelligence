@@ -115,8 +115,6 @@ LINGGAN_COLLECTION_UPGRADE_PHASE=governance cargo test -p linggan-intelligence -
 cargo test -p linggan-intelligence --test postgres --locked -- \
     comment_study_catalog_read_postgres:: comment_study_start_postgres:: --ignored --test-threads=1
 cargo test -p linggan-intelligence --test postgres --locked \
-    -- --ignored --exact content_workbench_ai_postgres::ledger_citations_and_published_revisions_are_manual_only --test-threads=1
-cargo test -p linggan-intelligence --test postgres --locked \
     -- --ignored --exact content_workbench_sources_postgres::creator_context_works_and_comments_stay_out_of_the_creation_source_directories --test-threads=1
 cargo test -p linggan-intelligence --test postgres --locked \
     -- --ignored --exact content_workbench_sources_postgres::reference_role_cannot_borrow_another_domains_primary_comment_access --test-threads=1

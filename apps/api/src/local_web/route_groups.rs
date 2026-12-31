@@ -186,8 +186,6 @@ pub(super) fn collection_views() -> Router<LocalWebState> {
 pub(super) fn creation_admin(state: &LocalWebState) -> Router<LocalWebState> {
     Router::new()
         .merge(content_workbench_api::routes())
-        .merge(content_workbench_sources_api::routes())
-        .merge(content_workbench_ai_api::routes())
         .merge(creation_assets_api::routes())
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

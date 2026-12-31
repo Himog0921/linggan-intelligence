@@ -1,7 +1,5 @@
 mod ai_settings;
 #[cfg(test)]
-mod ai_settings_browser_tests;
-#[cfg(test)]
 mod ai_settings_tests;
 mod automation_readiness_api;
 mod browser_station;
@@ -26,13 +24,11 @@ mod comment_study;
 mod content_understanding_api;
 #[cfg(test)]
 mod content_understanding_browser_tests;
-mod content_workbench_ai_api;
 mod content_workbench_api;
 #[cfg(test)]
 mod content_workbench_api_tests;
 #[cfg(test)]
 mod content_workbench_browser_tests;
-mod content_workbench_sources_api;
 mod corpus_shell_api;
 mod creation_assets_api;
 mod creation_members;

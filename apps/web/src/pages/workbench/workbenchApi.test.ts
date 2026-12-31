@@ -64,8 +64,7 @@ describe('workbench command receipt identity', () => {
       domainRef: id,
       savedBy: 'local_machine',
       revision: receipt.revision,
-      sourceStatuses: [],
-      exports: []
+      sourceStatuses: []
     });
     await expect(readWork(id)).rejects.toThrow(WorkbenchContractError);
   });
@@ -138,74 +137,10 @@ describe('human failure copy preserves diagnostics', () => {
 });
 
 describe('bounded collection requests', () => {
-  const collection = {contract:'content-workbench-materials.v1',asOf:'now',methodVersion:'workbench.lexical-context.v1',query:'作业启动',terms:['作业','启动'],state:'insufficient',gaps:['暂无评论'],documents:[],nextCursor:null,searchScope:'local_only'};
-  it('prepares from explicit intent without issuing save, collection or model commands', async () => {
-    const {prepareMaterials} = await import('./workbenchApi');
-    vi.mocked(requestJson).mockResolvedValue(collection);
-    const body = {domainRef:id,title:'第一步变小',angle:'作业启动',outline:['降低启动门槛'],terms:['作业','启动']};
-    expect(await prepareMaterials(body)).toEqual(collection);
-    expect(requestJson).toHaveBeenCalledExactlyOnceWith('/ops/api/creation/sources/prepare',{method:'POST',body,signal:undefined});
-  });
-  it('passes the source kind to server pagination instead of filtering a returned page', async () => {
-    const {searchMaterials} = await import('./workbenchApi');
-    vi.mocked(requestJson).mockResolvedValue(collection);
-    await searchMaterials({domainRef:id,query:'作业',kind:'note',cursor:24});
-    const url = new URL(String(vi.mocked(requestJson).mock.calls[0]?.[0]), 'http://127.0.0.1');
-    expect(url.searchParams.get('kind')).toBe('note');
-    expect(url.searchParams.get('cursor')).toBe('24');
-    expect(requestJson).toHaveBeenCalledTimes(1);
-  });
   it('does not mistake unconfirmed material lookup for a successful collection', async () => {
     const {resolveMaterials} = await import('./workbenchApi');
     vi.mocked(requestJson).mockRejectedValue(new ApiError({kind:'network'}));
     await expect(resolveMaterials({domainRef:id,selections:[]})).rejects.toThrow(ApiError);
     expect(requestJson).toHaveBeenCalledTimes(1);
-  });
-});
-
-it('qualifies an unsaved citation using the exact anchor request contract', async () => {
-  const { qualifyCitation } = await import('./workbenchApi');
-  const citation = { asOf: '2026-10-29', blockRef: 'body', sourceKind: 'comment' as const, sourceRef: id, workRef: other, field: 'comment_body' as const, sourceVersion: 'v1', start: 0, end: 1, textHash: 'a'.repeat(64), location: null };
-  vi.mocked(requestJson).mockResolvedValue({citation, selectedText: '测', textHash: citation.textHash});
-  expect(await qualifyCitation(other, citation)).toBe(true);
-  expect(requestJson).toHaveBeenCalledWith('/ops/api/creation/sources/validate', {method: 'POST', body: {domainRef: other, asOf: citation.asOf, blockRef: citation.blockRef, sourceKind: citation.sourceKind, sourceRef: id, workRef: other, field: citation.field, sourceVersion: citation.sourceVersion, start: 0, end: 1}});
-});
-
-it('keeps title candidates and server-side warning flags aligned', async () => {
-  const { titleStatus } = await import('./workbenchApi');
-  const status = {requestId:id,workRef:other,invocationRef:id,state:'succeeded',inputRevision:id,action:'title_ideas',methodVersion:'creation-title.v1',suggestion:{coverTitles:['根治拖延'],noteTitles:['陪孩子先做第一步']},titleWarnings:{cover:[true],note:[false]},sourceQualification:'readable',failureCode:null,staleBase:false,usage:{state:'measured',inputTokens:1,outputTokens:1,chargedTokens:2,costUsd:null}};
-  vi.mocked(requestJson).mockResolvedValue(status);
-  expect((await titleStatus(id)).titleWarnings?.cover).toEqual([true]);
-  vi.mocked(requestJson).mockResolvedValue({...status,titleWarnings:{cover:[],note:[false]}});
-  await expect(titleStatus(id)).rejects.toThrow(WorkbenchContractError);
-});
-
-describe('opening drafts for several accounts under one idea', () => {
-  const account = '00000000-0000-4000-8000-000000000011';
-  const answer = (over: Record<string, unknown> = {}) => ({
-    requestId: id, ideaRef: other, skippedExcerpts: 1, replayed: false,
-    drafts: [{ workId: id, accountRef: account, created: true, revisionId: other }], ...over,
-  });
-  it('sends the request identity and the accounts to the idea’s drafts route and reads the answer', async () => {
-    const { openIdeaDrafts } = await import('./workbenchApi');
-    vi.mocked(requestJson).mockResolvedValue(answer());
-    expect(await openIdeaDrafts(other, { requestId: id, accountRefs: [account] })).toEqual(answer());
-    expect(requestJson).toHaveBeenCalledWith(`/ops/api/creation/idea-boxes/${other}/drafts`, { method: 'POST', body: { requestId: id, accountRefs: [account] } });
-  });
-  it('refuses an answer that belongs to another request or another idea', async () => {
-    const { openIdeaDrafts } = await import('./workbenchApi');
-    vi.mocked(requestJson).mockResolvedValue(answer({ requestId: other }));
-    await expect(openIdeaDrafts(other, { requestId: id, accountRefs: [account] })).rejects.toBeInstanceOf(WorkbenchContractError);
-    vi.mocked(requestJson).mockResolvedValue(answer({ ideaRef: id }));
-    await expect(openIdeaDrafts(other, { requestId: id, accountRefs: [account] })).rejects.toBeInstanceOf(WorkbenchContractError);
-  });
-  it('refuses an answer with a missing or unknown field', async () => {
-    const { openIdeaDrafts } = await import('./workbenchApi');
-    vi.mocked(requestJson).mockResolvedValue({ ...answer(), extra: 1 });
-    await expect(openIdeaDrafts(other, { requestId: id, accountRefs: [account] })).rejects.toBeInstanceOf(WorkbenchContractError);
-    const missing: Record<string, unknown> = answer();
-    delete missing.replayed;
-    vi.mocked(requestJson).mockResolvedValue(missing);
-    await expect(openIdeaDrafts(other, { requestId: id, accountRefs: [account] })).rejects.toBeInstanceOf(WorkbenchContractError);
   });
 });

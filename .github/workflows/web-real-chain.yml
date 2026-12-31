@@ -49,7 +49,7 @@ jobs:
           npx --prefix apps/web playwright install --with-deps chromium
       - name: API route regression
         if: matrix.segment == 'core'
-        run: cargo test -p linggan-api --bins --locked -- local_web::web_app_tests local_web::corpus_shell_api local_web::evidence_ local_web::content_workbench_sources_api::tests
+        run: cargo test -p linggan-api --bins --locked -- local_web::web_app_tests local_web::corpus_shell_api local_web::evidence_
       - name: C0 offline contracts and real React main path (no database or provider)
         if: matrix.segment == 'core'
         env:
