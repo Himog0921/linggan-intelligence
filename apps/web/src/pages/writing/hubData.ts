@@ -24,10 +24,10 @@ export function useHubNavigation(domain: string) {
   };
 }
 
-export function useHubPlans({ domain, memberRef }: Scope) {
+export function useHubPlans({ domain, memberRef }: Scope, removed = false) {
   return useInfiniteQuery({
-    queryKey: ['writing', memberRef, 'plans', domain], initialPageParam: null as string | null, gcTime: 0,
-    queryFn: ({ pageParam, signal }) => listPlans(domain, pageParam, signal), getNextPageParam: page => page.next_cursor,
+    queryKey: ['writing', memberRef, 'plans', domain, ...(removed ? ['removed'] : [])], initialPageParam: null as string | null, gcTime: 0,
+    queryFn: ({ pageParam, signal }) => listPlans(domain, pageParam, signal, removed), getNextPageParam: page => page.next_cursor,
   });
 }
 

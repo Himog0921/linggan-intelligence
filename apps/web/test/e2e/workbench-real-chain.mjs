@@ -165,6 +165,33 @@ try {
     assert.equal(res.status(), 200);
     return res.json();
   };
+  const checkRemoval = async delivered => {
+    const before = await readPlan();
+    await page.goto(home + '&view=writing');
+    const remove = button('移除稿件：' + title);
+    const restore = button('恢复稿件：' + title);
+    await remove.click();
+    await button('撤销').waitFor();
+    await remove.waitFor({state:'detached'});
+    await page.reload();
+    await button('已移除').click();
+    await restore.waitFor();
+    if (delivered) {
+      await checkSize('writing-removed');
+      await page.goto(home + '&view=writing&hub=records');
+      await button('查看交付').waitFor();
+      await page.goto(home + '&view=writing');
+      await button('已移除').click();
+    }
+    await restore.click();
+    await restore.waitFor({state:'detached'});
+    await button('所有稿件').click();
+    await remove.waitFor();
+    const after = await readPlan();
+    assert.equal(after.revision, before.revision);
+    assert.equal(after.updated_at, before.updated_at);
+    assert.deepEqual(after.document, before.document);
+  };
   await step('旧入口进入共享运营导航，选题池、我的创作、历史稿件和资产均保留当前领域', async () => {
     await page.goto(home + '&section=today');
     const side = page.getByRole('complementary', {name:'运营导航'});
@@ -209,6 +236,8 @@ try {
     assert.ok(planRef);
     assert.equal((await readPlan()).title,title);
     assert.equal(await page.getByText('LI',{exact:true}).count(),0);
+    await checkRemoval(false);
+    await page.goto(originalUrl);
     await button('交付 →').click();
     const checks = page.getByRole('region',{name:'预览与交付'});
     await checks.getByText('请写下自写正文内容',{exact:false}).waitFor();
@@ -376,6 +405,7 @@ try {
     await page.goto(originalUrl);
     assert.equal(await field('写案标题').inputValue(),title);
     assert.equal(await body().inputValue(),original);
+    await checkRemoval(true);
     await page.goto(history);
     await page.getByRole('heading',{name:'历史稿件与已发布'}).waitFor();
     await page.goto(home + '&view=writing&hub=records');

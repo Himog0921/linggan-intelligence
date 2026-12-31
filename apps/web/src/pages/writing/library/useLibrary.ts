@@ -149,7 +149,10 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const plan = draft?.plan_ref ?? '';
   const key = ['writing-library', owner || '', domain, role, plan];
   const enabled = !!draft && active;
-  const vectors = useVectorEngine(enabled ? JSON.stringify(key) : '');
+  // The engine creates its worker on first request. Titles can share it
+  // without activating the reader, feed or historical manuscript queries.
+  const titleVectors = useVectorEngine(draft ? JSON.stringify(key) : '');
+  const vectors = enabled ? titleVectors : undefined;
   const [feedOpened, openFeed] = useState(false);
   const [historyOpened, openHistory] = useState(false);
   const [readersOpened, openReaders] = useState(false);
@@ -208,7 +211,7 @@ export function useLibrary(draft: Plan | null, active = true, owner?: string, ro
   const personalLoading = pocket.loading || workspace.isLoading || assets.isLoading || bookmarks.isLoading || history.loading;
   const personalError = pocket.error ? '手记和摘录读取失败，请重新读取。' : issue(workspace.error || assets.error || bookmarks.error || history.error);
   return {
-    rail, vectors, scope: {domain,owner,role}, title: draft?.title, items, readerLoading, readerError, personalLoading, personalError, loading: readerLoading || personalLoading,
+    rail, vectors, titleVectors, scope: {domain,owner,role}, title: draft?.title, items, readerLoading, readerError, personalLoading, personalError, loading: readerLoading || personalLoading,
     error: readerError || personalError, accounts, account, setAccount, workspace, assets,
     bookmarks, readers, found, search: found.search,
     topic: draft && [draft.title, readableParagraphs(draft)[0]?.text].filter(Boolean).join(' '),

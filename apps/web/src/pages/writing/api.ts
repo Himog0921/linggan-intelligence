@@ -1,4 +1,4 @@
-import { decode, list, num, obj, optBool, optStr, ShapeError, str, type Json } from '../../shared/decode';
+import { bool, decode, list, num, obj, optBool, optStr, ShapeError, str, type Json } from '../../shared/decode';
 import { isRecord, requestJson } from '../../shared/api';
 import { topicEvidence, type TopicEvidence } from '../insights/topicsApi';
 
@@ -88,13 +88,23 @@ export function parsePlan(value:unknown,ref:string):Plan {
     return {...head,document:{paragraphs,materials,layout},sources,expression_pins};
   });
 }
-export async function listPlans(domain:string,cursor?:string|null,signal?:AbortSignal){
+export async function listPlans(domain:string,cursor?:string|null,signal?:AbortSignal,removed=false){
   const params = new URLSearchParams({domain_ref:domain});
   if(cursor)params.set('cursor',cursor);
+  if(removed)params.set('removed','true');
   return decode(await requestJson(endpoint+'?'+params,{signal}),row=>{
     const items=list(row,'items',summary);
     if(items.some(item=>item.domain_ref!==domain))throw new ShapeError('domain_ref');
     return {items,next_cursor:optStr(row,'next_cursor')};
+  });
+}
+export async function setPlanVisibility(domain:string, ref:string, removed:boolean) {
+  const result = await requestJson(endpoint+'/'+encodeURIComponent(ref)+'/visibility',{
+    method:'PUT', body:{domain_ref:domain,removed},
+  });
+  return decode(result,row=>{
+    if (id(row,'plan_ref') !== ref || bool(row,'removed') !== removed) throw new ShapeError('visibility');
+    return {ref,removed};
   });
 }
 export async function getPlan(ref:string,signal?:AbortSignal){

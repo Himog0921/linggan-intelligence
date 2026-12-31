@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, put},
 };
 use linggan_intelligence::insights::research::{read::ReadError, writing_plans};
 use serde_json::json;
@@ -90,6 +90,10 @@ pub(super) fn routes() -> Router<super::LocalWebState> {
         .route("/api/insights/writing-handoffs", get(handoffs))
         .route("/api/insights/writing-plans", get(list).post(create))
         .route("/api/insights/writing-plans/{id}", get(read).put(save))
+        .route(
+            "/api/insights/writing-plans/{id}/visibility",
+            put(set_visibility),
+        )
 }
 
 async fn assets(
@@ -140,4 +144,13 @@ async fn save(
     payload: Result<Json<writing_plans::Save>, JsonRejection>,
 ) -> Reply {
     saved(writing_plans::put(&viewer, id, input(payload)?).await)
+}
+
+async fn set_visibility(
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<writing_plans::Visibility>,
+) -> Reply {
+    let removed = writing_plans::set_visibility(&viewer, id, input).await?;
+    response(json!({ "plan_ref": id, "removed": removed }))
 }

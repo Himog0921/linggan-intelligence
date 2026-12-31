@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { detail, page, type Detail, type Note } from '../insights/api';
+import { detail, readTitleExamples, type Detail, type Note } from '../insights/api';
 import type { TopicDetail } from '../insights/topicsApi';
 import { StudioTitles } from './StudioTitles';
 import { rankTitles, titleCandidates, titleContext } from './titleExamples';
 import type { Material, Plan } from './api';
 
-vi.mock('../insights/api', async original => ({...await original<typeof import('../insights/api')>(), detail:vi.fn(), page:vi.fn()}));
+vi.mock('../insights/api', async original => ({...await original<typeof import('../insights/api')>(), detail:vi.fn(), readTitleExamples:vi.fn()}));
 
 const draft: Plan = {
   domain_ref:'d', plan_ref:'draft', title:'周一出门前，少催一句', revision:1, updated_at:'2026-06-01', sources:[],
@@ -58,10 +58,7 @@ describe('爆款原作标题参考', () => {
 
   it('获取同题同行与全域精选，点原作可加入和移出本篇，保留自拟且不覆盖稿件标题', async () => {
     const sample = note('整理书包的三个小步骤','sample');
-    vi.mocked(page).mockImplementation(async query => ({
-      notes:new URLSearchParams(query).get('q')==='书包' ? [sample] : [note('7.1万')],
-      asOf:null,building:false,progress:null,next:null,
-    }));
+    vi.mocked(readTitleExamples).mockResolvedValue([sample,note('7.1万')]);
     vi.mocked(detail).mockResolvedValue({...sample,images:[],body:'这个家庭的做法。',author:null,authorKnown:null,url:null,
       excluded:null,viewState:null,ctrState:null,previous:null,rule:null,latest:null,previousCover:null,metrics:{赞:null,藏:null,平台评:null}} satisfies Detail);
     const onPick=vi.fn(), onRemove=vi.fn(), apply=vi.fn(), setIdeas=vi.fn();
@@ -74,6 +71,9 @@ describe('爆款原作标题参考', () => {
     const panel=screen.getByRole('region',{name:'笔记标题打磨'});
     await waitFor(()=>expect(panel).toHaveAttribute('aria-busy','false'));
     expect(screen.queryByText('7.1万')).toBeNull();
+    expect(readTitleExamples).toHaveBeenCalledTimes(1);
+    expect(readTitleExamples).toHaveBeenCalledWith('d',expect.arrayContaining(['书包']),[],expect.any(AbortSignal));
+    expect(detail).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole('button',{name:/整理书包的三个小步骤/}));
     fireEvent.click(await screen.findByRole('button',{name:'加入本篇'}));
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({
@@ -137,16 +137,14 @@ it('同题优先，缺少同题才补相邻能力，低互动散例不挤占原�
 
 it('读者原话的来源作品只有主题相关时才进入标题推荐', async () => {
   const original = note('用药会影响发育吗？','source','90000');
-  vi.mocked(detail).mockResolvedValue({...original, images:[], body:null, author:null, authorKnown:null, url:null,
-    excluded:null, viewState:null, ctrState:null, previous:null, rule:null, latest:null, previousCover:null,
-    metrics:{赞:null,藏:null,平台评:null}} satisfies Detail);
-  vi.mocked(page).mockResolvedValue({notes:[note('出门前把书包整理好')],next:null,asOf:null,building:false,progress:null});
+  vi.mocked(readTitleExamples).mockResolvedValue([original,note('出门前把书包整理好')]);
   const withQuote: Plan = {...draft,sources:[{material_id:'voice',state:'available',profile_ref:'source',
     title:original.title,text:'每天早上都要检查书包',context:null}]};
   render(<QueryClientProvider client={new QueryClient()}>
     <StudioTitles draft={withQuote} memberRef="me" ideas={[]} apply={vi.fn()} setIdeas={vi.fn()}/>
   </QueryClientProvider>);
   await waitFor(()=>expect(screen.getByRole('region',{name:'笔记标题打磨'})).toHaveAttribute('aria-busy','false'));
+  expect(readTitleExamples).toHaveBeenLastCalledWith('d',expect.any(Array),['source'],expect.any(AbortSignal));
   expect(screen.queryByRole('button',{name:/用药会影响发育吗/})).toBeNull();
   expect(screen.getByRole('button',{name:/出门前把书包整理好/})).toBeVisible();
 });

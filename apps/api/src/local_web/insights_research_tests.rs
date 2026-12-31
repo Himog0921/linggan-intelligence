@@ -799,7 +799,12 @@ fn member_research_resources_are_read_only_and_exact() {
     use super::insights_api::member_path;
     use axum::http::Method;
     let root = format!("/api/insights/discovery/notes/{}/research", Uuid::new_v4());
-    for path in [root.clone(), format!("{root}/evidence/{}", Uuid::new_v4())] {
+    for path in [
+        root.clone(),
+        format!("{root}/evidence/{}", Uuid::new_v4()),
+        "/api/insights/discovery/title-examples".to_string(),
+        format!("/api/insights/discovery/notes/{}/cover", Uuid::new_v4()),
+    ] {
         assert!(member_path(&Method::GET, &path));
         assert!(!member_path(&Method::GET, &format!("{path}/extra")));
         for method in [Method::PUT, Method::PATCH, Method::DELETE, Method::POST] {
@@ -873,4 +878,87 @@ async fn g1_16_g1_18_work_summaries_require_member_scope_and_remain_read_only() 
         .unwrap();
     assert_eq!(unmatched.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(t.ledger().await, before);
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL with synthetic external work and member sessions"]
+async fn research_contract_title_examples() {
+    let t = Proof::new().await;
+    let request = async |cookie: &str, query: &str, status: StatusCode| {
+        let req = Request::builder()
+            .uri(format!(
+                "/api/insights/discovery/title-examples?domain_ref={}&{query}",
+                t.domain
+            ))
+            .header(header::HOST, "127.0.0.1:3000")
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let before = t.ledger().await;
+    // Two overlapping words and an explicit attachment must still yield one original.
+    let params = format!(
+        "q=%E4%BD%9C%E4%B8%9A,%E5%8D%A1%E4%BD%8F&profiles={}",
+        t.profile
+    );
+    let result = request(&t.reader, &params, StatusCode::OK).await;
+    assert_eq!(result["domain_ref"], json!(t.domain));
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    let note = &result["items"][0];
+    assert_eq!(note["profile_ref"], json!(t.profile));
+    assert_eq!(note["title"], TITLE);
+    assert_eq!(note["allowed_use"], "content");
+    assert_eq!(note["like_count"], "504");
+    assert_eq!(note["collect_count"], "37");
+    assert_eq!(note["bookmarked"], false);
+    assert!(note.get("body").is_none() && note.get("work_summary").is_none());
+    request(&t.outsider, &params, StatusCode::NOT_FOUND).await;
+    request(&t.reader, "profiles=bad", StatusCode::UNPROCESSABLE_ENTITY).await;
+    request(
+        &t.reader,
+        "q=a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q",
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(before, t.ledger().await);
+    t.get(&t.reader, "/cover", 404).await;
+    let bytes = png_bytes(300, 400, [55, 72, 146]);
+    let obs = t.media_observation("example").await;
+    let original = admit_bytes(&t.db, obs, &bytes, "image/png").await;
+    for url in [
+        note["cover"].as_str().unwrap().to_owned(),
+        format!(
+            "/api/insights/discovery/notes/{}/images/{}",
+            t.profile, original.materialization_ref
+        ),
+    ] {
+        let req = Request::builder()
+            .uri(url)
+            .header(header::HOST, "127.0.0.1:3000")
+            .header(header::COOKIE, &t.reader)
+            .body(Body::empty())
+            .unwrap();
+        let response = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+            bytes
+        );
+    }
+    t.get(&t.outsider, "/cover", 404).await;
+    sqlx::query("UPDATE insights_note_semantic_profile SET visible=false WHERE profile_ref=$1")
+        .bind(t.profile)
+        .execute(t.db.pool())
+        .await
+        .unwrap();
+    t.get(&t.reader, "/cover", 404).await;
+    assert_eq!(
+        request(&t.reader, &params, StatusCode::OK).await["items"],
+        json!([])
+    );
 }

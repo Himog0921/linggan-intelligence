@@ -388,6 +388,18 @@ async fn writing_handoffs_are_atomic_private_and_replayable() {
         let work = receipt["workId"].as_str().unwrap();
         assert!(!receipt.to_string().contains(&plan.to_string()));
 
+        // Removing a delivered draft must not hide its receipt in a second session.
+        let (status, hidden) = request(
+            &app,
+            Method::PUT,
+            &format!("/api/insights/writing-plans/{plan}/visibility"),
+            Some(cookie),
+            Some(json!({"domain_ref":domain,"removed":true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{hidden}");
+        assert_eq!(hidden, json!({"plan_ref":plan,"removed":true}));
+
         // Even when the writing plan changes, replaying a successful delivery returns its original work.
         sqlx::query("UPDATE insights_personal_writing_plan SET revision=2 WHERE plan_ref=$1")
             .bind(plan)

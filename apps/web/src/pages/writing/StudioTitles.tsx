@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { detail, page, type Note } from '../insights/api';
+import { useQuery } from '@tanstack/react-query';
+import { readTitleExamples, type Note } from '../insights/api';
 import { readSelection } from '../insights/selectionsApi';
-import { quantity, queryOf } from '../insights/model';
+import { quantity } from '../insights/model';
 import type { Material, Plan } from './api';
 import type { Candidate } from './RelatedMaterials';
 import { useVectorQuery, type LocalVectors } from './evidence/useVectorQuery';
@@ -39,37 +39,39 @@ function useTitles(draft: Plan, memberRef: string, vectors?: LocalVectors) {
   const profiles = new Set([...related,
     ...draft.sources.flatMap(row => row.state === 'available' ? [row.profile_ref, ...(row.evidence ?? []).map(e => e.profile)] : []),
   ].filter((ref):ref is string => !!ref));
-  const attached = useQueries({ queries:[...profiles].slice(0,6).map(ref => ({
-    queryKey:['writing',memberRef,'hub-profile',domain,ref], gcTime:0, retry:false, staleTime:60000,
-    queryFn: ({signal}: {signal:AbortSignal}) => detail(ref,undefined,signal,domain),
-  })) });
-
   const context = titleContext(draft,research.data);
-  const terms = context.searches.join(' ');
+  const terms = context.searches.join(',');
   const [stable, setStable] = useState(terms);
   useEffect(() => {
     if (stable === terms) return;
-    const timer = setTimeout(() => setStable(terms), 240);
+    const timer = setTimeout(() => setStable(terms), 180);
     return () => clearTimeout(timer);
   }, [stable,terms]);
-  const peers = useQueries({ queries:['',...stable.split(' ').filter(Boolean)].map(q => ({
-    queryKey:['writing',memberRef,'featured-titles',domain,q], gcTime:0, retry:false,
-    queryFn: ({signal}: {signal:AbortSignal}) => page(queryOf(new URLSearchParams({
-      view:'peers', sort:q ? 'collect_count' : 'like_count', featured:q ? 'false' : 'true', q,
-    }),domain) + (q ? '' : '&limit=80'),null,signal),
-  })) });
-  const notes = titleCandidates([
-    ...attached.flatMap(item => item.data ?? []), ...peers.flatMap(item => item.data?.notes ?? []),
-  ],draft,related);
-  const loading = terms !== stable || research.isFetching || selection.isFetching ||
-    attached.some(item => item.isFetching) || peers.some(item => item.isFetching);
-  const shortlist = rankTitles(notes,related,context.words,undefined,context.motifs,context.adjacent,24);
+
+  // Resolve selection references first so the initial lookup can include
+  // attached originals and all long-tail terms in the same database read.
+  const preparing = terms !== stable || research.isLoading || selection.isLoading;
+  const refs = [...profiles].slice(0,16);
+  const peers = useQuery({
+    queryKey:['writing',memberRef,'title-examples',domain,stable,refs], gcTime:0, retry:false,
+    enabled:!preparing,
+    queryFn: ({signal}) => readTitleExamples(domain,context.searches,refs,signal),
+  });
+  const notes = titleCandidates(peers.data ?? [],draft);
+  const loading = preparing || peers.isFetching || research.isFetching || selection.isFetching;
+  const initial = rankTitles(notes,related,context.words,undefined,context.motifs,context.adjacent);
+  // Direct matches are usable immediately. Only sparse scenes need the local
+  // encoder to find extra examples or refine the weaker alternatives.
+  const expand = initial.length < 4 || initial.some(note => note.matchKind === 'adjacent');
+  const shortlist = vectors && expand && !loading && notes.length > initial.length
+    ? rankTitles(notes,related,context.words,undefined,context.motifs,context.adjacent,18) : [];
   const semantic = useVectorQuery({vectors,items:shortlist.map(note => ({
     id:note.ref, kind:'work', text:note.title, title:note.title, label:'原作标题',
-  }))},loading ? '' : context.query);
-  const examples = rankTitles(notes,related,context.words,semantic.scores,context.motifs,context.adjacent);
-  const failed = [...attached,...peers,research,selection].filter(item => item.isError);
-  return { titles, examples, loading:loading || semantic.state === 'pending', failed };
+  }))},shortlist.length > initial.length ? context.query : '');
+  const examples = semantic.scores
+    ? rankTitles(notes,related,context.words,semantic.scores,context.motifs,context.adjacent) : initial;
+  const failed = [peers,research,selection].filter(item => item.isError);
+  return { titles, initial, examples, loading:loading || semantic.state === 'pending', failed };
 }
 
 function angle(title: string) {
@@ -97,7 +99,8 @@ function OriginalAction({ draft, memberRef, onPick, onRemove, source, close }: P
 export function StudioTitles({ draft, memberRef, ideas, setIdeas, apply, vectors, onPick, onRemove }: Props) {
   const [proposal, change] = useState(draft.title);
   const [source, inspect] = useState<Note>();
-  const { titles, examples, loading, failed } = useTitles(draft,memberRef,vectors);
+  const [reading, setReading] = useState(false);
+  const { titles, initial, examples, loading, failed } = useTitles(draft,memberRef,vectors);
   const options = [...new Set([...titles,...ideas])].filter(text => text && text.length <= 200);
   const keep = (...values: string[]) => setIdeas([...new Set([...options,...values.map(text => text.trim())])].filter(Boolean));
   const applyTitle = (value: string) => {
@@ -132,10 +135,17 @@ export function StudioTitles({ draft, memberRef, ideas, setIdeas, apply, vectors
       <p>{text}</p>
     </div>)}
     <h3 className={hub.sectiontitle}>爆款原作标题参考</h3>
-    {examples.map(note => <button key={note.ref} type="button" className={hub.src} onClick={() => inspect(note)}>
-      <Thumb src={note.cover} />
-      <span>{note.title}<small>赞 {quantity(note.likes)}&emsp;藏 {quantity(note.saves)}</small></span>
-    </button>)}
+    <div onMouseEnter={() => loading && setReading(true)} onMouseLeave={() => setReading(false)}
+      onFocus={() => loading && setReading(true)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setReading(false); }}>
+      {(reading && initial.length ? initial : examples).map(note => <button key={note.ref} type="button" className={hub.src}
+        title={note.matchKind === 'adjacent' ? '相近场景' : note.matchKind === 'linked' ? '选题关联原作' : '同题参考'}
+        onClick={() => inspect(note)}>
+        <Thumb src={note.cover} />
+        <span>{note.title}<small>赞 {quantity(note.likes)}&emsp;藏 {quantity(note.saves)}
+          {note.matchKind === 'adjacent' && <>&emsp;相近场景</>}</small></span>
+      </button>)}
+    </div>
     {!examples.length && (loading ?
       <p className={hub.hint}>正在读取原作…</p> : failed.length ?
       <button type="button" className={hub.text} onClick={() => failed.forEach(item => void item.refetch())}>重新读取原作</button> :

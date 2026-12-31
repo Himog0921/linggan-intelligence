@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { detail, page, type Note } from '../insights/api';
+import { detail, page, readTitleExamples, type Note } from '../insights/api';
 import { readMaterialPage, type ReaderMaterial } from '../insights/materialsApi';
 import { readSelection, type SelectionPlan } from '../insights/selectionsApi';
 import { readTopic, readTopics, type TopicDetail } from '../insights/topicsApi';
@@ -17,7 +17,7 @@ vi.mock('./api', async original => ({ ...(await original<typeof import('./api')>
   getPlan: vi.fn(), listPlans: vi.fn(), createPlan: vi.fn(), savePlan: vi.fn(), getHandoffs: vi.fn(),
 }));
 vi.mock('../insights/api', async original => ({ ...(await original<typeof import('../insights/api')>()),
-  page: vi.fn(), detail: vi.fn(),
+  page: vi.fn(), detail: vi.fn(), readTitleExamples: vi.fn(),
 }));
 vi.mock('../insights/topicsApi', async original => ({ ...(await original<typeof import('../insights/topicsApi')>()),
   readTopics: vi.fn(), readTopic: vi.fn(),
@@ -134,7 +134,7 @@ it('标题打磨只应用当前选题已就绪的标题，同行标题仅可溯�
     options:[{...option,fragments:[candidate]}, {...option,state:'pending_verification',fragments:[{...candidate,text:'待核实的标题'}]}],
   });
   const peer = { title:'同行作品｜整理书包怎么少漏一项？', ref:'ref', evaluation:'ref-eval', likes:'42', saves:'4' } as Note;
-  vi.mocked(page).mockResolvedValue({notes:[peer,peer], next:null,asOf:null,building:false,progress:null});
+  vi.mocked(readTitleExamples).mockResolvedValue([peer,peer]);
   const apply = vi.fn(), keep = vi.fn();
   render(<QueryClientProvider client={new QueryClient()}>
     <StudioTitles draft={selected} memberRef="me" ideas={[]} apply={apply} setIdeas={keep} />

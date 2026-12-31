@@ -10,12 +10,12 @@
   .recent .row {
     padding-block: var(--lgi-space-3);
   }
-  .recent .row a,
-  .recent .row a > span:first-child {
+  .recent .row > :first-child,
+  .recent .row > :first-child > span:first-child {
     min-width: 0;
   }
   .recent .row strong,
-  .recent .row a > span:first-child small:last-child {
+  .recent .row > :first-child > span:first-child small:last-child {
     display: block;
     white-space: nowrap;
     overflow: hidden;
@@ -30,12 +30,12 @@
   .recent .row {
     padding-block: var(--lgi-space-2);
   }
-  .recent .row a > span:first-child {
+  .recent .row > :first-child > span:first-child {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: var(--lgi-space-1) var(--lgi-space-2);
   }
-  .recent .row a > span:first-child small:last-child {
+  .recent .row > :first-child > span:first-child small:last-child {
     grid-column: 1 / -1;
   }
   .recent > h2 {
@@ -44,4 +44,20 @@
   .recent > h2 + div {
     margin-top: var(--lgi-space-2);
   }
+}
+
+.tools {
+  display: flex;
+  gap: var(--lgi-space-1);
+}
+.filters {
+  flex-wrap: wrap;
+}
+.recent .notice {
+  pointer-events: auto;
+}
+.notice button {
+  margin-left: var(--lgi-space-4);
+  text-decoration: underline;
+  text-underline-offset: var(--lgi-space-1);
 }

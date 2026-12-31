@@ -75,6 +75,27 @@ impl Viewer {
         .bind(&self.domains).bind(cutoff).bind(filter).bind(&self.members).bind(self.member)
         .fetch_one(self.db.pool()).await
     }
+    pub async fn title_examples(
+        &self,
+        domain: Uuid,
+        terms: &[&str],
+        profiles: &[Uuid],
+    ) -> Result<Vec<Value>> {
+        if !self.domains.contains(&domain) {
+            return Err(sqlx::Error::RowNotFound);
+        }
+        let mut tx = self.begin_summary_read().await?;
+        let items = sqlx::query_scalar(include_str!("title_examples.sql"))
+            .bind(domain)
+            .bind(terms)
+            .bind(profiles)
+            .bind(self.member)
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(items)
+    }
+
     pub async fn list(&self, p: Page<'_>) -> Result<Vec<Value>> {
         let mut tx = self.begin_summary_read().await?;
         let verified_sources =
@@ -196,11 +217,16 @@ impl Viewer {
     SELECT FROM insights_projection_run WHERE mode='full' AND stage='completed') ORDER BY cutoff DESC LIMIT 1")
     .fetch_optional(self.db.pool()).await
     }
-    pub async fn image(&self, profile: Uuid, image: Uuid) -> Result<Option<String>> {
-        sqlx::query_scalar(
-            "SELECT i.blob_sha256 FROM insights_note_semantic_profile p
- CROSS JOIN LATERAL (SELECT img.blob_sha256 FROM insights_image img
-   WHERE img.content_public_ref=p.subject_ref AND img.materialization_ref=$3 LIMIT 1) i
+    pub async fn image(
+        &self,
+        profile: Uuid,
+        image: Option<Uuid>,
+    ) -> Result<Option<(Uuid, String)>> {
+        sqlx::query_as(
+            "SELECT i.materialization_ref,i.blob_sha256 FROM insights_note_semantic_profile p
+ CROSS JOIN LATERAL (SELECT img.materialization_ref,img.blob_sha256 FROM insights_image img
+   WHERE img.content_public_ref=p.subject_ref AND ($3::uuid IS NULL OR img.materialization_ref=$3)
+   ORDER BY (img.purpose='cover') DESC,img.display_ordinal,img.slot_key LIMIT 1) i
  CROSS JOIN LATERAL (SELECT 1 FROM insights_external_scope u
    WHERE u.content_public_ref=p.subject_ref AND u.domain_ref=p.domain_ref LIMIT 1) visible
  WHERE p.profile_ref=$1 AND p.visible AND p.source_kind='external_material' AND p.domain_ref=ANY($2)",

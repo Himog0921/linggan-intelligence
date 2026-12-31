@@ -137,11 +137,14 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["writing-handoffs"]
             | ["materials"]
             | ["semantic", "summary"]
-            | ["discovery", "notes"],
+            | ["discovery", "notes" | "title-examples"],
         ) => true,
         (&Method::GET | &Method::POST, ["writing-plans" | "writing-assets"])
         | (&Method::POST, ["work-summaries"]) => true,
-        (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
+        (
+            &Method::GET,
+            ["discovery", "notes", id] | ["discovery", "notes", id, "research" | "cover"],
+        )
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])
         | (&Method::POST, ["materials", id, "topics"])
@@ -154,6 +157,7 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["questions", id, "coverage"],
         )
         | (&Method::GET | &Method::PUT, ["selections" | "writing-plans", id])
+        | (&Method::PUT, ["writing-plans", id, "visibility"])
         | (&Method::PUT | &Method::DELETE, ["topics", id, "bookmark"])
         | (
             &Method::POST,
@@ -188,6 +192,10 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             "/api/insights/materials/{id}/bookmark",
             put(research::bookmark).delete(research::bookmark),
         )
+        .route(
+            "/api/insights/discovery/title-examples",
+            get(title_examples),
+        )
         .route("/api/insights/discovery/notes", get(list))
         .route("/api/insights/discovery/notes/{profile}", get(detail))
         .route(
@@ -198,6 +206,7 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             "/api/insights/discovery/notes/{profile}/research/evidence/{evidence}",
             get(research::evidence),
         )
+        .route("/api/insights/discovery/notes/{profile}/cover", get(cover))
         .route(
             "/api/insights/discovery/notes/{profile}/images/{image}",
             get(image),
@@ -429,6 +438,34 @@ fn filter(v: &Viewer, q: &mut Params) -> Result<Value, Failure> {
     }
     Ok(json!(q))
 }
+async fn title_examples(Extension(v): Extension<Viewer>, Query(q): Query<Params>) -> Reply {
+    let domain = parse_id(&q, "domain_ref")?.ok_or(INVALID)?;
+    if !v.domains.contains(&domain) {
+        return Err(MISSING);
+    }
+    let parts = |key: &str| {
+        q.get(key)
+            .into_iter()
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let terms = parts("q").collect::<Vec<_>>();
+    let profiles = parts("profiles")
+        .map(|id| id.parse::<Uuid>().map_err(|_| INVALID))
+        .collect::<Result<Vec<_>, _>>()?;
+    if terms.len() > 16
+        || profiles.len() > 16
+        || terms.iter().any(|term| term.chars().count() > 24)
+        || q.keys()
+            .any(|k| !matches!(k.as_str(), "q" | "profiles" | "domain_ref"))
+    {
+        return Err(INVALID);
+    }
+    let items = v.title_examples(domain, &terms, &profiles).await?;
+    ok(json!({"domain_ref": domain, "items": items}))
+}
+
 async fn list(Extension(v): Extension<Viewer>, Query(mut q): Query<Params>) -> Reply {
     let cursor = q.remove("cursor");
     let limit = q
@@ -529,7 +566,17 @@ async fn image(
     Extension(v): Extension<Viewer>,
     Path((p, i)): Path<(Uuid, Uuid)>,
 ) -> Reply {
-    let sha256 = v.image(p, i).await?.ok_or(MISSING)?;
+    deliver_image(state, v, p, Some(i)).await
+}
+async fn cover(
+    State(state): State<LocalWebState>,
+    Extension(v): Extension<Viewer>,
+    Path(p): Path<Uuid>,
+) -> Reply {
+    deliver_image(state, v, p, None).await
+}
+async fn deliver_image(state: LocalWebState, v: Viewer, p: Uuid, image: Option<Uuid>) -> Reply {
+    let (i, sha256) = v.image(p, image).await?.ok_or(MISSING)?;
     Ok(deliver(
         state,
         QualifiedAssetRequest::Materialization {

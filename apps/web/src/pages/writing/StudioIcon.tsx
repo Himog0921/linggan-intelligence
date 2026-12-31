@@ -17,6 +17,7 @@ const paths = {
   eye:'M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   download:'M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6',
   pin:'m14 3 7 7-3 1-5 5v4l-9-9h4l5-5zM9 15l-6 6',
+  archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
   copy:'M8 8h13v13H8zM4 16H3V3h13v1',
   left:'m15 5-7 7 7 7',
   right:'m9 5 7 7-7 7',

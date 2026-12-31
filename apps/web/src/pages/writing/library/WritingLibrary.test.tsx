@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../shared/api';
 import { chooseOption } from '../../../test/selectField';
@@ -381,4 +381,24 @@ it('只为同一运营、域和稿件恢复仍有权限的发布账号，清空�
   mount();
   await screen.findByRole('button',{name:'选择甲'});
   expect(screen.getByText('未选择')).toBeVisible();
+});
+
+it('标题入口可单独使用向量引擎，后续打开素材库共享同一实例', () => {
+  const worker=vi.fn();
+  vi.stubGlobal('Worker',worker);
+  try {
+    const client=new QueryClient();
+    const {result,rerender}=renderHook((active:boolean)=>useLibrary(draft,active,'member'), {
+      initialProps:false, wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    const engine=result.current.titleVectors;
+    expect(engine).toBeDefined();
+    expect(result.current.vectors).toBeUndefined();
+    expect(readMaterialPage).not.toHaveBeenCalled();
+    expect(worker).not.toHaveBeenCalled();
+    rerender(true);
+    expect(result.current.vectors).toBe(engine);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

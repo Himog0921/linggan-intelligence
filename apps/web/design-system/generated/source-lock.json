@@ -1,5 +1,5 @@
 {
-  "fingerprint": "d23f6b6f1527f77ceea6be18f515aaab3e788116959862ff563d51a69aef8bcc",
+  "fingerprint": "b2fae8e3e9cbf241b95d4874120ff970133b9ef901124560cea8fd1d00ba858e",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -515,11 +515,11 @@
     },
     {
       "path": "apps/web/src/pages/writing/HubDrafts.module.css",
-      "sha256": "6def6d0293ef45bca076372531165b40c5680baebdfceeea5a55c91183261790"
+      "sha256": "c316713468a2c7b1af958fe44920fba91455ec008294742d946579de9942ad33"
     },
     {
       "path": "apps/web/src/pages/writing/HubDrafts.tsx",
-      "sha256": "f3430736aebe4341925bd4bbab618a6c8a70a4ead2e3a86a04c2cfb40f94ab68"
+      "sha256": "738f69ae726525f68d3701e3e97205dea7f2c9309b3e74beee43cd032de3465e"
     },
     {
       "path": "apps/web/src/pages/writing/HubTopics.tsx",
@@ -535,11 +535,11 @@
     },
     {
       "path": "apps/web/src/pages/writing/StudioTitles.tsx",
-      "sha256": "df610b1debf4c1139bf2fe9a8844a28e59e9fca2bd4be3433bc35658fb98fee9"
+      "sha256": "6c569ad529e611755e5131d91439a0a9e63633c246e9453c35240b6fdc91c543"
     },
     {
       "path": "apps/web/src/pages/writing/WritingEditor.tsx",
-      "sha256": "0e0b26bfa83e84d447f0b6c200e6f72c430f1a21afe3430d8f52594cef36b73a"
+      "sha256": "106d061e0b3b5d4ed6136daf73b905b219674c59fab57bbabd86cb983a6c5cca"
     },
     {
       "path": "apps/web/src/pages/writing/WritingHub.module.css",

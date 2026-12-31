@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { readTopic, readTopics, type TopicDetail } from '../insights/topicsApi';
-import { emptyDocument, getHandoffs, getPlan, listPlans } from './api';
+import { emptyDocument, getHandoffs, getPlan, listPlans, setPlanVisibility } from './api';
 import { HubDrafts } from './HubDrafts';
 
 vi.mock('./api', async original => ({ ...await original<typeof import('./api')>(),
-  getPlan: vi.fn(), listPlans: vi.fn(), getHandoffs: vi.fn(),
+  getPlan: vi.fn(), listPlans: vi.fn(), getHandoffs: vi.fn(), setPlanVisibility: vi.fn(),
 }));
 vi.mock('../insights/topicsApi', async original => ({ ...await original<typeof import('../insights/topicsApi')>(),
   readTopics: vi.fn(), readTopic: vi.fn(),
@@ -72,4 +72,62 @@ it('已经预览完本页的三篇时仍能加载更早的稿件', async () => {
   expect(await screen.findByRole('link',{name:'稿件7'})).toBeVisible();
   expect(vi.mocked(listPlans).mock.calls[1]?.[1]).toBe('next');
   expect(titles()).toHaveLength(8);
+});
+
+function enableChanges() {
+  const hidden = new Set<string>();
+  vi.mocked(listPlans).mockImplementation(async (_domain,_cursor,_signal,removed = false) => ({
+    items:drafts.filter(draft => hidden.has(draft.plan_ref) === removed), next_cursor:null,
+  }));
+  vi.mocked(setPlanVisibility).mockImplementation(async (_domain,ref,removed) => {
+    if (removed) hidden.add(ref);
+    else hidden.delete(ref);
+    return {ref,removed};
+  });
+}
+
+it('移除草稿后由第四篇补位，支持即时撤销，不改交付回执', async () => {
+  enableChanges();
+  home();
+  await screen.findByRole('link',{name:'稿件0'});
+  click('移除稿件：稿件0');
+  await screen.findByRole('button',{name:'撤销'});
+  expect(setPlanVisibility).toHaveBeenCalledWith('domain','0',true);
+  expect(titles()).toEqual(['稿件1','稿件2','稿件3']);
+  click('撤销');
+  await screen.findByText('已恢复到所有稿件');
+  expect(setPlanVisibility).toHaveBeenCalledWith('domain','0',false);
+  expect(titles()).toEqual(['稿件0','稿件1','稿件2']);
+  expect(getHandoffs).toHaveBeenCalledTimes(1);
+});
+
+it('已交付稿件可在已移除列表中恢复，切换状态后仍归到已交付', async () => {
+  enableChanges();
+  home();
+  await screen.findByRole('link',{name:'稿件1'});
+  click('已交付');
+  click('移除稿件：稿件1');
+  await screen.findByText('还没有这类稿件。');
+  click('已移除');
+  await screen.findByRole('button',{name:'恢复稿件：稿件1'});
+  expect(listPlans).toHaveBeenLastCalledWith('domain',null,expect.any(AbortSignal),true);
+  expect(screen.queryByRole('button',{name:'另写一篇'})).toBeNull();
+  click('恢复稿件：稿件1');
+  await screen.findByText('没有已移除的稿件。');
+  click('已交付');
+  await screen.findByRole('link',{name:'稿件1'});
+  expect(titles()).toEqual(['稿件1']);
+});
+
+it('移除失败保留稿件，可重试同一条请求', async () => {
+  enableChanges();
+  vi.mocked(setPlanVisibility).mockRejectedValueOnce(new Error('offline'));
+  home();
+  await screen.findByRole('link',{name:'稿件0'});
+  click('移除稿件：稿件0');
+  expect(await screen.findByRole('alert')).toHaveTextContent('请重试');
+  expect(titles()).toContain('稿件0');
+  click('重试');
+  await waitFor(()=>expect(titles()).not.toContain('稿件0'));
+  expect(vi.mocked(setPlanVisibility).mock.calls).toEqual([['domain','0',true],['domain','0',true]]);
 });
