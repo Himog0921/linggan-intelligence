@@ -1,5 +1,5 @@
 {
-  "fingerprint": "bdd416a28a7968563fc25dc999b81216f3c65c282a0164ce8b96cdc7cea95da7",
+  "fingerprint": "fd62cda0efd7213152e81947c49ba4bae803716b9c4fc7586ac2b7966dc48238",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -479,7 +479,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "feb3be4ad4437c3f3a7e6b98c6b704b4497bbcfcab83e87b35466675e5f9a203"
+      "sha256": "d84830567b3fe381634840c623c354a9914148fb726c41c01278753dbfa36b6f"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",
@@ -519,7 +519,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
-      "sha256": "dbe85cdaec41c1c8cc11e03cdb88322575e50852662f91d2db97413870168eb2"
+      "sha256": "dba6a85841bc23745ddc8b943b085ca36685a0dc51c1f22e40eb32fad18d258c"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",

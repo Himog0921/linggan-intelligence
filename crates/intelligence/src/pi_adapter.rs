@@ -2,20 +2,10 @@
 use crate::model_settings::ModelError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout},
-    sync::Mutex,
-};
+use std::{path::PathBuf, process::Stdio, time::Duration};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const PI_PROTOCOL: &str = "linggan.pi.v1/0.85.1";
-pub const WEMM_PROTOCOL: &str = "linggan.wemm.v1";
-/// The local runtime's per-request text ceiling (`MAX_TEXTS_PER_REQUEST` in `wemm_runtime.py`).
-pub const WEMM_MAX_TEXTS: usize = 32;
-pub const WEMM_DIMENSION: usize = 512;
-/// The one pinned WeMM-Embedding-2B snapshot the local runtime must report.
-pub const WEMM_REVISION: &str = "bbd6cd4bf52cfc6716f752a2df80b2706720bd95";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PiImage {
@@ -270,131 +260,13 @@ impl PiDiagnostic {
 pub struct PiAdapter {
     node: PathBuf,
     script: PathBuf,
-    wemm_python: PathBuf,
-    wemm_script: PathBuf,
-    wemm_model: PathBuf,
-    wemm_revision: String,
-    wemm_process: Arc<Mutex<Option<WeMMProcess>>>,
 }
 
-struct WeMMProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    /// The handshake, kept rather than discarded: dtype, dependency versions and cold-start cost
-    /// are only ever stated once per process, and they are exactly what a qualification record
-    /// has to carry.
-    ready: WeMMResponse,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WeMMResponse {
-    pub version: String,
-    #[serde(default)]
-    pub id: Option<String>,
-    pub ok: bool,
-    #[serde(default)]
-    pub values: Option<Vec<Vec<f64>>>,
-    #[serde(default)]
-    pub failure_code: Option<String>,
-    #[serde(default)]
-    pub elapsed_ms: Option<i64>,
-    #[serde(default)]
-    pub backend: Option<String>,
-    #[serde(default)]
-    pub dimension: Option<usize>,
-    #[serde(default, rename = "type")]
-    pub response_type: Option<String>,
-    #[serde(default)]
-    pub model_id: Option<String>,
-    #[serde(default)]
-    pub model_revision: Option<String>,
-    #[serde(default)]
-    pub encoding_mode: Option<String>,
-    /// What the run actually cost on this machine. Recorded for the qualification record rather
-    /// than acted on: peak RSS is this process only and is not a GPU-side capacity statement.
-    #[serde(default)]
-    pub dtype: Option<String>,
-    #[serde(default)]
-    pub torch_version: Option<String>,
-    #[serde(default)]
-    pub sentence_transformers_version: Option<String>,
-    #[serde(default)]
-    pub cold_start_ms: Option<i64>,
-    #[serde(default)]
-    pub peak_rss_bytes: Option<i64>,
-    #[serde(default)]
-    pub mps_allocated_bytes: Option<i64>,
-    #[serde(default)]
-    pub mps_driver_bytes: Option<i64>,
-}
-
-impl WeMMResponse {
-    fn valid_ready(&self, revision: &str) -> bool {
-        self.version == WEMM_PROTOCOL
-            && self.ok
-            && self.response_type.as_deref() == Some("ready")
-            && self.model_id.as_deref() == Some("Tencent/WeMM-Embedding-2B")
-            && self.model_revision.as_deref() == Some(revision)
-            && self.encoding_mode.as_deref() == Some("document")
-            && self.dimension == Some(512)
-            && matches!(self.backend.as_deref(), Some("mps") | Some("cpu"))
-    }
-
-    pub fn single_document_values(&self, request_id: &str) -> Option<Vec<f64>> {
-        if self.version != WEMM_PROTOCOL
-            || !self.ok
-            || self.id.as_deref() != Some(request_id)
-            || self.dimension != Some(512)
-            || !matches!(self.backend.as_deref(), Some("mps") | Some("cpu"))
-        {
-            return None;
-        }
-        let vectors = self.values.as_ref()?;
-        (vectors.len() == 1).then(|| vectors[0].clone())
-    }
-
-    /// `count` vectors for request `request_id`, each 512 finite values of unit length.
-    pub fn document_vectors(&self, request_id: &str, count: usize) -> Option<Vec<Vec<f32>>> {
-        if self.version != WEMM_PROTOCOL
-            || !self.ok
-            || self.id.as_deref() != Some(request_id)
-            || self.dimension != Some(WEMM_DIMENSION)
-            || !matches!(self.backend.as_deref(), Some("mps") | Some("cpu"))
-        {
-            return None;
-        }
-        let vectors = self.values.as_ref()?;
-        if vectors.len() != count {
-            return None;
-        }
-        vectors
-            .iter()
-            .map(|values| {
-                let norm = values.iter().map(|v| v * v).sum::<f64>().sqrt();
-                (values.len() == WEMM_DIMENSION
-                    && values.iter().all(|v| v.is_finite())
-                    && (norm - 1.0).abs() <= 1e-3)
-                    .then(|| values.iter().map(|v| *v as f32).collect())
-            })
-            .collect()
-    }
-}
 impl PiAdapter {
     pub(crate) fn node_path(&self) -> &std::path::Path {
         &self.node
     }
     pub fn configured() -> Self {
-        let support_dir = std::env::var_os("LINGGAN_SUPPORT_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                    .join("Library/Application Support/Linggan Intelligence")
-            });
-        let wemm_runtime = std::env::var_os("LINGGAN_WEMM_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| support_dir.join("wemm-embedding-2b"));
         Self {
             node: std::env::var_os("LINGGAN_PI_NODE")
                 .map(PathBuf::from)
@@ -404,16 +276,6 @@ impl PiAdapter {
                 }),
             script: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../apps/pi-adapter/src/adapter.mjs"),
-            wemm_python: std::env::var_os("LINGGAN_WEMM_PYTHON")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| wemm_runtime.join("venv/bin/python")),
-            wemm_script: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../apps/pi-adapter/src/wemm_runtime.py"),
-            wemm_model: std::env::var_os("LINGGAN_WEMM_MODEL_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| wemm_runtime.join("model")),
-            wemm_revision: WEMM_REVISION.into(),
-            wemm_process: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -428,211 +290,16 @@ impl PiAdapter {
         adapter
     }
 
-    /// The local runtime's handshake, starting it if it is not yet resident. Separate from
-    /// encoding because a qualification record has to state what it ran on, and that is only
-    /// reported once per process.
-    pub async fn wemm_runtime_handshake(&self) -> Result<WeMMResponse, ModelError> {
-        let mut guard = self.wemm_process.lock().await;
-        if guard.is_none() {
-            *guard = Some(self.start_wemm().await?);
-        }
-        Ok(guard
-            .as_ref()
-            .ok_or(ModelError::AdapterUnavailable)?
-            .ready
-            .clone())
-    }
-
-    /// Calls the one local WeMM document runtime.  Its process remains owned by this adapter
-    /// (which in turn is owned by the existing research worker), so model weights load once and
-    /// no port, independent queue or new lifecycle is introduced.
-    pub async fn embed_wemm_document(&self, text: &str) -> Result<WeMMResponse, ModelError> {
-        if text.is_empty() || text.len() > 16_000 {
-            return Err(ModelError::InputLimit);
-        }
-        self.wemm_request(&[text.to_owned()])
-            .await
-            .map(|(response, _)| response)
-    }
-
-    /// The pinned model revision every vector this adapter returns was computed with.
-    pub fn wemm_revision(&self) -> &str {
-        &self.wemm_revision
-    }
-
-    /// Encodes up to [`WEMM_MAX_TEXTS`] texts in one runtime request and returns one unit-length
-    /// 512-dimensional vector per text, in order. Texts are passed on stdin only and are never
-    /// logged or retained.
-    ///
-    /// Only an input the runtime itself refuses (`invalid_request`) or that fails the local
-    /// bounds is [`ModelError::InputLimit`]. Every other unusable answer (`runtime_failed`, for
-    /// example memory pressure, `invalid_embedding_output`, a wrong count, dimension or value)
-    /// is [`ModelError::InvalidOutput`], and the process is replaced: it says nothing about the
-    /// input and must never be mistaken for a refusal.
-    pub async fn embed_wemm_documents(
-        &self,
-        texts: &[String],
-    ) -> Result<Vec<Vec<f32>>, ModelError> {
-        if texts.is_empty()
-            || texts.len() > WEMM_MAX_TEXTS
-            || texts
-                .iter()
-                .any(|text| text.is_empty() || text.chars().count() > 16_000)
-        {
-            return Err(ModelError::InputLimit);
-        }
-        let (response, request_id) = self.wemm_request(texts).await?;
-        if !response.ok {
-            return Err(
-                if response.failure_code.as_deref() == Some("invalid_request") {
-                    ModelError::InputLimit
-                } else {
-                    self.discard_wemm().await;
-                    ModelError::InvalidOutput
-                },
-            );
-        }
-        match response.document_vectors(&request_id, texts.len()) {
-            Some(vectors) => Ok(vectors),
-            None => {
-                self.discard_wemm().await;
-                Err(ModelError::InvalidOutput)
-            }
-        }
-    }
-
-    /// Sends one request and reads its own answer. The process is taken out of the shared slot
-    /// for the request and put back only after an answer with the request's id was read: a
-    /// request that is cancelled, times out or fails drops the process, which is killed on drop,
-    /// so no later request can ever read an earlier request's answer. An answer with another
-    /// id is a runtime failure ([`ModelError::AdapterUnavailable`]) and its process is killed.
-    async fn wemm_request(&self, texts: &[String]) -> Result<(WeMMResponse, String), ModelError> {
-        let mut guard = self.wemm_process.lock().await;
-        let mut process = match guard.take() {
-            Some(process) => process,
-            None => self.start_wemm().await?,
-        };
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "id": request_id,
-            "encodingMode": "document",
-            "texts": texts,
-        }))
-        .map_err(|_| ModelError::Invalid)?;
-        let outcome = async {
-            process
-                .stdin
-                .write_all(&payload)
-                .await
-                .map_err(|_| ModelError::AdapterUnavailable)?;
-            process
-                .stdin
-                .write_all(b"\n")
-                .await
-                .map_err(|_| ModelError::AdapterUnavailable)?;
-            process
-                .stdin
-                .flush()
-                .await
-                .map_err(|_| ModelError::AdapterUnavailable)?;
-            read_wemm_line(&mut process.stdout).await
-        };
-        let response = match tokio::time::timeout(Duration::from_secs(120), outcome).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => {
-                let _ = process.child.kill().await;
-                return Err(error);
-            }
-            Err(_) => {
-                let _ = process.child.kill().await;
-                return Err(ModelError::Timeout);
-            }
-        };
-        if response.id.as_deref() != Some(request_id.as_str()) {
-            let _ = process.child.kill().await;
-            return Err(ModelError::AdapterUnavailable);
-        }
-        *guard = Some(process);
-        Ok((response, request_id))
-    }
-
-    /// Kills the resident process so the next request starts a fresh one.
-    async fn discard_wemm(&self) {
-        if let Some(mut process) = self.wemm_process.lock().await.take() {
-            let _ = process.child.kill().await;
-        }
-    }
-
-    async fn start_wemm(&self) -> Result<WeMMProcess, ModelError> {
-        let mut command = tokio::process::Command::new(&self.wemm_python);
-        command
-            .arg(&self.wemm_script)
-            .arg("--model-path")
-            .arg(&self.wemm_model)
-            .arg("--model-revision")
-            .arg(&self.wemm_revision);
-        let mut child = command
-            .env_clear()
-            .env("PYTHONNOUSERSITE", "1")
-            .env("TOKENIZERS_PARALLELISM", "false")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| ModelError::AdapterUnavailable)?;
-        let stdin = child.stdin.take().ok_or(ModelError::AdapterUnavailable)?;
-        let stdout = child.stdout.take().ok_or(ModelError::AdapterUnavailable)?;
-        let mut stdout = BufReader::new(stdout);
-        let ready = tokio::time::timeout(Duration::from_secs(90), read_wemm_line(&mut stdout))
-            .await
-            .map_err(|_| ModelError::Timeout)??;
-        let mut process = WeMMProcess {
-            child,
-            stdin,
-            stdout,
-            ready: ready.clone(),
-        };
-        if !ready.valid_ready(&self.wemm_revision) {
-            let _ = process.child.kill().await;
-            return Err(ModelError::AdapterUnavailable);
-        }
-        Ok(process)
-    }
-    /// The same isolation for the local document runtime. The stub is handed the real
-    /// `--model-revision` on argv and must echo it back through the handshake, so the proof still
-    /// crosses the whole adapter boundary instead of trusting a stubbed return value.
-    #[doc(hidden)]
-    pub fn configured_with_test_embedding(python: PathBuf, script: PathBuf) -> Self {
-        let mut adapter = Self::configured();
-        adapter.wemm_python = python;
-        adapter.wemm_script = script;
-        adapter
-    }
-
-    /// Lets an isolated worker proof exercise both child-process lanes with local fixtures: one
-    /// semantic adapter and one embedding runtime. Neither child loads a model or reaches a
-    /// provider; keeping them on the same adapter verifies the production worker ordering.
+    /// Compatibility constructor for legacy retirement proofs passing both semantic and retired
+    /// embedding lane paths; only the semantic adapter lane remains active.
     #[doc(hidden)]
     pub fn configured_with_test_runtimes(
         node: PathBuf,
         script: PathBuf,
-        wemm_python: PathBuf,
-        wemm_script: PathBuf,
+        _wemm_python: PathBuf,
+        _wemm_script: PathBuf,
     ) -> Self {
-        let mut adapter = Self::configured_with_test_command(node, script);
-        adapter.wemm_python = wemm_python;
-        adapter.wemm_script = wemm_script;
-        adapter
-    }
-
-    /// Points the local runtime at another model path; isolated proofs use it to make a stub
-    /// runtime fail its handshake.
-    #[doc(hidden)]
-    pub fn with_test_wemm_model(mut self, model: PathBuf) -> Self {
-        self.wemm_model = model;
-        self.wemm_process = Arc::new(Mutex::new(None));
-        self
+        Self::configured_with_test_command(node, script)
     }
 
     pub async fn call(&self, request: &PiRequest) -> Result<PiResponse, ModelError> {
@@ -757,22 +424,6 @@ impl PiAdapter {
     }
 }
 
-async fn read_wemm_line(reader: &mut BufReader<ChildStdout>) -> Result<WeMMResponse, ModelError> {
-    let mut line = String::new();
-    let bytes = reader
-        .read_line(&mut line)
-        .await
-        .map_err(|_| ModelError::AdapterUnavailable)?;
-    // End of output means the process is gone: a runtime failure, not a refused input.
-    if bytes == 0 {
-        return Err(ModelError::AdapterUnavailable);
-    }
-    // A full request (32 texts × 512 float32 values as JSON) is about 350 KB.
-    if bytes > 1_048_576 {
-        return Err(ModelError::InvalidOutput);
-    }
-    serde_json::from_str(&line).map_err(|_| ModelError::InvalidOutput)
-}
 pub fn safe_result(response: &PiResponse) -> Value {
     serde_json::json!({"ok":response.ok,"failureCode":response.failure_code,"usage":response.usage,"elapsedMs":response.elapsed_ms,"modelIds":response.model_ids,"modelListOrigin":response.model_list_origin,"diagnostic":response.diagnostic,"textShape":safe_text_shape(response.text.as_deref())})
 }

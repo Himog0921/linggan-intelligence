@@ -106,17 +106,6 @@ pub enum SemanticContractError {
     UnsupportedProblemFrame,
 }
 
-impl SemanticContractError {
-    pub fn rejection_code(&self) -> &'static str {
-        match self {
-            Self::JsonSchema => "semantic_json_schema",
-            Self::Contract | Self::SignalLimit | Self::SignalShape => "semantic_contract",
-            Self::EvidenceNotContiguousOrAmbiguous => "evidence_not_contiguous",
-            Self::UnsupportedProblemFrame => "unsupported_problem_frame",
-        }
-    }
-}
-
 /// Validates one model response atomically. Any violation rejects its complete output: callers
 /// must record a rejected semantic attempt and must not save a partial signal list.
 pub fn accept_semantic_output(

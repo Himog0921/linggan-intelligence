@@ -197,19 +197,6 @@
   font-weight: var(--lgi-weight-semibold);
 }
 
-.analysisButton {
-  flex: none;
-}
-
-.analysisDot::before {
-  content: '';
-  display: inline-block;
-  width: calc(var(--lgi-space-1) * 1.5);
-  height: calc(var(--lgi-space-1) * 1.5);
-  margin-right: var(--lgi-space-2);
-  background: var(--lgi-unknown-dot);
-}
-
 /* ── 结果条：筛选命中数与范围说明分开 ───────────── */
 .resultBar {
   display: flex;
@@ -436,11 +423,6 @@
   overflow: hidden;
 }
 
-.cellCopy {
-  flex: 1;
-  min-width: 0;
-}
-
 .authorCell,
 .workCell {
   display: flex;
@@ -617,16 +599,6 @@
 }
 
 /* 近 7 天新见：时间上最新的一类，给一点信号色便于扫读。 */
-.recentMark {
-  display: block;
-  max-width: 100%;
-  margin-top: calc(var(--lgi-space-1) / 4);
-  overflow: hidden;
-  color: var(--lgi-signal-ink);
-  font: var(--lgi-type-label-weight) var(--lgi-type-label-size)/var(--lgi-type-label-leading) var(--lgi-font-sans);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .headWithSelect {
   display: inline-flex;
@@ -854,11 +826,6 @@
   margin: var(--lgi-space-3) auto 0;
 }
 
-.emptyBlock {
-  margin: var(--lgi-space-6) 0;
-  color: var(--lgi-muted);
-}
-
 /* ── 分页 ─────────────────────────────────── */
 .pagination {
   display: flex;
@@ -926,7 +893,7 @@
   .queryActions { flex:1; }
   .viewBar { flex-direction:row; align-items:center; gap:var(--lgi-space-3); }
   .quick { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; }
-  .analysisButton { margin-left:auto; }
+  
 }
 @container (min-width:600px) {
   .table :is(th,td):last-child { position:sticky; right:0; z-index:var(--lgi-z-stage); }
@@ -938,8 +905,8 @@
   .queryActions { gap:var(--lgi-space-2); }
   .queryActions > span { flex:1; min-width:0; }
   .queryActions > :last-child { margin-left:0; }
-  .analysisButton { align-self:flex-start; }
-  .analysisDot,.analysisSep { display:none; }
+  
+  
   .viewBar { gap:var(--lgi-space-2); }
   .resultBar { align-items:flex-start; }
   .scopeTools { gap:var(--lgi-space-2); }
@@ -983,7 +950,7 @@
 .table tbody tr {height:var(--creator-row)}
 .table tbody td {height:var(--creator-row);vertical-align:middle}
 .table .cell {min-height:0;max-height:calc(var(--lgi-space-10) + var(--lgi-space-4));align-content:center}
-.table .cellCopy {align-self:center}
+
 .table .number .cell {text-align:right}
 .table .ellipsis {white-space:nowrap;text-overflow:ellipsis}
 .table .clamp {max-height:calc(var(--lgi-space-8) + var(--lgi-space-1));-webkit-line-clamp:2}
