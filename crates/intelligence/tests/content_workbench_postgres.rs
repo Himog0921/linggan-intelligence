@@ -1,7 +1,6 @@
 //! #425 isolated PostgreSQL + filesystem proof. Synthetic authorship, no external calls.
-#![recursion_limit = "256"]
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
 use fixture::*;
 use linggan_intelligence::content_workbench::*;
 use std::{

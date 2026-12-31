@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 default-run = "linggan-worker"
+autotests = false
+
+[[test]]
+name = "worker"
+path = "tests/worker.rs"
 
 [dependencies]
 linggan-contracts = { path = "../../crates/contracts" }
@@ -19,6 +24,7 @@ url = "2.5.8"
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+linggan-test-support = { path = "../../crates/linggan-test-support" }
 png = "0.18"
 # 只给 `startup_contract` 用：它要读回 worker 写进心跳的那一行。产品的三条依赖里没有
 # 数据库客户端——worker 自己不拼 SQL，SQL 都在 `linggan-evidence` 里。

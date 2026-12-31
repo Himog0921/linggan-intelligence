@@ -1,7 +1,6 @@
 //! Isolation, event time, threshold history and Shanghai day rollover.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::fixture;
 use linggan_intelligence::insights::{
     advance,
     discovery::{Page, Viewer},

@@ -72,12 +72,11 @@ async fn waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued()
 
 /// 迟到的页面读失败要证明的是「已经接纳的详情不因此消失」，而接纳详情只有一条正常路径
 /// （Package 接纳）。这里复用材料夹具的那一条，不再写一份近似的替身。
-#[allow(dead_code)]
-#[path = "support/material_fixture.rs"]
-mod material_fixture;
+#[allow(unused_imports)]
+use crate::material_fixture;
 
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod dispatch_schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as dispatch_schema;
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL proof database"]

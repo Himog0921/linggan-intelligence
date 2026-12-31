@@ -28,8 +28,8 @@
 //! （摘掉闸锁的突变验证在并行下**仍然会红**——那三个用例断言的是计数谓词与 INNER JOIN，
 //! 本就不依赖锁——所以这里说的是语义变弱，不是会假绿。）
 
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::{proof_database, submit_package};
 use linggan_evidence::{

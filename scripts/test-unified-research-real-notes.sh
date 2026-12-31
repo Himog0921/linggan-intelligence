@@ -57,7 +57,7 @@ export AI_FOUNDATION_PROOF_NODE="$(command -v node)"
 export LINGGAN_CREATION_ASSET_ROOT="$proof_dir/assets"
 mkdir -p "$LINGGAN_CREATION_ASSET_ROOT"
 export RUST_TEST_THREADS=1
-cargo_proof -p linggan-intelligence --test unified_research_real_notes --locked -- --ignored --nocapture > "$proof_dir/execution.log" 2>&1
+cargo_proof -p linggan-intelligence --test postgres --locked -- unified_research_real_notes:: --ignored --nocapture > "$proof_dir/execution.log" 2>&1
 source_digest > "$proof_dir/source-after.json"
 cmp "$proof_dir/source-before.json" "$proof_dir/source-after.json"
 echo 'Real-note flow passed on an isolated restored DB with synthetic model responses; source tables unchanged. This is not model-quality acceptance.'

@@ -2552,8 +2552,8 @@ fn comparable_round(
     }
 }
 
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod dispatch_schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as dispatch_schema;
 
 async fn dispatch_database(schema: &str) -> Database {
     let url = std::env::var("COLLECTION_CONTROL_PROOF_DATABASE_URL")

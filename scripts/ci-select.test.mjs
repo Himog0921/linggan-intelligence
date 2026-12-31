@@ -423,7 +423,7 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const readonly = runner.split('if [[ "${1:-}" == "--ai-readonly" ]]; then')[1]?.split('\n  fi')[0];
   assert.ok(readonly, 'inspect the actual Delivery mode');
-  assert.match(readonly, /cargo_proof -p linggan-intelligence --test creator_discovery_input_postgres /);
+  assert.match(readonly, /cargo_proof -p linggan-intelligence --test postgres --locked -- creator_discovery_input_postgres:: /);
   assert.match(readonly, /cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: /);
   assert.match(readonly, /export CREATOR_PROOF_NODE=/);
   assert.match(runner, /source scripts\/cargo-proof\.sh/);
@@ -432,7 +432,7 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
   assert.match(workflow, /test-research-dossier-postgres\.sh --ai-readonly/);
   const ocr = readFileSync(join(root, 'scripts/test-ocr-recognition-postgres.sh'), 'utf8');
   assert.match(ocr, /source .*scripts\/cargo-proof\.sh/);
-  assert.match(ocr, /cargo_proof -p linggan-evidence --test material_reading_postgres --locked -- --ignored/);
+  assert.match(ocr, /cargo_proof -p linggan-evidence --test postgres --locked -- material_reading_postgres:: --ignored/);
   const workflowReading=readFileSync(join(root,'.github/workflows/material-reading.yml'),'utf8');
   assert.match(workflowReading,/test-ocr-recognition-postgres\.sh --reading-only/);
 
@@ -441,7 +441,7 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
 test('Delivery exercises the current dossier browser, single dispatcher and retired write routes', () => {
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const service = runner.split('if [[ "${1:-}" == "--ai-service" ]]; then')[1]?.split('\n  fi')[0];
-  assert.match(service, /cargo_proof -p linggan-intelligence --test content_understanding_executor_postgres --locked -- --ignored --nocapture/);
+  assert.match(service, /cargo_proof -p linggan-intelligence --test postgres --locked -- content_understanding_executor_postgres:: --ignored --nocapture/);
   const browser = runner.split('if [[ "${1:-}" == "--dossier-ui" ]]; then')[1]?.split('\nfi')[0];
   assert.match(service, /ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable -- --ignored --exact/);
   assert.match(browser, /cargo_proof -p linggan-api --bin linggan-api local_web::research_dossier_tests::browser::dossier_v2_browser_proof --locked -- --ignored --exact --nocapture/);
@@ -453,7 +453,7 @@ test('Delivery exercises the current dossier browser, single dispatcher and reti
 
 test('current OCR runner selects every declared current execution test without legacy audit', () => {
  const runner=readFileSync(join(root,'scripts/test-ocr-recognition-postgres.sh'),'utf8');
- assert.match(runner,/cargo_proof -p linggan-worker --test ocr_recognition_postgres --locked -- --ignored/);
+ assert.match(runner,/cargo_proof -p linggan-worker --test worker --locked -- ocr_recognition_postgres:: --ignored/);
  assert.doesNotMatch(runner,/--test ocr_quality_audit|manual-adoption/);
  assert.match(readFileSync(join(root,'.github/workflows/ocr-recognition.yml'),'utf8'),/test-ocr-recognition-postgres\.sh --browser/);
 });

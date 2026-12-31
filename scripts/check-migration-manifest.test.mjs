@@ -24,8 +24,7 @@ function makeSyntheticRepo(root, { includeManifest = true } = {}) {
   ];
   mkdirSync(join(root, 'database/migrations'), { recursive: true });
   mkdirSync(join(root, 'scripts'), { recursive: true });
-  mkdirSync(join(root, 'apps/api/src/local_web'), { recursive: true });
-  mkdirSync(join(root, 'crates/evidence/tests/support'), { recursive: true });
+  mkdirSync(join(root, 'crates/linggan-test-support/src'), { recursive: true });
 
   const digests = new Map();
   for (const [id, sql] of migrations) {
@@ -38,29 +37,17 @@ function makeSyntheticRepo(root, { includeManifest = true } = {}) {
     migrations.map(([id]) => `  apply_migration_once "${id}" "$project_root/database/migrations/${id}.sql"`).join('\n') + '\n',
   );
 
-  // API fixture omits 0254_public_browser_pairing on purpose.
+  // Canonical test-support fixture omits 0254_public_browser_pairing on purpose.
   const apiIds = migrations.map(([id]) => id).filter(id => id !== '0254_public_browser_pairing');
   writeFileSync(
-    join(root, 'apps/api/src/local_web/full_schema_fixture.rs'),
+    join(root, 'crates/linggan-test-support/src/schema.rs'),
     [
-      'pub(super) const FULL_MIGRATIONS: &str = concat!(',
-      ...apiIds.map(id => `    include_str!("../../../../database/migrations/${id}.sql"),`),
+      'pub const FULL_MIGRATIONS: &str = concat!(',
+      ...apiIds.map(id => `    include_str!("../../../database/migrations/${id}.sql"),`),
       ...apiIds.map(id => `    "INSERT INTO linggan_local_schema_migration VALUES ('${id}','${digests.get(id)}');",`),
       ');',
-    ].join('\n') + '\n',
-  );
-
-  // Material fixture embeds a subset + keeps proof_database_before_domain_cleanup splitting on 0104.
-  const matIds = ['0064_account_observation_normalization', '0104_unified_domain_schema_cleanup'];
-  writeFileSync(
-    join(root, 'crates/evidence/tests/support/material_fixture.rs'),
-    [
-      'pub const MIGRATIONS: &str = concat!(',
-      ...matIds.map(id => `    include_str!("../../../../database/migrations/${id}.sql"),`),
-      `    "('0104_unified_domain_schema_cleanup', '${digests.get('0104_unified_domain_schema_cleanup')}'), ",`,
-      ');',
       'pub async fn proof_database_before_domain_cleanup() {',
-      '    let _ = MIGRATIONS.split_once(include_str!("../../../../database/migrations/0104_unified_domain_schema_cleanup.sql"));',
+      '    let _ = FULL_MIGRATIONS.split_once(include_str!("../../../database/migrations/0104_unified_domain_schema_cleanup.sql"));',
       '}',
     ].join('\n') + '\n',
   );
@@ -111,7 +98,7 @@ test('deleting registration, duplicating registration, swapping 0064/0065 order,
     try {
       const { migrations } = makeSyntheticRepo(root);
       const runtimePath = join(root, 'scripts/local-runtime.sh');
-      const apiPath = join(root, 'apps/api/src/local_web/full_schema_fixture.rs');
+      const apiPath = join(root, 'crates/linggan-test-support/src/schema.rs');
       const ids = migrations.map(([id]) => id);
       const writeRuntime = list => writeFileSync(
         runtimePath,
@@ -133,19 +120,19 @@ test('deleting registration, duplicating registration, swapping 0064/0065 order,
       } else if (fault === 'tamper_sql') {
         writeFileSync(join(root, 'database/migrations/0104_unified_domain_schema_cleanup.sql'), '-- tampered\n');
       } else if (fault === 'fixture_sha_mismatch') {
-        writeFileSync(apiPath, `pub(super) const FULL_MIGRATIONS: &str = concat!(\n    include_str!("../../../../database/migrations/0064_account_observation_normalization.sql"),\n    "('0064_account_observation_normalization','${'0'.repeat(64)}')",\n);\n`);
+        writeFileSync(apiPath, `pub const FULL_MIGRATIONS: &str = concat!(\n    include_str!("../../../database/migrations/0064_account_observation_normalization.sql"),\n    "('0064_account_observation_normalization','${'0'.repeat(64)}')",\n);\n`);
       } else if (fault === 'embed_0254') {
         const manifestPath = join(root, 'database/migrations/manifest.json');
         const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
-        m.fixtures['apps/api/src/local_web/full_schema_fixture.rs'].embedded.push('0254_public_browser_pairing');
+        m.fixtures['crates/linggan-test-support/src/schema.rs'].embedded.push('0254_public_browser_pairing');
         writeFileSync(manifestPath, JSON.stringify(m, null, 2));
       } else if (fault === 'comment_out_include_line') {
         const text = readFileSync(apiPath, 'utf8');
         writeFileSync(
           apiPath,
           text.replace(
-            '    include_str!("../../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
-            '    // include_str!("../../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
+            '    include_str!("../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
+            '    // include_str!("../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
           ),
         );
       } else if (fault === 'comment_out_include_block') {
@@ -153,8 +140,8 @@ test('deleting registration, duplicating registration, swapping 0064/0065 order,
         writeFileSync(
           apiPath,
           text.replace(
-            '    include_str!("../../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
-            '    /* outer /* nested */ include_str!("../../../../database/migrations/0001_scope_001_capture_evidence.sql"), */',
+            '    include_str!("../../../database/migrations/0001_scope_001_capture_evidence.sql"),',
+            '    /* outer /* nested */ include_str!("../../../database/migrations/0001_scope_001_capture_evidence.sql"), */',
           ),
         );
       } else if (fault === 'comment_out_receipt_line') {

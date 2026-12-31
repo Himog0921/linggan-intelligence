@@ -1,8 +1,8 @@
 //! D-037/D-039 proof using only a disposable PostgreSQL schema and synthetic observations.
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema_fixture;
-#[path = "support/material_time_dataset.rs"]
-pub mod material_time_dataset;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema_fixture;
+#[allow(unused_imports)]
+use crate::material_time_dataset;
 
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use sqlx::Row;

@@ -1,8 +1,6 @@
 //! Destructive development-data migration, on synthetic isolated schemas only.
-#[path = "../../api/src/local_web/full_schema_fixture.rs"]
-mod schema;
-#[path = "../../../crates/evidence/tests/support/research_dossier_fixture.rs"]
-mod support;
+use crate::research_dossier_fixture as support;
+use linggan_test_support::schema;
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use serde_json::{Value, json};
 use sqlx::Row;

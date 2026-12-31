@@ -1,14 +1,13 @@
 //! Bounded legacy recovery; only random proof databases and synthetic text.
-#![recursion_limit = "256"]
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
 use fixture::*;
 use linggan_intelligence::content_workbench::{self as cw, recovery, *};
 use serde_json::json;
 
 use uuid::Uuid;
-#[path = "support/legacy_workbench_fixture.rs"]
-mod old_fixture;
+#[allow(unused_imports)]
+use crate::legacy_workbench_fixture as old_fixture;
 use old_fixture::{legacy, snapshot};
 fn hash(bytes: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};

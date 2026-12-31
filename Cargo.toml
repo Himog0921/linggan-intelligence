@@ -7,6 +7,7 @@ members = [
   "crates/contracts",
   "crates/domain",
   "crates/evidence",
+  "crates/linggan-test-support",
   "crates/observation",
   "crates/intelligence",
   "crates/storage-postgres",

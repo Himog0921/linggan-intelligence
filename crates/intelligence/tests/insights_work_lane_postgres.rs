@@ -1,12 +1,10 @@
 //! Real PostgreSQL, the production research loop, and the real adapter against synthetic loopback.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
-#[allow(dead_code)]
-#[path = "support/ai_writing_endpoint.rs"]
-mod wire;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
+#[allow(unused_imports)]
+use crate::setup;
+#[allow(unused_imports)]
+use crate::wire;
 
 use dossier::{DOMAIN, fixture};
 use linggan_intelligence::{

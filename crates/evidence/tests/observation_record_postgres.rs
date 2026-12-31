@@ -1,5 +1,5 @@
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 use linggan_contracts::creator_discovery::creator_key;
 use linggan_evidence::read_creator_observation_record;
 use uuid::Uuid;

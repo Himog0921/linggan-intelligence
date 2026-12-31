@@ -1,11 +1,10 @@
 //! OPS-MIGRATION-001 D1 isolated proofs (Issue #402). Real SQL over synthetic exports only;
 //! no real operation data and no shared database.
 // The synthetic export rows carry every one of the export's 49 keys in one `json!` literal.
-#![recursion_limit = "256"]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/ops_export_fixture.rs"]
-mod ops;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::ops_export_fixture as ops;
 
 use fixture::proof_database;
 use linggan_intelligence::ops_ledger::{
@@ -53,7 +52,7 @@ fn full_schema_fixtures_record_the_actual_ops_ledger_migration_digest() {
             ("material", fixture::MIGRATIONS),
             (
                 "api",
-                include_str!("../../../apps/api/src/local_web/full_schema_fixture.rs"),
+                include_str!("../../../crates/linggan-test-support/src/schema.rs"),
             ),
             ("runtime", include_str!("../../../scripts/local-runtime.sh")),
         ] {

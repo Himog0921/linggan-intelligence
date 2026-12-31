@@ -8,8 +8,8 @@ source "$project_root/scripts/cargo-proof.sh"
 source "$project_root/scripts/ledger-catalog-postgres.sh"
 
 cargo_proof -p linggan-intelligence --lib --locked -- ops_ledger
-cargo_proof -p linggan-intelligence --test ops_ledger_import_postgres --locked \
-  full_schema_fixtures_record_the_actual_ops_ledger_migration_digest -- --exact
+cargo_proof -p linggan-intelligence --test postgres --locked -- \
+  ops_ledger_import_postgres::full_schema_fixtures_record_the_actual_ops_ledger_migration_digest --exact
 cargo_proof -p linggan-api --locked -- ops shell
 npm --prefix apps/web test -- src/pages/ops
 
@@ -32,9 +32,9 @@ postgres_image="linggan-intelligence-postgres-pgvector:16.14-v0.8.0-r1"
 
 start_ledger_catalog_proof OPS-MIGRATION-001
 # Synthetic exports only; real operation exports never enter this proof.
-cargo_proof -p linggan-intelligence --test ops_ledger_import_postgres --locked -- --ignored --nocapture --test-threads=1
-cargo_proof -p linggan-intelligence --test ops_ledger_read_postgres --locked -- --ignored --nocapture --test-threads=1
-cargo_proof -p linggan-intelligence --test ops_overview_postgres --locked -- --ignored --nocapture --test-threads=1
+cargo_proof -p linggan-intelligence --test postgres --locked -- ops_ledger_import_postgres:: --ignored --nocapture --test-threads=1
+cargo_proof -p linggan-intelligence --test postgres --locked -- ops_ledger_read_postgres:: --ignored --nocapture --test-threads=1
+cargo_proof -p linggan-intelligence --test postgres --locked -- ops_overview_postgres:: --ignored --nocapture --test-threads=1
 cargo_proof -p linggan-intelligence --lib --locked ops_content_lens::taxonomy::tests::definitions_and_shared_publication_example -- --ignored --exact
 cargo_proof -p linggan-intelligence --lib --locked ops_content_lens::taxonomy::tests::snapshot_test::snapshot_generation_reuses_input_and_preserves_frozen_members -- --ignored --exact
 cargo_proof -p linggan-intelligence --lib --locked ops_content_lens::taxonomy::tests::snapshot_test::native_refresh_tracks_pending_and_reactivates_prior_snapshot -- --ignored --exact

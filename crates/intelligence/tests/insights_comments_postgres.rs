@@ -1,11 +1,10 @@
 //! F24. Only synthetic packages on the normal dispatch → lease → admission chain.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::fixture;
 #[path = "insights_comments_postgres/reliability.rs"]
 mod reliability;
-#[path = "../../evidence/tests/support/collection_station.rs"]
-mod station;
+#[allow(unused_imports)]
+use crate::collection_station as station;
 use linggan_evidence::collection_run::{
     CommentMode, CreateRun, RunCommand, RunSource, command_run, create_run,
 };

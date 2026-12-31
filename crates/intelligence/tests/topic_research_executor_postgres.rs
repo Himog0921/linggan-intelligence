@@ -1,7 +1,6 @@
 //! The shared topic model key remains configurable for Insights.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL only"]

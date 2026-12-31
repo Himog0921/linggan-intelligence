@@ -3,10 +3,10 @@
 //! 这三件事的共同点是**跑起来全都自洽**：工单发得出去、回执正常、材料落库、覆盖度完整，
 //! 只有采回来的东西按了错误的口径。没有断言就等于没修。
 
-#[path = "support/domain_fixture.rs"]
-mod domain;
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::domain_fixture as domain;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use domain::{
     discovery_card, search_coverage, submit_package_for_target, submit_peer_domain_package,

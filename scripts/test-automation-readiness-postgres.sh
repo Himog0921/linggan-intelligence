@@ -80,6 +80,6 @@ fi
 docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 export AUTOMATION_READINESS_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 
-cargo test -p linggan-intelligence --test automation_readiness_postgres --locked -- --ignored --test-threads=1
+cargo test -p linggan-intelligence --test postgres --locked -- automation_readiness_postgres:: --ignored --test-threads=1
 
 echo "Automation readiness PostgreSQL proof passed"

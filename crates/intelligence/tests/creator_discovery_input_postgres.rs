@@ -1,7 +1,7 @@
 //! Canonical creator preparation reaches a synthetic local Pi child in full.
 //! This is a data-consumer proof; it does not dispatch production research.
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
 use linggan_evidence::creator_discovery::load_topic_materials;
 use linggan_intelligence::{
     creator_discovery_input::{citation_map, prepare},
@@ -220,8 +220,8 @@ async fn canonical_creator_input_keeps_full_content_and_exact_provenance() {
     assert_eq!(body_input["content"]["text"], body);
 }
 
-#[path = "../../evidence/tests/support/standard_dossier_fixture.rs"]
-mod standard;
+#[allow(unused_imports)]
+use crate::standard_dossier_fixture as standard;
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL and no provider"]

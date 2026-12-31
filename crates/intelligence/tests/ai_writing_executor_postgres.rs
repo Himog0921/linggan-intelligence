@@ -1,13 +1,12 @@
 //! Actual queued writing and skill comparison with owned PostgreSQL/HTTP and fixed SDK only.
-#![recursion_limit = "256"]
-#[path = "support/ai_writing_endpoint.rs"]
-mod endpoint;
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
+#[allow(unused_imports)]
+use crate::wire as endpoint;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema;
+#[allow(unused_imports)]
+use crate::setup;
 use linggan_intelligence::{
     ai_foundation::{
         TaskKey,

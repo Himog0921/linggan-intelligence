@@ -6,10 +6,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { checkRepoInvariants, checkSecretContent } from './check-repo-invariants.mjs';
 
-// The two test schemas intentionally register different subsets of the migration history.
+// The canonical test-support schema registers every full-schema migration receipt.
 for (const [fixture, required] of [
-  ['apps/api/src/local_web/full_schema_fixture.rs', ['0150_collection_run_comment_target', '0154_ops_native_write_model']],
-  ['crates/evidence/tests/support/material_fixture.rs', ['0150_collection_run_comment_target']],
+  ['crates/linggan-test-support/src/schema.rs', ['0150_collection_run_comment_target', '0154_ops_native_write_model']],
 ]) {
   test(`${fixture} records the SHA-256 of each registered SQL file`, () => {
     const source = readFileSync(new URL(`../${fixture}`, import.meta.url), 'utf8');

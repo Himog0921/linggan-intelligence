@@ -1,8 +1,8 @@
 //! Isolated catalog proofs. These exercise real SQL, not front-end fixture filtering.
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 
 use fixture::{proof_database, submit_package_at};
 use linggan_intelligence::ai_foundation::comment_research_overview;

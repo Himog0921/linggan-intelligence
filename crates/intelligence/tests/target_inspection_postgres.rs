@@ -1,16 +1,12 @@
 //! Owned PostgreSQL and loopback-only V4 proof. No shared database or real provider.
-#![recursion_limit = "256"]
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/domain_fixture.rs"]
-mod domain_fixture;
-#[allow(dead_code)]
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
-#[allow(dead_code)]
-#[path = "support/ai_writing_endpoint.rs"]
-mod wire;
+#[allow(unused_imports)]
+use crate::domain_fixture;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
+#[allow(unused_imports)]
+use crate::setup;
+#[allow(unused_imports)]
+use crate::wire;
 use linggan_evidence::target_inspection::{self as inspection, ComparisonMode, Scope};
 use linggan_intelligence::ai_foundation::{
     TaskKey,

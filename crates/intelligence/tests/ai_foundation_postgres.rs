@@ -7,8 +7,8 @@ mod config;
 mod executor;
 #[path = "ai_foundation_postgres/executor_probe.rs"]
 mod executor_probe;
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::fixture;
 #[path = "ai_foundation_postgres/ledger.rs"]
 mod ledger;
 #[path = "ai_foundation_postgres/rounds.rs"]

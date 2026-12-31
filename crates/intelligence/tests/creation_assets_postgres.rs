@@ -1,10 +1,8 @@
 //! CREATION-ASSETS-001 S1a isolated PostgreSQL proof. Synthetic data, no external calls.
-#![recursion_limit = "256"]
-#[path = "support/content_workbench_fixture.rs"]
-#[allow(dead_code)]
-mod fixture;
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema;
 #[path = "creation_assets_postgres/list_reads.rs"]
 mod list_reads;
 use fixture::*;

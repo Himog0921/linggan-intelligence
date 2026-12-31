@@ -4,8 +4,8 @@
 //! Rows are synthetic. Foreign keys and append-only triggers are bypassed with
 //! `session_replication_role = replica` inside one transaction that is always rolled back; only
 //! the validation triggers under test are switched back on with `ENABLE ALWAYS`.
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier_fixture;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier_fixture;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;

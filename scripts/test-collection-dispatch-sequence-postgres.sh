@@ -47,6 +47,6 @@ proof_port="$(docker port "$proof_container" 5432/tcp | sed -n 's/^127\.0\.0\.1:
 docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 proof_database_created=1
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
-cargo test -p linggan-evidence --test collection_dispatch_sequence_postgres --locked -- --ignored --test-threads=1
+cargo test -p linggan-evidence --test postgres --locked -- collection_dispatch_sequence_postgres:: --ignored --test-threads=1
 cargo test -p linggan-evidence --lib directory_boundary::tests::keyword_scroll_budget_needs_observed_actions_and_the_retained_sample --locked -- --ignored
 echo "focused collection dispatch PostgreSQL proof passed"

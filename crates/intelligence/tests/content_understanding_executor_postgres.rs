@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 /// the API full-schema fixture ledger; a hand-copied digest drifts silently.
 #[test]
 fn full_schema_fixtures_record_the_actual_deep_v2_migration_digest() {
-    let fixture = include_str!("../../../apps/api/src/local_web/full_schema_fixture.rs");
+    let fixture = include_str!("../../../crates/linggan-test-support/src/schema.rs");
     let runtime = include_str!("../../../scripts/local-runtime.sh");
     for (id, sql) in [
         (
@@ -39,9 +39,8 @@ fn full_schema_fixtures_record_the_actual_deep_v2_migration_digest() {
 }
 
 
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
 
 #[tokio::test]
 #[ignore = "owned PostgreSQL full-schema migration only"]

@@ -1,8 +1,8 @@
 //! P1 closure proofs use only synthetic material in the disposable proof database.
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 
 use linggan_intelligence::comment_study_catalog::{
     CommentDetailQuery, maintain_comment_catalog, read_comment_detail, refresh_clean_cache,

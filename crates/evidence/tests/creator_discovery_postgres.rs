@@ -1,11 +1,11 @@
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 #[path = "creator_discovery/list_read.rs"]
 mod list_read;
 #[path = "creator_discovery/media.rs"]
 mod media;
-#[path = "support/creator_research_fixture.rs"]
-mod research;
+#[allow(unused_imports)]
+use crate::creator_research_fixture as research;
 use linggan_contracts::{
     EvidenceQuery,
     creator_discovery::{CreatorScope, creator_key},

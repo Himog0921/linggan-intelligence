@@ -1,6 +1,6 @@
 //! Public-seam regression proof; timings are descriptive, statement counts are the guard.
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::{coverage_layer, proof_database, submit_custom_package, submit_package};
 use linggan_contracts::EvidenceQuery;

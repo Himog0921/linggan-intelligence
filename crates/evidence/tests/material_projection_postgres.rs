@@ -1,8 +1,7 @@
-#[allow(dead_code)]
-#[path = "support/research_dossier_fixture.rs"]
-mod dossier_fixture;
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier_fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::{
     coverage_layer, proof_database, submit_custom_package, submit_package, submit_package_at,

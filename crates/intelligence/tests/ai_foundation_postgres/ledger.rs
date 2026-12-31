@@ -6,8 +6,8 @@ use linggan_intelligence::{
 };
 use sqlx::Row;
 
-#[path = "../../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema;
 
 const MIGRATION: &str = include_str!("../../../../database/migrations/0138_ai_gen1_invocation.sql");
 const QUOTE_MIGRATION: &str =

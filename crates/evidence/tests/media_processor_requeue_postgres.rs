@@ -9,8 +9,8 @@
 //! 版本号在用例里**刻意重写一遍**（`BASELINE`/`CURRENT`），不从生产代码导出：抬版本号是一次
 //! 需要想清楚存量怎么办的改动，用例要能独立发现「有人改了版本号却没同步这组断言」。
 
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::{proof_database, submit_package};
 use linggan_evidence::{

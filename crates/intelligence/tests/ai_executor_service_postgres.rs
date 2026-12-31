@@ -1,19 +1,16 @@
 //! Actual service tasks, Node/SDK and held loopback requests, never a runtime service or provider.
-#![recursion_limit = "256"]
-#[path = "support/ai_commit_proxy.rs"]
-mod commit_proxy;
-#[path = "support/ai_service_endpoint.rs"]
-mod endpoint;
-#[allow(dead_code)]
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
-#[path = "support/ai_service_fixture.rs"]
-mod service_fixture;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
-#[allow(dead_code)]
-#[path = "support/ai_writing_endpoint.rs"]
-mod wire;
+#[allow(unused_imports)]
+use crate::ai_commit_proxy as commit_proxy;
+#[allow(unused_imports)]
+use crate::ai_service_endpoint as endpoint;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
+#[allow(unused_imports)]
+use crate::ai_service_fixture as service_fixture;
+#[allow(unused_imports)]
+use crate::setup;
+#[allow(unused_imports)]
+use crate::wire;
 use linggan_intelligence::{
     ai_foundation::executor::{ExecutorError, service},
     model_secrets::{ModelSecretStore, SyntheticModelSecrets},

@@ -11,10 +11,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-#[path = "../../../crates/evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "../../../crates/intelligence/tests/support/comment_research_fixture.rs"]
-mod research_fixture;
+use crate::comment_research_fixture as research_fixture;
 use linggan_intelligence::comment_study_catalog::refresh_clean_cache;
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use uuid::Uuid;

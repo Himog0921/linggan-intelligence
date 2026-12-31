@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
 
 [lints]
 workspace = true

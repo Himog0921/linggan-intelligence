@@ -1,6 +1,6 @@
 //! Temporary search boundary proof against a disposable PostgreSQL schema; no platform traffic.
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as schema;
 use linggan_contracts::LifecycleState;
 use linggan_evidence::{
     AuthorizationGrant, KeywordDetailAdvance, advance_keyword_archive_detail, count_targets,

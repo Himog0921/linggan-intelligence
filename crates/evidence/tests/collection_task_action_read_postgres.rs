@@ -3,9 +3,8 @@
 //! Fixtures write only inside the disposable proof schema. They do not run admission,
 //! dispatch, a producer or a plugin; these tests prove reads, not collection execution.
 
-#[allow(dead_code)]
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::proof_database;
 use linggan_evidence::{read_manual_observation_primary_domains, read_manual_observation_receipt};

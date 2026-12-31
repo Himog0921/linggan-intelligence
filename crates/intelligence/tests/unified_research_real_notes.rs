@@ -1,11 +1,11 @@
 //! Real retained material, disposable restored database, synthetic loopback provider only.
 //! This proves flow/provenance/versioning. Outputs are explicitly NOT model-quality evidence.
-#[path = "support/research_method_fixture.rs"]
-mod method;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
-#[path = "support/ai_writing_endpoint.rs"]
-mod wire;
+#[allow(unused_imports)]
+use crate::research_method_fixture as method;
+#[allow(unused_imports)]
+use crate::setup;
+#[allow(unused_imports)]
+use crate::wire;
 use linggan_intelligence::{
     ai_foundation::{
         self as ai, TaskKey,

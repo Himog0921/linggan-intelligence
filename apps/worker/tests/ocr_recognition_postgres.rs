@@ -1,15 +1,10 @@
 //! Owned PostgreSQL and loopback Pi proof for the manual three-image OCR path.
-#![recursion_limit = "256"]
-#[path = "support/ocr_audit_endpoint.rs"]
-mod endpoint;
-#[path = "../../../crates/intelligence/tests/support/content_workbench_fixture.rs"]
-mod fixture;
+use crate::content_workbench_fixture as fixture;
+use crate::ocr_audit_endpoint as endpoint;
+use crate::ocr_image_fixture as ocr;
+use crate::setup;
 #[path = "ocr_recognition_postgres/human_review.rs"]
 mod human_review;
-#[path = "support/ocr_image_fixture.rs"]
-mod ocr;
-#[path = "../../../crates/intelligence/tests/support/ai_writing_fixture.rs"]
-mod setup;
 use linggan_intelligence::{
     ai_foundation::{
         TaskKey,

@@ -1,6 +1,6 @@
 //! Actual Submission/Disposition/material proof for the shared incremental root+reply cap.
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 use linggan_contracts::{
     parse_producer_attempt, parse_producer_submission, parse_producer_task_spec,
 };

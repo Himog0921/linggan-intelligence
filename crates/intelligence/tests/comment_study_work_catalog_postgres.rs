@@ -1,8 +1,8 @@
 //! P1 work-directory proofs over isolated synthetic material. No shared DB or model calls.
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 
 use fixture::proof_database;
 use linggan_intelligence::comment_study_catalog::{

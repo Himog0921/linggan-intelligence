@@ -1,9 +1,8 @@
 //! Shared historical supply subscriptions and authorization against real PostgreSQL.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
-#[path = "support/saved_insights_supply.rs"]
-mod saved;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
+#[allow(unused_imports)]
+use crate::saved_insights_supply as saved;
 use dossier::{DOMAIN, fixture};
 use linggan_intelligence::insights::{
     advance,

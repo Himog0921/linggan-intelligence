@@ -72,14 +72,14 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 export LINGGAN_LOCAL_MEDIA_ROOT="$proof_assets/media"
 export OCR_AUDIT_PROOF_OUTPUT="$proof_assets/receipts"
 if [[ "$purge_only" == 1 ]]; then
- cargo_proof -p linggan-worker --test ocr_cleanup_postgres --locked -- --ignored --nocapture
+ cargo_proof -p linggan-worker --test worker --locked -- ocr_cleanup_postgres:: --ignored --nocapture
  exit 0
 fi
 if [[ "$reading_only" == 1 ]]; then
- cargo_proof -p linggan-evidence --test material_reading_postgres --locked -- --ignored --nocapture
+ cargo_proof -p linggan-evidence --test postgres --locked -- material_reading_postgres:: --ignored --nocapture
  exit 0
 fi
-cargo_proof -p linggan-worker --test ocr_recognition_postgres --locked -- --ignored --nocapture
+cargo_proof -p linggan-worker --test worker --locked -- ocr_recognition_postgres:: --ignored --nocapture
 if [[ -n "${OCR_AUDIT_SAVE_DIR:-}" ]];then
  [[ "$OCR_AUDIT_SAVE_DIR" == "${audit_tmp_root}/linggan-ocr-audit-"* ]] || exit 2
  mkdir -p "$OCR_AUDIT_SAVE_DIR"

@@ -1,14 +1,13 @@
-#![recursion_limit = "256"]
 use linggan_intelligence::{
     content_workbench::*, content_workbench_ai as ai, model_secrets::SyntheticModelSecrets,
     pi_adapter::PiAdapter,
 };
 use serde_json::json;
 use uuid::Uuid;
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
-#[path = "support/ai_writing_fixture.rs"]
-mod foundation_fixture;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
+#[allow(unused_imports)]
+use crate::setup as foundation_fixture;
 use foundation_fixture::run_request;
 
 #[path = "content_workbench_ai_postgres/dispatch.rs"]

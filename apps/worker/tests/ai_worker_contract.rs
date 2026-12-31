@@ -1,17 +1,7 @@
 //! Spawn only our dedicated binary with owned PG/HTTP/files. Never launchctl or installed services.
-#![recursion_limit = "256"]
-#[path = "../../../crates/intelligence/tests/support/ai_service_endpoint.rs"]
-mod endpoint;
-#[allow(dead_code)]
-#[path = "../../../crates/intelligence/tests/support/content_workbench_fixture.rs"]
-mod fixture;
-#[path = "../../../crates/intelligence/tests/support/ai_service_fixture.rs"]
-mod service_fixture;
-#[path = "../../../crates/intelligence/tests/support/ai_writing_fixture.rs"]
-mod setup;
-#[allow(dead_code)]
-#[path = "../../../crates/intelligence/tests/support/ai_writing_endpoint.rs"]
-mod wire;
+use crate::ai_service_endpoint as endpoint;
+use crate::ai_service_fixture as service_fixture;
+use crate::content_workbench_fixture as fixture;
 use serde_json::Value;
 use std::os::unix::process::CommandExt;
 use std::{

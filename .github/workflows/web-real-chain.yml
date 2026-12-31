@@ -56,7 +56,7 @@ jobs:
           C0_PREVIEW_PROOF_DIR: ${{ runner.temp }}/web-app-proof/c0-offline
         run: |
           npm --prefix apps/web run build
-          cargo test -p linggan-intelligence --test note_interpretation_offline --locked
+          cargo test -p linggan-intelligence --test unit --locked -- note_interpretation_offline::
           cargo test -p linggan-api --bins --locked -- local_web::offline_preview_tests
           export C0_PREVIEW_NODE="$(command -v node)"
           cargo test -p linggan-api --bins --locked offline_preview_browser_main_path -- --ignored --nocapture

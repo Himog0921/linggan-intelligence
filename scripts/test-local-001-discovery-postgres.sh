@@ -70,33 +70,33 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export SCOPE_001_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
-cargo test -p linggan-evidence --test session_timezone_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test observation_record_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test local_discovery_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test local_producer_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test content_reobservation_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test material_projection_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test reply_requalification_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test domain_unification_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test domain_unification_cleanup_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test keyword_archive_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test queue_position_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test material_social_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test material_media_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test media_processing_concurrency_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test media_processor_requeue_postgres --locked -- --ignored
+cargo test -p linggan-evidence --test postgres --locked -- session_timezone_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- observation_record_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- local_discovery_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- local_producer_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- content_reobservation_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- material_projection_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- reply_requalification_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- domain_unification_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- domain_unification_cleanup_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- keyword_archive_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- queue_position_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- material_social_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- material_media_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- media_processing_concurrency_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- media_processor_requeue_postgres:: --ignored
 # 真实 ffmpeg/ffprobe 与 media worker 二进制：无音轨／空音轨的 audio_extract 以观察结论收尾。
-cargo test -p linggan-worker --test audio_extract_absent_audio_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test creator_lifecycle_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test target_inspector_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test observation_target_dossier_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test collection_control_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test monitor_rule_slots_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test collection_control_runtime_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test collection_dispatch_sequence_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test runtime_readiness_postgres --locked -- --ignored
-cargo test -p linggan-evidence --test scheduler_tick_postgres --locked -- --ignored
-cargo test -p linggan-intelligence --test topic_workspace_postgres --locked -- --ignored
+cargo test -p linggan-worker --test worker --locked -- audio_extract_absent_audio_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- creator_lifecycle_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- target_inspector_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- observation_target_dossier_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- collection_control_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- monitor_rule_slots_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- collection_control_runtime_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- collection_dispatch_sequence_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- runtime_readiness_postgres:: --ignored
+cargo test -p linggan-evidence --test postgres --locked -- scheduler_tick_postgres:: --ignored
+cargo test -p linggan-intelligence --test postgres --locked -- topic_workspace_postgres:: --ignored
 # Browser proofs use their dedicated harnesses, which explicitly provide Playwright and
 # synthetic browser fixtures. Collection's populated proof runs via
 # COLLECTION_RUN_BROWSER_PROOF=1 scripts/test-collection-single-run-postgres.sh.
@@ -112,6 +112,6 @@ cargo test -p linggan-api --bin linggan-api --locked -- --ignored --skip browser
 # pass must not invoke those browser proofs without their dedicated guards and fixtures.
 # worker 的启动/退出语义分两层：不需要数据库的那两条（缺地址必须失败、连不上不许装成空闲）
 # 默认就跑；第三条要一个没有迁移台账的真实库，跟着 `--ignored` 走。
-cargo test -p linggan-worker --test startup_contract --locked
-cargo test -p linggan-worker --test startup_contract --locked -- --ignored
+cargo test -p linggan-worker --test worker --locked -- startup_contract::
+cargo test -p linggan-worker --test worker --locked -- startup_contract:: --ignored
 echo "LOCAL-001 discovery PostgreSQL proof passed"

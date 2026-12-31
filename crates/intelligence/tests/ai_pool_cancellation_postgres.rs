@@ -1,6 +1,6 @@
 //! Cancellation at the actual PG BEGIN reply boundary, using only the owned AI proof runner.
-#[path = "support/ai_begin_proxy.rs"]
-mod ai_begin_proxy;
+#[allow(unused_imports)]
+use crate::ai_begin_proxy;
 
 use linggan_storage_postgres::Database;
 use sqlx::Connection;

@@ -1,6 +1,6 @@
 //! Disposable, synthetic proof; no providers, production tables, or source text fixtures.
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema_fixture;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema_fixture;
 use linggan_intelligence::{
     TopicMaterialMemberImport, TopicMaterialRole, TopicWorkspaceImport, import_topic_workspace,
     topic_map::*,

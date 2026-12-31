@@ -3,8 +3,7 @@ use crate::ops_content_lens::{AnalysisInput, CountSource, SourcedCount, metric_d
 use linggan_storage_postgres::testing::isolated_proof_schema;
 use serde_json::json;
 
-#[path = "../../../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod fixture;
+use linggan_test_support::schema as fixture;
 
 pub(crate) fn synthetic_taxonomy() -> Value {
     fn entries(keys: &[&str]) -> Vec<Value> {

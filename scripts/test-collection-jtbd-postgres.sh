@@ -48,5 +48,5 @@ proof_port="$(docker port "$proof_container" 5432/tcp | sed -n 's/^127\.0\.0\.1:
 docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 proof_database_created=1
 export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
-cargo test -p linggan-evidence --test collection_task_action_read_postgres --locked -- --ignored --test-threads=1
+cargo test -p linggan-evidence --test postgres --locked -- collection_task_action_read_postgres:: --ignored --test-threads=1
 echo "focused collection JTBD read PostgreSQL proof passed"

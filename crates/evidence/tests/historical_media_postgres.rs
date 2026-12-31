@@ -1,6 +1,6 @@
 //! Legacy motion text is prepared from immutable local results, never by replaying a worker.
-#[path = "support/standard_dossier_fixture.rs"]
-mod support;
+#[allow(unused_imports)]
+use crate::standard_dossier_fixture as support;
 use linggan_evidence::{
     dossier_input as input, material_reading as reading, research_dossier as dossier, *,
 };

@@ -72,7 +72,7 @@ proof_database_created=1
 docker exec "$proof_container" psql -X -v ON_ERROR_STOP=1 -U "$proof_user" -d "$proof_database" -c "CREATE EXTENSION pg_stat_statements" >/dev/null
 export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 for suite in corpus_performance_postgres material_projection_postgres material_social_postgres material_media_postgres domain_unification_postgres creator_discovery_postgres; do
-  cargo test -p linggan-evidence --test "$suite" --locked -- --ignored --nocapture
+  cargo test -p linggan-evidence --test postgres --locked -- "${suite}::" --ignored --nocapture
 done
 for filter in material_projection_tests material_cursor_tests material_media_delivery_tests material_replica_fallback_tests; do
   cargo test -p linggan-api --bin linggan-api "$filter" --locked -- --ignored --nocapture

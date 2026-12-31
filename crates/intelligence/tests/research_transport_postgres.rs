@@ -1,10 +1,10 @@
 //! Actual SDK request succeeds, then the child reply is lost. No shared data/provider.
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
-#[path = "support/ai_writing_fixture.rs"]
-mod setup;
-#[path = "support/ai_writing_endpoint.rs"]
-mod wire;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
+#[allow(unused_imports)]
+use crate::setup;
+#[allow(unused_imports)]
+use crate::wire;
 use linggan_intelligence::{
     ai_foundation::{
         self as ai, TaskKey,

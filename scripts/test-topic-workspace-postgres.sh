@@ -52,6 +52,6 @@ proof_port="$(docker port "$proof_container" 5432/tcp | sed -n 's/^127\.0\.0\.1:
 [[ "$proof_port" =~ ^[0-9]+$ ]] || { echo "isolated proof PostgreSQL did not expose a safe port" >&2; exit 1; }
 export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 
-cargo test -p linggan-intelligence --test topic_workspace_postgres --locked -- --ignored
+cargo test -p linggan-intelligence --test postgres --locked -- topic_workspace_postgres:: --ignored
 cargo test -p linggan-api --bin linggan-api --locked topic_import_and_read_compose_exact_work_resources_without_copying_them -- --ignored
 echo "Topic Workspace PostgreSQL proof passed"

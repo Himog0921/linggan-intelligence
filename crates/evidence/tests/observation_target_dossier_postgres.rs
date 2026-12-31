@@ -1,6 +1,5 @@
-#[allow(dead_code)]
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::proof_database;
 use linggan_contracts::{

@@ -51,7 +51,7 @@ export LINGGAN_COLLECTION_UPGRADE_PHASE=governance
 export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 # Attempt every selected target, preserving failure so later proofs are not hidden.
 proof_exit=0
-cargo_proof -p linggan-intelligence --test topic_map_postgres --test topic_research_executor_postgres --test topic_map_search_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
+cargo_proof -p linggan-intelligence --test postgres --locked --no-fail-fast -- topic_map_postgres:: topic_research_executor_postgres:: topic_map_search_postgres:: --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::parent_chain_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_core::acceptance::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
@@ -60,8 +60,8 @@ cargo_proof -p linggan-intelligence --lib topic_map::directions::tests:: --locke
 cargo_proof -p linggan-intelligence --lib topic_map::direction_history::manual::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib ai_foundation::executor::queue::research_retirement_tests::legacy_research_queue_closes_every_old_input_and_leaves_insights_claimable --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib ai_foundation::content_understanding::topic_tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
-cargo test -p linggan-evidence --test topic_map_comment_budget_postgres --test material_projection_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
-cargo test -p linggan-evidence --test creator_lifecycle_postgres --locked lifecycle_and_work_resource_share_one_field_wise_current_owner -- --ignored --test-threads=1 || proof_exit=$?
+cargo test -p linggan-evidence --test postgres --locked --no-fail-fast -- topic_map_comment_budget_postgres:: material_projection_postgres:: --ignored --test-threads=1 || proof_exit=$?
+cargo test -p linggan-evidence --test postgres --locked -- creator_lifecycle_postgres::lifecycle_and_work_resource_share_one_field_wise_current_owner --ignored --test-threads=1 || proof_exit=$?
 cargo test -p linggan-api --locked --no-fail-fast topic_map -- --ignored --test-threads=1 || proof_exit=$?
 if [[ "$proof_exit" -ne 0 ]]; then
   echo "Topic Map proof failed; all selected targets were attempted" >&2

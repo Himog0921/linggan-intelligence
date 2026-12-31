@@ -1,10 +1,9 @@
 //! Direct A fragments through the existing P13 writer on disposable PostgreSQL.
 //! Only synthetic accepted packages and retained receipts are seeded.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
-#[path = "support/saved_insights_supply.rs"]
-mod saved;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
+#[allow(unused_imports)]
+use crate::saved_insights_supply as saved;
 #[path = "insights_direct_research_append_postgres/setup.rs"]
 mod setup;
 
