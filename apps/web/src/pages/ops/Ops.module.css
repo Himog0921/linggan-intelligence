@@ -697,7 +697,7 @@
     border-left: 0;
     padding-left: 0;
   }
-  
+
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1194,8 +1194,7 @@
   .ops-hero {
     grid-template-columns: minmax(0, 1fr);
   }
-  
-  
+
 }
 
 /* OPS-OVERVIEW-V2-442: quiet industrial analytics, React-only */

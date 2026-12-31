@@ -53,6 +53,8 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 if [[ "${COLLECTION_RUN_CORE_PROOF:-1}" == "1" ]]; then
+  SCOPE_001_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL" \
+    cargo test -p linggan-evidence --test session_timezone_postgres --test observation_record_postgres --locked -- --ignored --test-threads=1
   cargo test -p linggan-evidence --test collection_single_run_postgres --locked -- --ignored --test-threads=1
   if [[ "${COLLECTION_RUN_REGRESSION_PROOF:-0}" != "1" ]]; then
     cargo test -p linggan-evidence --test collection_dispatch_sequence_postgres --locked \

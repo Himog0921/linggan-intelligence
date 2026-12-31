@@ -1,5 +1,5 @@
 {
-  "fingerprint": "7a444f34d0ce6e9e52a7fd834af15b578f93171f39493056572ee752571513c1",
+  "fingerprint": "b8f0093afcc1cf57c6b2e9b159ca0348b202a776bdda4967dea0ce96113814d3",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -391,7 +391,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "4518569d086cd5b2d539216a67c2eb98792a9f0b2a37f43101bc75da73667118"
+      "sha256": "195fb0c7256bfdbbd499ce5126436dda02c72284f7c420fc9e6c5785cb2e4560"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -479,7 +479,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "c35cc8dcafaccf3172f29af7042f42116d1d08c15624953845aab5a1132f3ddd"
+      "sha256": "4bc69101449418b152d5c25799a7c99f1ace720a6fc1b1dff73c306c1bea9235"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",

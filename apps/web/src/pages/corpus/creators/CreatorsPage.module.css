@@ -893,7 +893,7 @@
   .queryActions { flex:1; }
   .viewBar { flex-direction:row; align-items:center; gap:var(--lgi-space-3); }
   .quick { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; }
-  
+
 }
 @container (min-width:600px) {
   .table :is(th,td):last-child { position:sticky; right:0; z-index:var(--lgi-z-stage); }
@@ -905,8 +905,7 @@
   .queryActions { gap:var(--lgi-space-2); }
   .queryActions > span { flex:1; min-width:0; }
   .queryActions > :last-child { margin-left:0; }
-  
-  
+
   .viewBar { gap:var(--lgi-space-2); }
   .resultBar { align-items:flex-start; }
   .scopeTools { gap:var(--lgi-space-2); }

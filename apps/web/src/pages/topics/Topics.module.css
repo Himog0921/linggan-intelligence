@@ -1429,7 +1429,7 @@ body.topic-map-page {
 }
 
 @media (max-width: 1100px) {
-  
+
   :global(#topic-map-root) .lgi-tm-judgment-grid {
     grid-template-columns: minmax(0, 1fr) calc(var(--lgi-space-24) * 2);
     gap: var(--lgi-space-5);
@@ -1437,7 +1437,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-compare-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  
+
 }
 @media (max-width: 980px) {
   :global(#topic-map-root) .lgi-tm-judgment-grid {
@@ -1457,9 +1457,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-criteria {
     grid-template-columns: minmax(0, 1fr);
   }
-  
-  
-  
+
   :global(#topic-map-root) .lgi-tm-dialog-body > .lgi-tm-object-head h3 {
     font-size: calc(var(--lgi-text-section) + var(--lgi-space-1));
   }
@@ -1536,7 +1534,6 @@ body.topic-map-page {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  
   :global(#topic-map-root) .lgi-tm-main {
     grid-column: 1 / -1;
   }
@@ -1588,8 +1585,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-dialog-body {
     padding: var(--lgi-space-4);
   }
-  
-  
+
 }
 @media (prefers-reduced-motion: reduce) {
   :global(#topic-map-root) * {
@@ -2193,8 +2189,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-summary-heading > .lgi-tm-row {
     flex-wrap: wrap;
   }
-  
-  
+
   :global(#topic-map-root)
     .lgi-tm-workspace-content
     > .lgi-tm-section-head
@@ -2217,7 +2212,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-view-toolbar .lgi-tm-work-tabs {
     gap: var(--lgi-space-3);
   }
-  
+
 }
 @media (max-width: 1000px) {
   :global(#topic-map-root) .lgi-tm-workbench {
@@ -2304,7 +2299,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-summary-heading > .lgi-tm-row {
     flex-shrink: 1;
   }
-  
+
   :global(#topic-map-root) .lgi-tm-view-toolbar {
     flex-wrap: wrap;
     position: static;
@@ -2348,7 +2343,7 @@ body.topic-map-page {
   :global(#topic-map-root) .lgi-tm-material-meta {
     gap: var(--lgi-space-1) var(--lgi-space-2);
   }
-  
+
   :global(#topic-map-root) .lgi-tm-scene-grid {
     grid-template-columns: minmax(0, 1fr);
   }
