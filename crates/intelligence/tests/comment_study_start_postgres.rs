@@ -1,9 +1,8 @@
 //! Current canonical source qualification; no legacy execution scaffolding.
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier_fixture;
-use dossier_fixture::fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier_fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 use research_fixture::{comment_with_author, reply_with_author};
 use uuid::Uuid;
 fn domain() -> Uuid {

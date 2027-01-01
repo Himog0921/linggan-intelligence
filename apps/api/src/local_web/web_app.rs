@@ -9,7 +9,7 @@
 use super::comment_study::local_comment_study_guard;
 use axum::{
     Router,
-    extract::{Path, State},
+    extract::State,
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware,
     response::{Html, IntoResponse, Redirect, Response},
@@ -44,9 +44,6 @@ const REACT_PAGES: &[&str] = &[
     "/ops/accounts",
     "/ops/daily",
     "/ops/io",
-    "/topics",
-    "/topics/offline-review",
-    "/topics/{canonical_key}",
 ];
 
 /// Pages that contain organisation data must be checked by the server before the React entry is
@@ -116,11 +113,7 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
         {
             continue;
         }
-        pages = if *page == "/topics/{canonical_key}" {
-            pages.route(page, get(topic_workspace_entry))
-        } else {
-            pages.route(page, get(entry))
-        };
+        pages = pages.route(page, get(entry));
     }
     pages
         .layer(middleware::from_fn(local_comment_study_guard))
@@ -225,28 +218,6 @@ async fn public_auth_entry(State(config): State<WebAppConfig>) -> Response {
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'"
     ));
     response
-}
-
-// Keep the previous Workspace key boundary before handing the route to React.
-async fn topic_workspace_entry(
-    State(config): State<WebAppConfig>,
-    Path(canonical_key): Path<String>,
-) -> Response {
-    if !safe_topic_key(&canonical_key) {
-        return (StatusCode::BAD_REQUEST, "invalid Topic key").into_response();
-    }
-    entry(State(config)).await
-}
-
-fn safe_topic_key(value: &str) -> bool {
-    (2..=96).contains(&value.len())
-        && value.starts_with(|character: char| character.is_ascii_lowercase())
-        && value.chars().all(|character| {
-            character.is_ascii_lowercase()
-                || character.is_ascii_digit()
-                || character == '-'
-                || character == '_'
-        })
 }
 
 /// 基础设施故障的纯文本说明，不是业务页面。

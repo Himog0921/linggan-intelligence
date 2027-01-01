@@ -4,10 +4,10 @@
 //! 条派发通道内**比较：immediate 与 scheduled、batch 各有各的队列、各自独立出队，
 //! 「在 batch 里排第 1」与「在 immediate 里排第 51」之间没有先后关系。
 
-#[path = "support/domain_fixture.rs"]
-mod domain;
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::domain_fixture as domain;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use domain::ADHD_DOMAIN;
 use fixture::proof_database;

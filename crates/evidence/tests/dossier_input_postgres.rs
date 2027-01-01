@@ -3,8 +3,8 @@ use linggan_evidence::{dossier_input as input, research_dossier as dossier};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use uuid::Uuid;
-#[path = "support/research_dossier_fixture.rs"]
-mod support;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as support;
 use support::{DOMAIN, fixture};
 
 async fn seed(db: &Database, id: &str, body: &str) -> Uuid {

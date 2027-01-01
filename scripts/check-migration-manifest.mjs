@@ -9,8 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const FIXTURE_PATHS = [
-  'apps/api/src/local_web/full_schema_fixture.rs',
-  'crates/evidence/tests/support/material_fixture.rs',
+  'crates/linggan-test-support/src/schema.rs',
 ];
 
 const PROD_CALL_RE = /^\s*apply_migration_once\s+"([^"]+)"\s+"\$project_root\/database\/migrations\/([^"]+)\.sql"\s*$/gm;
@@ -437,10 +436,10 @@ export function checkMigrationManifest(root, options = {}) {
   }
 
   // 5. Preserve standalone 0254 browser pairing test isolation (must not be embedded in full_schema_fixture).
-  const apiFixture = manifest.fixtures['apps/api/src/local_web/full_schema_fixture.rs'];
+  const apiFixture = manifest.fixtures['crates/linggan-test-support/src/schema.rs'];
   if (apiFixture?.embedded?.includes('0254_public_browser_pairing')) {
     errors.push(
-      'apps/api/src/local_web/full_schema_fixture.rs: 0254_public_browser_pairing must remain standalone for browser_station pairing proof',
+      'crates/linggan-test-support/src/schema.rs: 0254_public_browser_pairing must remain standalone for browser_station pairing proof',
     );
   }
 

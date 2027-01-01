@@ -1,6 +1,6 @@
 //! Canonical current reading, edit-only CAS, source guards and human priority.
-#[path = "support/research_dossier_fixture.rs"]
-mod support;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as support;
 use linggan_evidence::{material_reading::*, *};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
@@ -312,8 +312,8 @@ async fn changed_bytes_can_be_transcribed_without_new_machine_reading_and_confli
     );
 }
 
-#[path = "support/standard_dossier_fixture.rs"]
-mod online_note_fixture;
+#[allow(unused_imports)]
+use crate::standard_dossier_fixture as online_note_fixture;
 
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL only"]

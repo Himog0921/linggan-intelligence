@@ -1,7 +1,6 @@
 //! Accepted synthetic capture observations read through the production research projection.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::fixture;
 
 use linggan_intelligence::{
     insights::{

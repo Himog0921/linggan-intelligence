@@ -8,7 +8,7 @@ pub mod automation;
 mod context;
 mod contract;
 #[cfg(test)]
-#[path = "../topic_map_research/tests/saved_source_fixture.rs"]
+#[path = "../../tests/support/saved_source_fixture.rs"]
 pub(crate) mod comment_fixture;
 mod plan;
 pub(super) mod read;
@@ -29,7 +29,6 @@ pub use contract::{
 pub use plan::{UNIT_MAX_TARGETS, capacity};
 pub use read::{read_latest, read_problem, read_problems};
 pub use run::{read_run, read_runs};
-pub(crate) use target::qualify_saved_source_in;
 pub use target::{
     CurrentSource, ParentContext, Target, current_source_in, read_in as read_target_in,
 };

@@ -6,8 +6,6 @@ use uuid::Uuid;
 
 #[path = "../../../../crates/intelligence/tests/support/content_workbench_fixture.rs"]
 mod fixture;
-#[path = "../../../../crates/intelligence/tests/support/legacy_workbench_fixture.rs"]
-mod old_fixture;
 #[path = "content_workbench_private_review.rs"]
 mod private_review;
 
@@ -134,20 +132,18 @@ async fn content_workbench_real_chain_browser_proof() {
             .unwrap(),
         0
     );
-    // Seed an explicit old-reference chain, recover only inside this owned proof DB.
-    let (legacy_work, _) = old_fixture::legacy(&db, fixture::cited_doc(&db).await, 1).await;
-    let legacy_preview =
-        linggan_intelligence::content_workbench::recovery::preview(&db, legacy_work)
-            .await
-            .unwrap();
-    let legacy_saved = linggan_intelligence::content_workbench::recovery::apply(
+    // Seed an existing historical work in this owned proof DB.
+    let legacy_saved = linggan_intelligence::content_workbench::create_work(
         &db,
-        &legacy_preview,
-        &legacy_preview.sha256().unwrap(),
-        Uuid::new_v4(),
+        &linggan_intelligence::content_workbench::CreateRequest {
+            request_id: Uuid::new_v4(),
+            domain_ref: fixture::dossier::DOMAIN,
+            document: fixture::cited_doc(&db).await,
+        },
     )
     .await
     .unwrap();
+    let legacy_work = legacy_saved.work_id;
     let login_password = "synthetic-workbench-browser-password";
     let password_hash = Argon2::default()
         .hash_password(

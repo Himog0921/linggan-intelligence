@@ -1,6 +1,6 @@
 import { originQuery, type PlanOrigin } from './planOrigin';
-import { ApiError, requestJson, requestBinaryJson } from '../../shared/api';
-import { parseTitleStatus, parseMaterialDocument, parseMaterialCollection, type MaterialSelection, type MaterialKind, object, parseAiStatus, parseAnchor, parseAsset, parseContext, parseEnvelope, parseExportRecord, parseFrozen, parseHistory, parsePreview, parseReadiness, parseRevision, parseSaveReceipt, parseSourceList, parseWorkList, parseIdeaBoxList, parseOpenedIdeaDrafts, parseDeskCardPosition, parseDeskCardPositions, parseDeskPosition, parseDeskPositions, uuid, WorkbenchContractError, type Citation, type UseTarget, type WorkDocument, type WritingAction, type WritingSelection } from './workbenchModel';
+import { ApiError, requestJson } from '../../shared/api';
+import { parseMaterialCollection, type MaterialSelection, object, parseEnvelope, parseHistory, parseRevision, parseSaveReceipt, parseWorkList, parseIdeaBoxList, uuid, WorkbenchContractError, type UseTarget, type WorkDocument } from './workbenchModel';
 import { listAccounts as listCreationAccounts } from './assets/assetsApi';
 import type { Identity } from './assets/assetsModel';
 const base = '/ops/api/creation';
@@ -15,24 +15,6 @@ export async function listWorks(domain: string, signal?: AbortSignal) {
 }
 export async function listIdeaBoxes(domain: string, signal?: AbortSignal) {
   return parseIdeaBoxList(await requestJson(`${base}/idea-boxes?domainRef=${encodeURIComponent(domain)}`, { signal })).items;
-}
-/** One draft for each account that has none under the idea, all or none. The same `requestId` sent again finds the drafts it made. */
-export async function openIdeaDrafts(idea: string, body: { requestId: string; accountRefs: string[] }) {
-  const opened = parseOpenedIdeaDrafts(await post(`${base}/idea-boxes/${uuid(idea)}/drafts`, body));
-  if (opened.requestId !== body.requestId || opened.ideaRef !== idea) throw new WorkbenchContractError();
-  return opened;
-}
-export async function deskPositions(domain: string, signal?: AbortSignal) {
-  return parseDeskPositions(await requestJson(`${base}/desk/positions?domainRef=${encodeURIComponent(domain)}`, { signal })).items;
-}
-export async function saveDeskPosition(body: { domainRef: string; workId: string; x: number; y: number; width: number | null; height: number | null }) {
-  return parseDeskPosition(await post(`${base}/desk/positions`, body));
-}
-export async function deskCardPositions(domain: string, signal?: AbortSignal) {
-  return parseDeskCardPositions(await requestJson(`${base}/desk/card-positions?domainRef=${encodeURIComponent(domain)}`, { signal })).items;
-}
-export async function saveDeskCardPosition(body: { domainRef: string; workId: string; blockId: string; x: number; y: number }) {
-  return parseDeskCardPosition(await post(`${base}/desk/card-positions`, body));
 }
 export async function readWork(id: string, signal?: AbortSignal) {
   const value = parseEnvelope(await requestJson(`${base}/works/${uuid(id)}`, {
@@ -96,214 +78,8 @@ export async function readRevision(id: string, revision: string, signal?: AbortS
 export async function history(id: string) {
   return parseHistory(await requestJson(`${base}/works/${uuid(id)}/revisions`)).items;
 }
-export async function materialFromCitation(domainRef: string, citation: Citation, signal?: AbortSignal) {
-  const sourceKind = ['ocr', 'transcript', 'frame_text'].includes(citation.sourceKind) ? 'note' : citation.sourceKind;
-  const sourceRef = sourceKind === 'note' ? citation.workRef : citation.sourceRef;
-  if (!sourceRef) throw new WorkbenchContractError();
-  const params = new URLSearchParams({domainRef, sourceKind, sourceRef, asOf: citation.asOf, blockRef: citation.blockRef, sourceVersion: citation.sourceVersion, citationSourceRef: citation.sourceRef, field: citation.field});
-  if (citation.workRef) params.set('workRef', citation.workRef);
-  const document = parseMaterialDocument(await requestJson(`${base}/sources/document?${params}`, {signal}));
-  if (document.sourceRef !== sourceRef || document.sourceKind !== sourceKind) throw new WorkbenchContractError();
-  return document;
-}
-export async function prepareMaterials(body: {
-  domainRef: string; title: string; angle: string; topicRef?: string | null; terms?: string[]; outline?: string[];
-}, signal?: AbortSignal) {
-  return parseMaterialCollection(await requestJson(`${base}/sources/prepare`, {method: 'POST', body, signal}));
-}
-export async function searchMaterials(query: {domainRef: string; query: string; kind?: MaterialKind; cursor?: number}, signal?: AbortSignal) {
-  const params = new URLSearchParams({domainRef: query.domainRef, query: query.query});
-  if (query.cursor !== undefined) params.set('cursor', String(query.cursor));
-  if (query.kind !== undefined) params.set('kind', query.kind);
-  return parseMaterialCollection(await requestJson(`${base}/sources/documents?${params}`, {signal}));
-}
 export async function resolveMaterials(body: {domainRef: string; selections: MaterialSelection[]; terms?: string[]}, signal?: AbortSignal) {
   return parseMaterialCollection(await requestJson(`${base}/sources/resolve`, {method: 'POST', body, signal}));
-}
-export async function sources(query: {
-  domainRef: string;
-  kind?: string;
-  query: string;
-  cursor?: number;
-}, signal?: AbortSignal) {
-  const params = new URLSearchParams({
-    domainRef: query.domainRef,
-    query: query.query
-  });
-  if (query.kind) params.set('kind', query.kind);
-  if (query.cursor !== undefined) params.set('cursor', String(query.cursor));
-  return parseSourceList(await requestJson(`${base}/sources?${params}`, {
-    signal
-  }));
-}
-export async function source(domain: string, item: {
-  asOf: string;
-  sourceVersion: string;
-  blockRef: string;
-  sourceKind: string;
-  sourceRef: string;
-  workRef: string | null;
-  field: string;
-}, signal?: AbortSignal) {
-  const q = new URLSearchParams({
-    domainRef: domain,
-    field: item.field,
-    blockRef: item.blockRef,
-    sourceVersion: item.sourceVersion,
-    asOf: item.asOf
-  });
-  if (item.workRef) q.set('workRef', item.workRef);
-  const result = parseContext(await requestJson(`${base}/sources/${item.sourceKind}/${uuid(item.sourceRef)}?${q}`, { signal }));
-  if (result.item.blockRef !== item.blockRef || result.item.asOf !== item.asOf || result.item.sourceVersion !== item.sourceVersion || result.item.sourceRef !== item.sourceRef || result.item.field !== item.field || result.item.workRef !== item.workRef) throw new WorkbenchContractError();
-  return result;
-}
-export async function anchor(body: {
-  asOf: string;
-  blockRef: string;
-  domainRef: string;
-  sourceKind: string;
-  sourceRef: string;
-  workRef: string | null;
-  field: string;
-  sourceVersion: string;
-  start: number;
-  end: number;
-}) {
-  const result = parseAnchor(await post(`${base}/sources/validate`, body));
-  if (result.citation.blockRef !== body.blockRef || result.citation.asOf !== body.asOf || result.citation.sourceVersion !== body.sourceVersion || result.citation.sourceRef !== body.sourceRef || result.citation.field !== body.field || result.citation.start !== body.start || result.citation.end !== body.end) throw new WorkbenchContractError();
-  return result;
-}
-export async function qualifyCitation(domainRef: string, citation: Citation) {
-  const { asOf, blockRef, sourceKind, sourceRef, workRef, field, sourceVersion, start, end } = citation;
-  const result = await anchor({ asOf, blockRef, sourceKind, sourceRef, workRef, field, sourceVersion, start, end, domainRef });
-  return result.textHash === citation.textHash && JSON.stringify(result.citation.location) === JSON.stringify(citation.location);
-}
-export async function uploadAsset(id: string, file: File, requestId: string) {
-  const record = parseAsset(await requestBinaryJson(`${base}/works/${uuid(id)}/assets`, file, {
-    method: 'POST',
-    contentType: file.type,
-    requestId
-  }));
-  if (record.workId !== id) throw new WorkbenchContractError();
-  return record;
-}
-export async function freeze(id: string, body: {
-  requestId: string;
-  expectedRevision: string;
-  rendererVersion: string;
-  fontVersion: string;
-}) {
-  const result = parseFrozen(await post(`${base}/works/${uuid(id)}/exports`, body));
-  if (result.export.workId !== id || result.revision.id !== body.expectedRevision || result.export.revisionId !== body.expectedRevision) throw new WorkbenchContractError();
-  return result;
-}
-export async function upload(id: string, pageId: string, blob: Blob) {
-  const record = parseExportRecord(await requestBinaryJson(`${base}/exports/${uuid(id)}/pages/${uuid(pageId)}`, blob, {
-    method: 'PUT',
-    contentType: 'image/png'
-  }));
-  if (record.id !== id || !record.pages.some(p => p.pageId === pageId)) throw new WorkbenchContractError();
-  return record;
-}
-export async function finalize(id: string, body: {
-  requestId: string;
-}) {
-  const record = parseExportRecord(await post(`${base}/exports/${uuid(id)}/finalize`, body));
-  if (record.id !== id) throw new WorkbenchContractError();
-  return record;
-}
-export async function retry(id: string, body: {
-  requestId: string;
-}) {
-  const result = parseFrozen(await post(`${base}/exports/${uuid(id)}/retry`, body));
-  if (result.export.id !== id || result.export.revisionId !== result.revision.id) throw new WorkbenchContractError();
-  return result;
-}
-export async function fail(id: string, body: {
-  requestId: string;
-  code: string;
-}) {
-  const record = parseExportRecord(await post(`${base}/exports/${uuid(id)}/fail`, body));
-  if (record.id !== id) throw new WorkbenchContractError();
-  return record;
-}
-export async function readiness(signal?: AbortSignal) {
-  return parseReadiness(await requestJson(`${base}/ai/readiness`, {
-    signal
-  }));
-}
-export async function titleReadiness(signal?: AbortSignal) {
-  return parseReadiness(await requestJson(`${base}/ai/title-readiness`, {signal}));
-}
-export async function titlePreview(body: {previewRef:string; workRef:string; expectedRevision:string; configRef:string}) {
-  const raw = object(await post(`${base}/ai/preview`, {...body, action:'title_ideas', citations:[], paragraphIds:[], selection:null, instruction:''}));
-  if (raw.action !== 'title_ideas' || typeof raw.outboundSystem !== 'string') throw new WorkbenchContractError();
-  return parsePreview({...raw, action:'draft'});
-}
-export async function titleExecute(body: {requestId:string; previewRef:string; expectedRevision:string; confirmedInputHash:string; budgetTokens:number; confirmed:boolean}) {
-  const result = parseTitleStatus(await post(`${base}/ai/requests`, body));
-  if (result.requestId !== body.requestId) throw new WorkbenchContractError();
-  return result;
-}
-export async function titleStatus(id: string) {
-  const result = parseTitleStatus(await requestJson(`${base}/ai/requests/${uuid(id)}`));
-  if (result.requestId !== id) throw new WorkbenchContractError();
-  return result;
-}
-export async function cancelTitle(id: string) {
-  const result = parseTitleStatus(await post(`${base}/ai/requests/${uuid(id)}/cancel`, {}));
-  if (result.requestId !== id) throw new WorkbenchContractError();
-  return result;
-}
-export async function adoptTitle(id: string, body: {requestId:string; expectedRevision:string; kind:'cover'|'note'; index:number}) {
-  return receipt(await post(`${base}/ai/requests/${uuid(id)}/adopt-title`, body), body.requestId);
-}
-export async function preview(body: {
-  draftContextExcerptIds?: string[];
-  previewRef: string;
-  workRef: string;
-  expectedRevision: string;
-  action: WritingAction;
-  configRef: string;
-  citations: Citation[];
-  paragraphIds: string[];
-  selection: WritingSelection | null;
-  instruction: string;
-}) {
-  return parsePreview(await post(`${base}/ai/preview`, body));
-}
-export async function execute(body: {
-  requestId: string;
-  previewRef: string;
-  expectedRevision: string;
-  confirmedInputHash: string;
-  budgetTokens: number;
-  confirmed: boolean;
-}) {
-  const r = parseAiStatus(await post(`${base}/ai/requests`, body));
-  if (r.requestId !== body.requestId) throw new WorkbenchContractError();
-  return r;
-}
-export async function aiStatus(id: string, signal?: AbortSignal) {
-  const r = parseAiStatus(await requestJson(`${base}/ai/requests/${uuid(id)}`, {
-    signal
-  }));
-  if (r.requestId !== id) throw new WorkbenchContractError();
-  return r;
-}
-export async function cancel(id: string) {
-  return parseAiStatus(await post(`${base}/ai/requests/${uuid(id)}/cancel`, {}));
-}
-export async function adopt(id: string, body: {
-  requestId: string;
-  expectedRevision: string;
-  paragraphIndices: number[] | null;
-  rewriteText?: string;
-  draftEdits?: { index: number; text: string }[];
-  pageIndices: number[] | null;
-  adoptTitle: boolean;
-}) {
-  return receipt(await post(`${base}/ai/requests/${uuid(id)}/adopt`, body), body.requestId);
 }
 export interface DomainOption {
   domainRef: string;
@@ -423,7 +199,7 @@ export function errorText(error: unknown): string {
 export async function requestReceipt(requestId: string): Promise<unknown | null> {
   try {
     const r = object(await requestJson(`${base}/requests/${uuid(requestId)}`));
-    if (r.requestId !== requestId || !['work', 'asset', 'export'].includes(String(r.kind)) || !('receipt' in r) || Object.keys(r).some(k => !['requestId', 'kind', 'receipt'].includes(k))) throw new WorkbenchContractError();
+    if (r.requestId !== requestId || r.kind !== 'work' || !('receipt' in r) || Object.keys(r).some(k => !['requestId', 'kind', 'receipt'].includes(k))) throw new WorkbenchContractError();
     return r.receipt;
   } catch (e) {
     if (e instanceof ApiError && e.failure.kind === 'http' && e.failure.status === 404) return null;
@@ -433,13 +209,4 @@ export async function requestReceipt(requestId: string): Promise<unknown | null>
 export async function lookupWorkRequest(requestId: string, workId?: string) {
   const value = await requestReceipt(requestId);
   return value === null ? null : receipt(value, requestId, workId);
-}
-export async function lookupExportRequest(requestId: string) {
-  const value = await requestReceipt(requestId);
-  return value === null ? null : parseFrozen(value);
-}
-export async function readExport(id: string) {
-  const record = parseExportRecord(await requestJson(`${base}/exports/${uuid(id)}`));
-  if (record.id !== id) throw new WorkbenchContractError();
-  return record;
 }

@@ -1,10 +1,9 @@
 //! OPS-MIGRATION-001 D2 isolated proofs (Issue #405): the read models behind the 「运营」 pages
 //! and the historical cover import. Real SQL over synthetic exports only.
-#![recursion_limit = "256"]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/ops_export_fixture.rs"]
-mod ops;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::ops_export_fixture as ops;
 
 use fixture::proof_database;
 use linggan_intelligence::insights::advance;

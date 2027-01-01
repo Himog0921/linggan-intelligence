@@ -1,5 +1,5 @@
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use linggan_evidence::requalify_reply_contract_records;
 use sqlx::Row;

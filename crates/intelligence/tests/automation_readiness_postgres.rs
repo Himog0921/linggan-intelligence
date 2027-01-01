@@ -1,7 +1,7 @@
 //! Readiness signals and the transition ledger against an owned, disposable PostgreSQL.
 //! Run through `scripts/test-automation-readiness-postgres.sh`; never against a shared database.
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod full_schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as full_schema;
 
 use linggan_intelligence::automation_readiness::{
     AlertSender, Notifier, Signal, SignalState, WEBHOOK_CHANNEL, deliver_pending,

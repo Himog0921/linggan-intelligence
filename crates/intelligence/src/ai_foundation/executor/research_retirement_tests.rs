@@ -10,7 +10,7 @@ use crate::{
 };
 
 #[allow(dead_code)]
-#[path = "../../topic_map_research/tests/saved_source_fixture.rs"]
+#[path = "../../../tests/support/saved_source_fixture.rs"]
 mod support;
 
 #[tokio::test]

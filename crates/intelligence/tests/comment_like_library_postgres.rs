@@ -1,8 +1,8 @@
 //! COMMENT-LIKE-LIBRARY-001 isolated proofs (Issue #397). Real SQL over synthetic packages only.
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 
 use fixture::{proof_database, submit_package_at};
 use linggan_intelligence::comment_study_catalog::{
@@ -39,7 +39,7 @@ fn full_schema_fixtures_record_the_actual_like_migration_digest() {
         ("material", fixture::MIGRATIONS),
         (
             "api",
-            include_str!("../../../apps/api/src/local_web/full_schema_fixture.rs"),
+            include_str!("../../../crates/linggan-test-support/src/schema.rs"),
         ),
     ] {
         assert!(

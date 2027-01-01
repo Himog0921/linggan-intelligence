@@ -1487,7 +1487,7 @@ async fn load_material_targets(
     .bind(work_order_ref)
     .fetch_all(&mut **transaction)
     .await?;
-    let mut targets: Vec<MaterialTarget> = rows
+    let targets: Vec<MaterialTarget> = rows
         .into_iter()
         .map(|row| MaterialTarget {
             content_external_id: row.0,
@@ -1497,16 +1497,6 @@ async fn load_material_targets(
             incremental_comment_budget: None,
         })
         .collect();
-    let budget_ready: bool =
-        sqlx::query_scalar("SELECT to_regclass('linggan_topic_map_comment_budget')IS NOT NULL")
-            .fetch_one(&mut **transaction)
-            .await?;
-    if budget_ready {
-        for t in &mut targets {
-            let budget:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('knownCommentIds',b.known_comment_ids,'newUniqueLimit',b.new_unique_limit,'maxScrollRounds',b.max_scroll_rounds,'maxDurationSeconds',b.max_duration_seconds)FROM linggan_topic_map_comment_budget b JOIN linggan_material_content c ON c.public_ref=b.content_public_ref WHERE b.work_order_ref=$1 AND c.content_external_id=$2").bind(work_order_ref).bind(&t.content_external_id).fetch_optional(&mut **transaction).await?;
-            t.incremental_comment_budget = budget;
-        }
-    }
     Ok(targets)
 }
 

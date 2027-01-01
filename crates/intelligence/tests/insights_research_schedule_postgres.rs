@@ -1,9 +1,8 @@
 //! P11 delta, registration and independent B handoff proof on a synthetic schema.
 #[path = "support/insights_schedule_cases.rs"]
 mod cases;
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::fixture;
 
 use linggan_intelligence::insights::{
     advance,

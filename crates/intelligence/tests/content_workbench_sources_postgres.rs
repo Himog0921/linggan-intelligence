@@ -1,9 +1,8 @@
-#![recursion_limit = "256"]
 use linggan_intelligence::{content_workbench::types::*, content_workbench_sources as sources};
 use serde_json::json;
 use uuid::Uuid;
-#[path = "support/content_workbench_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::content_workbench_fixture as fixture;
 use fixture::dossier::{self, DOMAIN};
 
 #[tokio::test]

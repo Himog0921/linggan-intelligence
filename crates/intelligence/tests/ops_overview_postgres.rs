@@ -1,10 +1,9 @@
 //! OPS-MIGRATION-001 D3 isolated proofs (Issue #409): the 总览 read model, the weekly and monthly
 //! target saves, and the daily execution status. Real SQL over synthetic exports, `today` pinned.
-#![recursion_limit = "256"]
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/ops_export_fixture.rs"]
-mod ops;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::ops_export_fixture as ops;
 
 use fixture::proof_database;
 use linggan_intelligence::ops_ledger::read::{

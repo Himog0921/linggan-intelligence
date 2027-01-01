@@ -1,10 +1,9 @@
 //! Direct A fragments through the existing P13 writer on disposable PostgreSQL.
 //! Only synthetic accepted packages and retained receipts are seeded.
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
-#[path = "support/saved_insights_supply.rs"]
-mod saved;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
+#[allow(unused_imports)]
+use crate::saved_insights_supply as saved;
 #[path = "insights_direct_research_append_postgres/setup.rs"]
 mod setup;
 
@@ -365,7 +364,10 @@ async fn direct_append_checks_actor_first_party_scope_and_inflight_need() {
     let proof = Proof::new().await;
     let note = proof.original("direct-control").await;
     let owned = proof.original("direct-owned").await;
-    let first_party = proof.original("direct-first-party").await;
+    let first_party_author = "0000000000000000000000f1";
+    let first_party = proof
+        .original_by("direct-first-party", first_party_author)
+        .await;
     let input = manifest(&[slot(&note, "conclusion", None, &[subject(&note)])]);
     let valid = review(&proof, &input).await;
     let operator = member(&proof.db, "direct-operator@example.invalid", "operator").await;
@@ -393,12 +395,28 @@ async fn direct_append_checks_actor_first_party_scope_and_inflight_need() {
     .execute(proof.db.pool())
     .await
     .unwrap();
-    sqlx::query("WITH receipt AS (
-        INSERT INTO linggan_topic_map_receipt(receipt_ref,idempotency_key,request_sha256,action)
-        VALUES(gen_random_uuid(),'proof-first-party',repeat('0',64),'own_creator') RETURNING receipt_ref
-        ) INSERT INTO linggan_topic_map_own_creator(membership_ref,domain_ref,platform,author_external_id,active,receipt_ref)
-        SELECT gen_random_uuid(),$1,'xhs',$2,true,receipt_ref FROM receipt")
-        .bind(DOMAIN).bind(format!("synthetic-{}",first_party.external)).execute(proof.db.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_ops_account(
+            account_ref,source_system,source_record_id,domain_ref,ledger_state,platform,
+            platform_user_id,profile_url,account_name,status,profile_link_state,
+            native_record_state,current_responsible_member_ref,native_version,
+            native_created_by_member_ref,native_updated_by_member_ref
+        ) VALUES(
+            $1,'linggan_native',$1::uuid::text,$2,'native_active','xhs',
+            $3,$4,'合成自有账号','active','parsed',
+            'active',$5,1,$5,$5
+        )",
+    )
+    .bind(Uuid::new_v4())
+    .bind(DOMAIN)
+    .bind(first_party_author)
+    .bind(format!(
+        "https://example.invalid/user/profile/{first_party_author}"
+    ))
+    .bind(proof.actor)
+    .execute(proof.db.pool())
+    .await
+    .unwrap();
     for blocked in [&owned, &first_party] {
         let blocked = manifest(&[slot(blocked, "conclusion", None, &[subject(blocked)])]);
         forbidden(

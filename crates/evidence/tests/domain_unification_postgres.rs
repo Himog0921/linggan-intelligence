@@ -1,5 +1,5 @@
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::{proof_database, submit_package};
 use linggan_contracts::EvidenceQuery;

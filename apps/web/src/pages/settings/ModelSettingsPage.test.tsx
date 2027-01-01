@@ -14,7 +14,7 @@ let calls: Call[];
 let handler: (call: Call) => Reply | Promise<Reply>;
 const ok = (body: unknown): Reply => ({ status: 200, body });
 beforeEach(() => {
-  calls = []; handler = call => call.method === 'GET' && call.path === '/api/local/ai-settings' ? ok(settingsFixture()) : call.method === 'GET' && call.path === '/ops/api/creation/ai-budget' ? ok({ capCents: 10000, revision: 1, month: '2026-10', knownPicoUsd: '0', reservedPicoUsd: '0', unknownCalls: 0 }) : { status: 503, body: { error: 'fixture_route_unavailable' } };
+  calls = []; handler = call => call.method === 'GET' && call.path === '/api/local/ai-settings' ? ok(settingsFixture()) : { status: 503, body: { error: 'fixture_route_unavailable' } };
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     const call = { path, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : {} };
     calls.push(call); const reply = await handler(call);
@@ -181,7 +181,7 @@ describe('AI 设置四区', () => {
     expect(posts()).toHaveLength(1);
     expect(posts()[0]).toMatchObject({ path: '/api/local/ai-settings/skills/switch', body: { taskKey: 'writing_legacy', versionRef: 'version-2', expectedTaskRevision: 0, expectedBindingRevision: 0 } });
   });
-  it.each(['ops_title_label','creator_research','creator_account_research'])('研究阶段 %s 可编辑提示词与切换做法', async taskKey => {
+  it.each(['ops_title_label', 'work_comparison'])('研究阶段 %s 可编辑提示词与切换做法', async taskKey => {
     const seed = settingsFixture();
     const config = { ...seed.configurations[0]!, taskKey, skillVersionRef: null, executionContract: null };
     const version = { versionRef: 'version-1', versionNo: 1, description: 'Synthetic', packageSha256: 'a'.repeat(64), sourceSha256: 'b'.repeat(64), disableModelInvocation: false, createdAt: config.createdAt, fileCount: 1 };
@@ -209,7 +209,7 @@ describe('AI 设置四区', () => {
     expect(await screen.findByRole('heading', { name: heading, level: 2 })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: '旧版 AI 设置分区' })).not.toBeInTheDocument();
     expect(posts()).toHaveLength(0);
-    expect(calls.every(call => call.path.startsWith('/api/local/ai-settings') || (call.path === '/ops/api/creation/ai-budget' && call.method === 'GET'))).toBe(true);
+    expect(calls.every(call => call.path.startsWith('/api/local/ai-settings'))).toBe(true);
   });
   it('连接保存带最新 CAS 修订，明确回执后成功；不测试、不入队', async () => {
     const user = userEvent.setup(); const data = settingsFixture();

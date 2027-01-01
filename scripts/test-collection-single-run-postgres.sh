@@ -54,11 +54,11 @@ export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 if [[ "${COLLECTION_RUN_CORE_PROOF:-1}" == "1" ]]; then
   SCOPE_001_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL" \
-    cargo test -p linggan-evidence --test session_timezone_postgres --test observation_record_postgres --locked -- --ignored --test-threads=1
-  cargo test -p linggan-evidence --test collection_single_run_postgres --locked -- --ignored --test-threads=1
+    cargo test -p linggan-evidence --test postgres --locked -- session_timezone_postgres:: observation_record_postgres:: --ignored --test-threads=1
+  cargo test -p linggan-evidence --test postgres --locked -- collection_single_run_postgres:: --ignored --test-threads=1
   if [[ "${COLLECTION_RUN_REGRESSION_PROOF:-0}" != "1" ]]; then
-    cargo test -p linggan-evidence --test collection_dispatch_sequence_postgres --locked \
-      waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued -- --ignored --exact
+    cargo test -p linggan-evidence --test postgres --locked -- \
+      collection_dispatch_sequence_postgres::waiting_detail_batch_is_dispatched_with_immediate_orders_still_queued --ignored --exact
   fi
 fi
 if [[ "${LGI_CLI_PROOF:-0}" == "1" ]]; then
@@ -72,7 +72,7 @@ if [[ "${LGI_CLI_PROOF:-0}" == "1" ]]; then
 fi
 if [[ "${COLLECTION_RUN_REGRESSION_PROOF:-0}" == "1" ]]; then
   for proof_target in collection_control_postgres collection_control_runtime_postgres collection_dispatch_sequence_postgres keyword_archive_postgres material_social_postgres material_projection_postgres creator_lifecycle_postgres local_producer_postgres scheduler_tick_postgres; do
-    cargo test -p linggan-evidence --test "$proof_target" --locked -- --ignored --test-threads=1
+    cargo test -p linggan-evidence --test postgres --locked -- "${proof_target}::" --ignored --test-threads=1
   done
 fi
 if [[ "${COLLECTION_RUN_BROWSER_PROOF:-0}" == "1" ]]; then

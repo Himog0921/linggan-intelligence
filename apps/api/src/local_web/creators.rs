@@ -25,17 +25,15 @@ pub(super) fn routes() -> Router<LocalWebState> {
             get(preview).post(start_preview),
         )
         .route(
-            "/api/local/creator-account-research/preview",
-            get(account_preview),
+            "/api/local/creator-account-research",
+            post(|| async {
+                crate::local_web::ai_settings::legacy_closed("creator_account_research")
+            }),
         )
-        .route("/api/local/creator-account-research", post(account_start))
         .route(
-            "/api/local/creator-account-research/{request}",
-            get(account_read),
+            "/api/local/creator-research",
+            post(|| async { crate::local_web::ai_settings::legacy_closed("creator_research") }),
         )
-        .route("/api/local/creator-research/preview", get(research_preview))
-        .route("/api/local/creator-research", post(research_start))
-        .route("/api/local/creator-research/{request}", get(research_read))
         .route(
             "/api/local/creators/{key}/observation-target",
             post(register),
@@ -58,90 +56,6 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .layer(axum::middleware::from_fn(
             super::comment_study::local_comment_study_guard,
         ))
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AccountPreview {
-    domain_ref: Uuid,
-    platform: String,
-    author_external_id: String,
-}
-async fn account_preview(
-    State(state): State<LocalWebState>,
-    Query(query): Query<AccountPreview>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_account_research::preview(
-            db,
-            query.domain_ref,
-            &query.platform,
-            &query.author_external_id,
-        )
-        .await,
-    )
-}
-async fn account_start(
-    State(state): State<LocalWebState>,
-    Json(body): Json<linggan_intelligence::ai_foundation::creator_account_research::Start>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_account_research::start(db, &body).await,
-    )
-}
-async fn account_read(State(state): State<LocalWebState>, Path(request): Path<Uuid>) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_account_research::read(db, request).await,
-    )
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ResearchPreview {
-    domain_ref: Uuid,
-    work_ref: Uuid,
-}
-async fn research_preview(
-    State(state): State<LocalWebState>,
-    Query(query): Query<ResearchPreview>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_research::preview(
-            db,
-            query.domain_ref,
-            query.work_ref,
-        )
-        .await,
-    )
-}
-async fn research_start(
-    State(state): State<LocalWebState>,
-    Json(body): Json<linggan_intelligence::ai_foundation::creator_research::Start>,
-) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_research::start(db, &body).await,
-    )
-}
-async fn research_read(State(state): State<LocalWebState>, Path(request): Path<Uuid>) -> Response {
-    let Some(db) = state.database.database() else {
-        return super::ai_settings::unavailable();
-    };
-    super::ai_settings::respond(
-        linggan_intelligence::ai_foundation::creator_research::read(db, request).await,
-    )
 }
 fn error(e: DiscoveryError) -> Response {
     let (status, code) = match e {

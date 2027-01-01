@@ -70,6 +70,6 @@ run_comment_catalog_proofs() {
     comment_understanding_schema_postgres
   )
   for suite in "${suites[@]}"; do
-    cargo_proof -p linggan-intelligence --test "$suite" --locked -- --ignored --nocapture --test-threads=1
+    cargo_proof -p linggan-intelligence --test postgres --locked -- "${suite}::" --ignored --nocapture --test-threads=1
   done
 }

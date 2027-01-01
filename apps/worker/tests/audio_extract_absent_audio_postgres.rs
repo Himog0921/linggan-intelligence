@@ -7,11 +7,7 @@
 //!
 //! 这组用例跑真实的 `linggan-media-worker --jobs-file`、真实的 ffmpeg/ffprobe 与隔离 PostgreSQL，
 //! 夹具视频由本机 ffmpeg 现场生成，不读任何真实素材。需要 PATH 上有 ffmpeg 与 ffprobe。
-#[path = "../../../crates/evidence/tests/support/material_fixture.rs"]
-#[allow(dead_code)]
-mod fixture;
-
-use fixture::{proof_database, submit_package};
+use crate::fixture::{proof_database, submit_package};
 use linggan_evidence::{admit_media_blob, ensure_media_processing_work};
 use sha2::{Digest, Sha256};
 use sqlx::Row;

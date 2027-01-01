@@ -11,6 +11,7 @@ use linggan_evidence::{DispatchDecision, decide_dispatch, submit_producer_packag
 use serde_json::json;
 use uuid::Uuid;
 
+#[allow(dead_code)]
 #[path = "support/collection_station.rs"]
 mod station_fixture;
 pub use station_fixture::{deliver, next, station};

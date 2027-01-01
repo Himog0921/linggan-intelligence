@@ -17,8 +17,8 @@ use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use sqlx::Row;
 use uuid::Uuid;
 
-#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod current_schema;
+#[allow(unused_imports)]
+use linggan_test_support::schema as current_schema;
 
 const DIGEST_KEY: &[u8] = b"collection-control-runtime-proof-digest-key-v1";
 

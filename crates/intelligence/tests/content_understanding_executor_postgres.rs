@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 /// the API full-schema fixture ledger; a hand-copied digest drifts silently.
 #[test]
 fn full_schema_fixtures_record_the_actual_deep_v2_migration_digest() {
-    let fixture = include_str!("../../../apps/api/src/local_web/full_schema_fixture.rs");
+    let fixture = include_str!("../../../crates/linggan-test-support/src/schema.rs");
     let runtime = include_str!("../../../scripts/local-runtime.sh");
     for (id, sql) in [
         (
@@ -39,9 +39,8 @@ fn full_schema_fixtures_record_the_actual_deep_v2_migration_digest() {
 }
 
 
-#[allow(dead_code)]
-#[path = "../../evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as dossier;
 
 #[tokio::test]
 #[ignore = "owned PostgreSQL full-schema migration only"]
@@ -76,8 +75,6 @@ async fn single_research_schema_retires_legacy_tasks_and_cannot_restart_old_auto
         "INSERT INTO linggan_comment_research_automation(domain_ref,enabled,auto_submit,enabled_from,next_run_at)
          VALUES($1,true,true,scope_001_now(),scope_001_now()) ON CONFLICT(domain_ref)
          DO UPDATE SET enabled=true,auto_submit=true,enabled_from=scope_001_now(),next_run_at=scope_001_now()",
-        "INSERT INTO linggan_topic_research_automation(domain_ref,enabled)
-         VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
     ] {
         let error = sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(dossier::DOMAIN).execute(db.pool()).await.unwrap_err();

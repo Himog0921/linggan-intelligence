@@ -1,9 +1,6 @@
 //! Expected pre-dispatch deferrals never leave a phantom running call or consume an attempt.
 use super::{ExecutorError, queue::ClaimedItem};
-use crate::{
-    ai_foundation::store::FoundationError, content_workbench_ai::AiError,
-    model_settings::ModelError,
-};
+use crate::{ai_foundation::store::FoundationError, model_settings::ModelError};
 use linggan_storage_postgres::Database;
 
 pub(super) async fn handle(
@@ -23,8 +20,7 @@ pub(super) async fn handle(
             item.skip_unattempted(db, "ai_input_limit_before_dispatch")
                 .await
         }
-        ExecutorError::Writing(AiError::Model)
-        | ExecutorError::Configuration(
+        ExecutorError::Configuration(
             FoundationError::ConfigurationIncomplete
             | FoundationError::NotConnected
             | FoundationError::NotFound,

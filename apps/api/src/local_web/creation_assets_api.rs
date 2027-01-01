@@ -41,10 +41,6 @@ fn catalog_routes() -> Router<LocalWebState> {
             get(structural_template_history).post(revise_structural_template),
         )
         .route(
-            "/ops/api/creation/ai-budget",
-            get(read_creative_budget).put(change_creative_budget),
-        )
-        .route(
             "/ops/api/creation/accounts/{id}/identity",
             put(put_identity),
         )
@@ -91,26 +87,6 @@ fn catalog_routes() -> Router<LocalWebState> {
 
 fn persona_experience_and_copy_routes() -> Router<LocalWebState> {
     Router::new()
-        .route(
-            "/ops/api/creation/persona-facts",
-            get(list_persona_facts).post(put_persona_fact),
-        )
-        .route(
-            "/ops/api/creation/persona-facts/{id}/history",
-            get(persona_fact_history),
-        )
-        .route(
-            "/ops/api/creation/persona-requests/{id}",
-            get(persona_request_status).post(cancel_persona_request),
-        )
-        .route(
-            "/ops/api/creation/persona-facts/{id}/confirm",
-            post(confirm_persona_fact),
-        )
-        .route(
-            "/ops/api/creation/persona-facts/{id}/withdraw",
-            post(withdraw_persona_fact),
-        )
         .route(
             "/ops/api/creation/experiences",
             get(list_experiences).post(create_experience),
@@ -231,10 +207,6 @@ fn failure(error: AssetsError) -> Response {
     local_read_json_error(status, code)
 }
 
-async fn read_creative_budget(State(state): State<LocalWebState>) -> Response {
-    reply(assets::read_creative_budget(database!(state)).await)
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TemplateQuery {
@@ -312,13 +284,6 @@ async fn revise_structural_template(
     reply(assets::revise_structural_template(database!(state), &code, &command).await)
 }
 
-async fn change_creative_budget(
-    State(state): State<LocalWebState>,
-    Json(command): Json<assets::ChangeCreativeBudget>,
-) -> Response {
-    reply(assets::change_creative_budget(database!(state), &command).await)
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AccountsQuery {
@@ -346,71 +311,6 @@ async fn put_identity(
 }
 async fn candidates(State(state): State<LocalWebState>, Path(id): Path<Uuid>) -> Response {
     reply(assets::candidates_for_account(database!(state), id).await)
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PersonaFactsQuery {
-    account_ref: Uuid,
-}
-async fn list_persona_facts(
-    State(state): State<LocalWebState>,
-    Query(q): Query<PersonaFactsQuery>,
-) -> Response {
-    match assets::list_persona_facts(database!(state), q.account_ref).await {
-        Ok(items) => Json(json!({"items":items})).into_response(),
-        Err(error) => failure(error),
-    }
-}
-async fn put_persona_fact(
-    State(state): State<LocalWebState>,
-    axum::Extension(member): axum::Extension<super::ops_auth::AuthenticatedMember>,
-    Json(command): Json<PersonaFactPut>,
-) -> Response {
-    let mut tx = match super::creation_members::transaction(database!(state).pool(), &member).await
-    {
-        Ok(tx) => tx,
-        Err(response) => return response,
-    };
-    let result = assets::put_persona_fact_in(&mut tx, &command, Some(member.member_ref)).await;
-    finish_write(tx, result).await
-}
-async fn persona_fact_history(
-    State(state): State<LocalWebState>,
-    Path(id): Path<Uuid>,
-) -> Response {
-    match assets::persona_fact_history(database!(state), id).await {
-        Ok(items) => Json(json!({"items":items})).into_response(),
-        Err(error) => failure(error),
-    }
-}
-async fn persona_request_status(
-    State(state): State<LocalWebState>,
-    Path(id): Path<Uuid>,
-) -> Response {
-    match assets::persona_request_status(database!(state), id).await {
-        Ok(result) => Json(json!({"result":result})).into_response(),
-        Err(error) => failure(error),
-    }
-}
-async fn cancel_persona_request(
-    State(state): State<LocalWebState>,
-    Path(id): Path<Uuid>,
-) -> Response {
-    reply(assets::cancel_persona_request(database!(state), id).await)
-}
-async fn confirm_persona_fact(
-    State(state): State<LocalWebState>,
-    Path(id): Path<Uuid>,
-    Json(command): Json<PersonaFactConfirm>,
-) -> Response {
-    reply(assets::confirm_persona_fact(database!(state), id, &command).await)
-}
-async fn withdraw_persona_fact(
-    State(state): State<LocalWebState>,
-    Path(id): Path<Uuid>,
-    Json(command): Json<WithdrawCommand>,
-) -> Response {
-    reply(assets::withdraw_persona_fact(database!(state), id, command.request_id).await)
 }
 
 #[derive(Deserialize)]

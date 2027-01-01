@@ -90,7 +90,6 @@ export const API_DIRECT_SQL_BASELINE = Object.freeze({
   'apps/api/src/local_web/ops_api.rs': 2,
   'apps/api/src/local_web/ops_sync_api.rs': 14,
   'apps/api/src/local_web/research_dossier.rs': 5,
-  'apps/api/src/local_web/topic_map.rs': 2,
 });
 
 function stripCommentsAndOptionallyStrings(src, blankStrings) {

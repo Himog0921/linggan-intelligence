@@ -38,7 +38,7 @@ describe('AppShell 一级导航结构', () => {
     const nav = screen.getByRole('navigation', { name: '一级导航' });
     expect(nav.querySelector('.v7-nav-readout')).toBeNull();
     expect(nav.querySelector('.v7-nav-state')).toBeNull();
-    expect(navItems().map(item => item.textContent)).toEqual(['雷达', '主题图谱', '语料', '洞察', '采集', '运营']);
+    expect(navItems().map(item => item.textContent)).toEqual(['雷达', '语料', '洞察', '采集', '运营']);
   });
 });
 
@@ -62,7 +62,7 @@ describe('全站唯一React导航', () => {
     render(<AppShell active="corpus" boundaryLabel="本机服务状态" contextBar={{ breadcrumb: "语料", meta: null }}>页面</AppShell>);
     const navigation = screen.getByRole('navigation', {name:'一级导航'});
     const links = within(navigation).getAllByRole('link');
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/topics','/corpus','/insights','/collection','/ops']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['/corpus','/insights','/collection','/ops']);
     expect(within(navigation).getByRole('button',{name:/雷达/})).toBeDisabled();
     expect(within(navigation).getByRole('link',{name:'洞察'})).toHaveAttribute('href','/insights');
     expect(screen.getByRole('link',{name:'设置'})).toHaveAttribute('href','/settings');

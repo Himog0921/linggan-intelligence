@@ -17,8 +17,7 @@ use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
-#[path = "../../../../../apps/api/src/local_web/full_schema_fixture.rs"]
-mod fixture;
+use linggan_test_support::schema as fixture;
 #[path = "../../../tests/support/ops_export_fixture.rs"]
 mod ops;
 use crate::ai_foundation::writing_fixture as setup;

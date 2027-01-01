@@ -14,8 +14,8 @@ use linggan_evidence::{
 use linggan_storage_postgres::Database;
 use sqlx::Row;
 
-#[path = "support/material_fixture.rs"]
-mod domain_fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as domain_fixture;
 
 const PROOF_DOMAIN_REF: uuid::Uuid =
     uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);

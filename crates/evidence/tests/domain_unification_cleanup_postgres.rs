@@ -1,9 +1,7 @@
-#[allow(dead_code)]
-#[path = "support/domain_fixture.rs"]
-mod domain;
-#[allow(dead_code)]
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::domain_fixture as domain;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use domain::{discovery_card, search_coverage, submit_package_for_domain};
 use fixture::proof_database_before_domain_cleanup;

@@ -15,8 +15,8 @@
 //! 另外证明两件容易说不清的事：判定**只读**（探完不会顺手把缺的表或台账补上），以及连不上的
 //! 时候**不编造判定时刻**（`checked_at` 是数据库时钟给的，问不到就是 `None`）。
 
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::proof_database;
 use linggan_evidence::{

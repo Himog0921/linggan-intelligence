@@ -194,119 +194,6 @@ pub async fn withdrawn_ideas_in(
     Ok(ideas.into_iter().collect())
 }
 
-pub async fn desk_positions(
-    db: &Database,
-    domain: Uuid,
-) -> Result<Vec<DeskPosition>, WorkbenchError> {
-    let rows = sqlx::query(
-        "SELECT p.work_ref,p.x,p.y,p.width,p.height FROM linggan_creation_desk_position p JOIN linggan_creation_work w ON w.work_ref=p.work_ref AND w.domain_ref=p.domain_ref WHERE p.domain_ref=$1",
-    )
-    .bind(domain)
-    .fetch_all(db.pool())
-    .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(DeskPosition {
-                work_id: row.try_get("work_ref")?,
-                x: row.try_get("x")?,
-                y: row.try_get("y")?,
-                width: row.try_get("width")?,
-                height: row.try_get("height")?,
-            })
-        })
-        .collect()
-}
-
-fn desk_size(value: Option<f64>) -> Result<Option<f64>, WorkbenchError> {
-    match value {
-        Some(size) if !size.is_finite() => Err(WorkbenchError::Invalid("desk_size")),
-        Some(size) => Ok(Some(size.clamp(160.0, 100_000.0))),
-        None => Ok(None),
-    }
-}
-
-pub async fn save_desk_position(
-    db: &Database,
-    request: &DeskPositionRequest,
-) -> Result<DeskPosition, WorkbenchError> {
-    if !request.x.is_finite() || !request.y.is_finite() {
-        return Err(WorkbenchError::Invalid("desk_position"));
-    }
-    let x = request.x.clamp(-1_000_000.0, 1_000_000.0);
-    let y = request.y.clamp(-1_000_000.0, 1_000_000.0);
-    let width = desk_size(request.width)?;
-    let height = desk_size(request.height)?;
-    let saved = sqlx::query(
-        "INSERT INTO linggan_creation_desk_position(domain_ref,work_ref,x,y,width,height) SELECT w.domain_ref,w.work_ref,$2,$3,$4,$5 FROM linggan_creation_work w WHERE w.work_ref=$1 AND w.domain_ref=$6 ON CONFLICT (domain_ref,work_ref) DO UPDATE SET x=EXCLUDED.x,y=EXCLUDED.y,width=EXCLUDED.width,height=EXCLUDED.height,updated_at=scope_001_now() RETURNING work_ref",
-    )
-    .bind(request.work_id)
-    .bind(x)
-    .bind(y)
-    .bind(width)
-    .bind(height)
-    .bind(request.domain_ref)
-    .fetch_optional(db.pool())
-    .await?;
-    saved.ok_or(WorkbenchError::NotFound)?;
-    Ok(DeskPosition {
-        work_id: request.work_id,
-        x,
-        y,
-        width,
-        height,
-    })
-}
-
-pub async fn desk_card_positions(
-    db: &Database,
-    domain: Uuid,
-) -> Result<Vec<DeskCardPosition>, WorkbenchError> {
-    let rows = sqlx::query(
-        "SELECT p.work_ref,p.block_ref,p.x,p.y FROM linggan_creation_desk_card_position p JOIN linggan_creation_work w ON w.work_ref=p.work_ref AND w.domain_ref=p.domain_ref WHERE p.domain_ref=$1",
-    )
-    .bind(domain)
-    .fetch_all(db.pool())
-    .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(DeskCardPosition {
-                work_id: row.try_get("work_ref")?,
-                block_id: row.try_get("block_ref")?,
-                x: row.try_get("x")?,
-                y: row.try_get("y")?,
-            })
-        })
-        .collect()
-}
-
-pub async fn save_desk_card_position(
-    db: &Database,
-    request: &DeskCardPositionRequest,
-) -> Result<DeskCardPosition, WorkbenchError> {
-    if !request.x.is_finite() || !request.y.is_finite() {
-        return Err(WorkbenchError::Invalid("desk_card_position"));
-    }
-    let x = request.x.clamp(-1_000_000.0, 1_000_000.0);
-    let y = request.y.clamp(-1_000_000.0, 1_000_000.0);
-    let saved = sqlx::query(
-        "INSERT INTO linggan_creation_desk_card_position(domain_ref,work_ref,block_ref,x,y) SELECT w.domain_ref,w.work_ref,$2,$3,$4 FROM linggan_creation_work w WHERE w.work_ref=$1 AND w.domain_ref=$5 ON CONFLICT (domain_ref,work_ref,block_ref) DO UPDATE SET x=EXCLUDED.x,y=EXCLUDED.y,updated_at=scope_001_now() RETURNING work_ref",
-    )
-    .bind(request.work_id)
-    .bind(request.block_id)
-    .bind(x)
-    .bind(y)
-    .bind(request.domain_ref)
-    .fetch_optional(db.pool())
-    .await?;
-    saved.ok_or(WorkbenchError::NotFound)?;
-    Ok(DeskCardPosition {
-        work_id: request.work_id,
-        block_id: request.block_id,
-        x,
-        y,
-    })
-}
-
 /// How many different accounts may write drafts under one idea.
 pub const IDEA_ACCOUNT_LIMIT: i64 = 3;
 
@@ -372,7 +259,6 @@ pub async fn read_work(db: &Database, work: Uuid) -> Result<WorkEnvelope, Workbe
         .await?
         .is_empty();
     let statuses = redact(&mut tx, domain, &mut revision.document).await?;
-    let exports = super::exports::exports_in(&mut tx, work).await?;
     tx.commit().await?;
     Ok(WorkEnvelope {
         work_id: work,
@@ -381,7 +267,6 @@ pub async fn read_work(db: &Database, work: Uuid) -> Result<WorkEnvelope, Workbe
         revision,
         experience_reset_required,
         source_statuses: statuses,
-        exports,
     })
 }
 /// Requalify exactly one historical revision, without loading the complete history.
@@ -607,8 +492,6 @@ pub async fn save_as_in(
         r.expected_revision,
         r.document.clone(),
         &command,
-        None,
-        false,
         false,
         false,
     )
@@ -670,10 +553,8 @@ async fn save_in(
     expected: Uuid,
     mut doc: WorkDocument,
     command: &str,
-    adoption: Option<&AdoptionLink>,
     force_revision: bool,
     allow_epoch_rotation: bool,
-    restore_adoption_parent: bool,
 ) -> Result<SaveReceipt, WorkbenchError> {
     lock_save_in(tx, work, request).await?;
     let mut submitted_experiences: Vec<Uuid> = doc
@@ -722,18 +603,11 @@ async fn save_in(
         if !allow_epoch_rotation && doc.experience_epoch != current.document.experience_epoch {
             return Err(WorkbenchError::Invalid("experience_editor_reset_required"));
         }
-        // An explicit immediate adoption undo restores the exact server-owned parent.
-        // Its source lineage belongs to that parent, not to the candidate being undone.
-        let restored = restore_adoption_parent.then(|| Box::new(doc.clone()));
-        let lineage = restored.as_deref().unwrap_or(&current.document);
-        prepare(tx, work, domain, Some(lineage), &mut doc).await?;
-        if doc == current.document && adoption.is_none() && !force_revision {
+        prepare(tx, work, domain, Some(&current.document), &mut doc).await?;
+        if doc == current.document && !force_revision {
             ("unchanged", current)
         } else {
             let revision = append(tx, work, Some(&current), doc).await?;
-            if let Some(l) = adoption {
-                sqlx::query("INSERT INTO linggan_creation_adoption(revision_ref,suggestion_ref,action,input_revision_ref,model_invocation_ref,method_version,work_ref) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(revision.id).bind(l.suggestion_id).bind(&l.action).bind(l.input_revision).bind(l.model_invocation_ref).bind(&l.method_version).bind(work).execute(&mut **tx).await?;
-            }
             ("accepted", revision)
         }
     };
@@ -757,37 +631,6 @@ async fn save_in(
     }
     Ok(out)
 }
-pub async fn adopt_in(
-    tx: &mut Transaction<'_, Postgres>,
-    work: Uuid,
-    request: Uuid,
-    expected: Uuid,
-    doc: WorkDocument,
-    link: &AdoptionLink,
-) -> Result<SaveReceipt, WorkbenchError> {
-    if link.input_revision != expected && link.action != "rewrite_selection" {
-        return Err(WorkbenchError::Invalid("inputRevision"));
-    }
-    let command = hash(serde_json::to_vec(&json!([
-        "adopt", work, request, expected, &doc, link
-    ]))?);
-    let mut receipt = save_in(
-        tx,
-        work,
-        request,
-        expected,
-        doc,
-        &command,
-        Some(link),
-        true,
-        false,
-        false,
-    )
-    .await?;
-    let (domain, _) = read_revision_in(tx, work, None).await?;
-    redact(tx, domain, &mut receipt.revision.document).await?;
-    Ok(receipt)
-}
 pub async fn restore(
     db: &Database,
     work: Uuid,
@@ -806,17 +649,6 @@ pub async fn restore(
     if current.document.idea_name.is_some() {
         revision.document.angle = current.document.angle.clone();
     }
-    let undo_adoption: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM linggan_creation_revision r
-         JOIN linggan_creation_adoption a USING (revision_ref)
-         WHERE r.work_ref=$1 AND r.revision_ref=$2 AND r.previous_revision_ref=$3
-           AND a.action='rewrite_selection')",
-    )
-    .bind(work)
-    .bind(current.id)
-    .bind(r.restore_revision)
-    .fetch_one(&mut *tx)
-    .await?;
     let mut out = save_in(
         &mut tx,
         work,
@@ -824,10 +656,8 @@ pub async fn restore(
         r.expected_revision,
         revision.document,
         &command,
-        None,
         true,
         false,
-        undo_adoption,
     )
     .await?;
     let (domain, _) = read_revision_in(&mut tx, work, None).await?;
@@ -890,10 +720,8 @@ pub async fn reset_withdrawn(
         r.expected_revision,
         doc,
         &command,
-        None,
         true,
         true,
-        false,
     )
     .await?;
     redact(&mut tx, domain, &mut out.revision.document).await?;

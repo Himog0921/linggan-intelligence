@@ -14,7 +14,6 @@ pub(crate) mod read;
 mod receipt;
 mod schema;
 pub mod service;
-pub mod writing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExecutorError {
@@ -42,8 +41,6 @@ pub enum ExecutorError {
     Configuration(#[from] super::store::FoundationError),
     #[error("ai_executor_model_unavailable")]
     Model(#[from] crate::model_settings::ModelError),
-    #[error("ai_executor_writing_unavailable")]
-    Writing(#[from] crate::content_workbench_ai::AiError),
 }
 impl ExecutorError {
     pub fn code(&self) -> &'static str {
@@ -60,7 +57,6 @@ impl ExecutorError {
             Self::Database(_) => "ai_executor_database_unavailable",
             Self::Configuration(_) => "ai_executor_configuration_unavailable",
             Self::Model(error) => error.code(),
-            Self::Writing(error) => error.code(),
         }
     }
     pub(super) fn is_database(&self) -> bool {
@@ -69,7 +65,6 @@ impl ExecutorError {
             Self::Database(_)
                 | Self::Configuration(super::store::FoundationError::Database(_))
                 | Self::Model(crate::model_settings::ModelError::Database(_))
-                | Self::Writing(crate::content_workbench_ai::AiError::Database(_))
         )
     }
 
@@ -79,8 +74,7 @@ impl ExecutorError {
         let error = match self {
             Self::Database(error)
             | Self::Configuration(super::store::FoundationError::Database(error))
-            | Self::Model(crate::model_settings::ModelError::Database(error))
-            | Self::Writing(crate::content_workbench_ai::AiError::Database(error)) => error,
+            | Self::Model(crate::model_settings::ModelError::Database(error)) => error,
             Self::HeartbeatTimedOut | Self::FenceLost => return true,
             _ => return false,
         };

@@ -1,9 +1,7 @@
 //! Research responses are saved independently of their slower material qualification.
 //! Only the original attempt writes a response. Recovery never constructs a Pi request.
-use super::operating_direction;
 use crate::{
     ai_foundation::{
-        TaskKey,
         batch_store::LEGACY_RESEARCH_TASKS,
         executor::{
             ExecutorError, ExecutorFence,
@@ -147,22 +145,7 @@ pub(super) async fn publish(
     if LEGACY_RESEARCH_TASKS.contains(&item.task_key) {
         return publication_result(archive_legacy(db, item, &saved, &response).await);
     }
-    let result = match item.task_key {
-        TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
-            let invocation =
-                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
-            operating_direction::settle(
-                db,
-                item,
-                invocation,
-                Some(&response),
-                saved.terminal_unknown,
-            )
-            .await
-        }
-        _ => Err(ExecutorError::Invalid),
-    };
-    publication_result(result)
+    publication_result(Err(ExecutorError::Invalid))
 }
 
 async fn archive_legacy(

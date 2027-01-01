@@ -167,12 +167,6 @@ if [[ "${WEB_APP_PROOF_SCOPE:-all}" == creators ]]; then
   run_proof "$proof_dir" env LINGGAN_COLLECTION_UPGRADE_PHASE=governance cargo test -p linggan-api --bins --locked local_web::creator_preview_proof_tests -- --ignored --nocapture --test-threads=1
   exit 0
 fi
-if [[ "${WEB_APP_PROOF_SCOPE:-all}" == topics ]]; then
-  mkdir -p "$proof_dir/topics"
-  run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked local_web::topic_workspace_tests -- --ignored --nocapture --test-threads=1
-  run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked -- local_web::topic_browser_tests topic_map_material_pages_follow_the_same_scope --ignored --nocapture --test-threads=1
-  exit 0
-fi
 if [[ "${WEB_APP_PROOF_SCOPE:-all}" == comments-contracts || "${WEB_APP_PROOF_SCOPE:-all}" == comments || "${WEB_APP_PROOF_SCOPE:-all}" == research ]]; then
   mkdir -p "$proof_dir/research"
   run_proof "$proof_dir/research" env LINGGAN_PI_NODE="$node_bin" cargo test -p linggan-api --bins --locked \
@@ -235,15 +229,6 @@ run_proof "$proof_dir/ops" cargo test -p linggan-api --bins --locked -- --ignore
   creation_members_share_reads_and_keep_writes_and_assets_scoped \
   draft_registration_is_atomic_and_later_views_use_the_same_record \
   publication_operator_edit_is_atomic_versioned_and_reversible
-
-# 阶段 F：完整主题图谱 + 独立 Workspace；本机真实 UI 对照另存 private，不上传 CI。
-mkdir -p "$proof_dir/topics"
-run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked local_web::topic_workspace_tests -- --ignored --nocapture --test-threads=1
-run_proof "$proof_dir/topics" \
-  cargo test -p linggan-api --bins --locked \
-  -- local_web::topic_browser_tests topic_map_material_pages_follow_the_same_scope \
-  --ignored --nocapture --test-threads=1
-printf '%s\n' 'WEB-REACT-001 F Topics and Workspace real-chain proof passed (isolated database only)'
 
 mkdir -p "$proof_dir/research"
 run_proof "$proof_dir/research" env LINGGAN_PI_NODE="$node_bin" cargo test -p linggan-api --bins --locked local_web::research_browser_tests -- --ignored --nocapture --test-threads=1

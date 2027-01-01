@@ -3,11 +3,11 @@ use linggan_evidence::{research_dossier as dossier, *};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use uuid::Uuid;
-#[path = "support/research_dossier_fixture.rs"]
-mod support;
+#[allow(unused_imports)]
+use crate::research_dossier_fixture as support;
 use support::{DOMAIN, fixture};
-#[path = "support/standard_dossier_fixture.rs"]
-mod standard;
+#[allow(unused_imports)]
+use crate::standard_dossier_fixture as standard;
 
 async fn counts(db: &Database) -> Value {
     sqlx::query_scalar("SELECT jsonb_build_array((SELECT count(*) FROM linggan_media_processing_job),(SELECT count(*) FROM linggan_media_materialization),(SELECT count(*) FROM linggan_media_derivative),(SELECT count(*) FROM linggan_runtime_capture_package),(SELECT count(*) FROM linggan_material_reading),(SELECT count(*) FROM linggan_material_reading_selection),(SELECT count(*) FROM linggan_model_invocation))")

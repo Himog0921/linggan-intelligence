@@ -1,5 +1,5 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
-use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
+use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema};
 use crate::{
     ai_foundation::{TaskKey, batch_store::InputRef},
     model_secrets::ModelSecretStore,
@@ -16,10 +16,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 use uuid::Uuid;
-mod creator_account_research;
-mod creator_research;
 mod insights_research;
-mod operating_direction;
 mod ops_title_label;
 mod research_call;
 mod returned;
@@ -208,20 +205,11 @@ async fn fill_slots(
                 TaskKey::OcrRecognition => {
                     ocr_recognition::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                TaskKey::WritingLegacy | TaskKey::CreationTitle => {
-                    writing::execute_writing(&db, &item, secrets.as_ref(), &adapter).await
-                }
                 TaskKey::WorkComparison => {
                     work_comparison::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
-                    operating_direction::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
                 TaskKey::OpsTitleLabel => {
                     ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::CreatorAccountResearch | TaskKey::CreatorResearch => {
-                    creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 _ => Err(ExecutorError::Invalid),
             }

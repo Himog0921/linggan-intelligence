@@ -143,30 +143,10 @@ pub async fn read_comparison(
         LEFT JOIN linggan_ai_batch_item b ON b.batch_ref=baseline.batch_ref AND b.position=c.position
         LEFT JOIN linggan_ai_batch_item_control bc ON bc.item_ref=b.item_ref WHERE comparison.comparison_ref=$1")
         .bind(comparison).bind(position as i64).fetch_optional(&mut *tx).await?.ok_or(FoundationError::NotFound)?;
-    let input =
+    let _input =
         serde_json::from_value::<super::batch_store::InputRef>(comparison["inputRef"].clone())
             .map_err(|_| FoundationError::Invalid)?;
-    let (readable, qualification) =
-        if let super::batch_store::InputRef::WritingPreview { preview_ref } = input {
-            let connected: bool =
-                sqlx::query_scalar("SELECT to_regclass('linggan_creation_ai_preview') IS NOT NULL")
-                    .fetch_one(&mut *tx)
-                    .await?;
-            if !connected {
-                return Err(FoundationError::NotConnected);
-            }
-            match crate::content_workbench_ai::execution::readable_preview_in(&mut tx, preview_ref)
-                .await
-            {
-                Ok(readable) => (readable, if readable { "readable" } else { "unavailable" }),
-                Err(crate::content_workbench_ai::AiError::Database(error)) => {
-                    return Err(FoundationError::Database(error));
-                }
-                Err(_) => (false, "unavailable"),
-            }
-        } else {
-            (false, "not_connected")
-        };
+    let (readable, qualification) = (false, "not_connected");
     comparison["sourceQualification"] = serde_json::json!(qualification);
     if !readable {
         for side in ["baseline", "candidate"] {

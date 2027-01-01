@@ -8,10 +8,10 @@
 //! 不用 SQL 抄近路造工单：此前本仓库全部用例都抄近路，于是「建档请求在写工单那一步必然
 //! 撞上 `0042` 的 CHECK」这个 100% 必现的缺陷被 14 条绿测试整齐漏掉。
 
-#[path = "support/domain_fixture.rs"]
-mod domain;
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::domain_fixture as domain;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use domain::{
     ADHD_DOMAIN, FIXTURE_QUOTA, PEER_DOMAIN, discovery_card, search_coverage,

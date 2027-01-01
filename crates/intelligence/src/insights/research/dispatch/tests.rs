@@ -427,8 +427,6 @@ async fn retired_automation_cannot_restart_and_only_bound_history_enters_each_la
          SET enabled=true,auto_submit=true,enabled_from=excluded.enabled_from,next_run_at=excluded.next_run_at",
         "INSERT INTO linggan_content_understanding_automation(domain_ref,enabled)
          VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
-        "INSERT INTO linggan_topic_research_automation(domain_ref,enabled)
-         VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
     ] {
         let blocked=sqlx::query(command).bind(source::D).execute(run.db.pool()).await.unwrap_err();
         assert!(blocked.as_database_error().unwrap().constraint().unwrap().ends_with("_automation_retired"));

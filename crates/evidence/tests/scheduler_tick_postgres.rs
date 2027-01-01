@@ -16,8 +16,8 @@
 //! 失败一律**注入在真实对象上**（改真表的列名、DROP 真表），不搭替身：一个手写的替身会把
 //! 「真实迁移里到底建了什么」这一层缺陷一起藏起来。每个用例用独立 schema，互不干扰。
 
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 
 use fixture::proof_database;
 use linggan_evidence::{

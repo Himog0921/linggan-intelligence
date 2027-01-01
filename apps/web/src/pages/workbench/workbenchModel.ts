@@ -257,7 +257,6 @@ export interface WorkEnvelope {
   savedBy: string;
   revision: Revision;
   sourceStatuses: SourceStatus[];
-  exports: ExportRecord[];
 }
 export type WorkListSummary =
   | { state: 'legacy_reference_unavailable' }
@@ -709,8 +708,7 @@ export const parseEnvelope = shape<WorkEnvelope>({
     excerptId: uuid,
     state: str,
     code: str
-  })),
-  exports: array(parseExportRecord)
+  }))
 });
 const parseAvailableWorkListSummary = shape<Extract<WorkListSummary, { state: 'available' }>>({
   state: value => {

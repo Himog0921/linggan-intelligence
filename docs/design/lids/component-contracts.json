@@ -252,8 +252,7 @@
       ],
       "consumers": [
         "apps/web/src/pages/corpus/evidence/EvidenceControls.tsx",
-        "apps/web/src/pages/corpus/creators/CreatorHomepagePanel.tsx",
-        "apps/web/src/pages/topics/topicOverview.tsx"
+        "apps/web/src/pages/corpus/creators/CreatorHomepagePanel.tsx"
       ],
       "certified": false,
       "nativeStates": [

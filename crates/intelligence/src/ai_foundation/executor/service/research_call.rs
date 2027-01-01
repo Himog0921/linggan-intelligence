@@ -23,7 +23,6 @@ pub(super) struct Input<'a> {
 pub(super) struct Call {
     pub invocation: Uuid,
     pub request: PiRequest,
-    pub prompt_version_ref: Uuid,
 }
 pub(super) async fn prepare_in(
     tx: &mut Transaction<'_, Postgres>,
@@ -120,7 +119,6 @@ pub(super) async fn prepare_in(
     Ok(Call {
         invocation,
         request,
-        prompt_version_ref,
     })
 }
 

@@ -1,8 +1,7 @@
 //! Same worker execution entry and existing media admission, lease and dossier readers.
 //! Private holdout data is supplied only on the local machine and never printed.
 #![allow(dead_code)]
-#[path = "../../../../crates/evidence/tests/support/material_fixture.rs"]
-mod fixture;
+use crate::fixture;
 #[path = "../../src/bin/media_worker_support/mod.rs"]
 mod support;
 use linggan_evidence::*;
@@ -48,7 +47,7 @@ async fn research_detail(db: &Database, work: &str, title: &str, body: &str) {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    super::fixture::dossier::register_research_use(db, public_ref, package).await;
+    crate::content_workbench_fixture::dossier::register_research_use(db, public_ref, package).await;
 }
 
 /// One complete platform list must contain all its pages in the same package.

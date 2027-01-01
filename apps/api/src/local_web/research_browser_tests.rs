@@ -38,12 +38,14 @@ async fn legacy_research_writes_are_unroutable() {
     for path in [
         "/api/local/comment-research/v2/overview",
         "/api/local/comment-research/v2/runs",
-        "/api/local/topic-research/runs",
     ] {
         let reply = app.clone().oneshot(Request::builder().uri(format!("{path}?domainRef={domain}"))
             .header("Host","127.0.0.1:3000").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
     }
+    let retired_topic_runs = app.clone().oneshot(Request::builder().uri(format!("/api/local/topic-research/runs?domainRef={domain}"))
+        .header("Host","127.0.0.1:3000").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(retired_topic_runs.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

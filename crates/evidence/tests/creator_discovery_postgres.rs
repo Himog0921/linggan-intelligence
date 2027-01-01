@@ -1,11 +1,9 @@
-#[path = "support/material_fixture.rs"]
-mod fixture;
+#[allow(unused_imports)]
+use crate::material_fixture as fixture;
 #[path = "creator_discovery/list_read.rs"]
 mod list_read;
 #[path = "creator_discovery/media.rs"]
 mod media;
-#[path = "support/creator_research_fixture.rs"]
-mod research;
 use linggan_contracts::{
     EvidenceQuery,
     creator_discovery::{CreatorScope, creator_key},
@@ -415,8 +413,17 @@ async fn handbook_fixture_and_same_work_counterexamples() {
     for (i, (_, _, relevance, personal)) in fixture.iter().enumerate() {
         let w = data.works.iter().find(|w| w.work_ref == refs[i]).unwrap();
         let ids: Vec<_> = w.fragments.iter().map(|f| &f.fragment_id).take(1).collect();
-        let result = json!({"relevance":{"value":relevance,"reason":"合成依据","evidenceFragmentIds":ids},"traits":{"personal_experience":{"value":if *personal{"yes"}else{"no"},"reason":"合成依据","evidenceFragmentIds":ids}},"topicHints":[]});
-        research::seed_work(&db, D, w.work_ref, &w.fingerprint, result).await;
+        let overrides = json!({
+            "relevance": {"value": {"value": relevance}, "supportFragmentIds": ids, "actor": "fixture", "at": "2026-10-08"},
+            "personal_experience": {"value": {"value": if *personal { "yes" } else { "no" }}, "supportFragmentIds": ids, "actor": "fixture", "at": "2026-10-08"}
+        });
+        sqlx::query("INSERT INTO linggan_creator_work_override(domain_ref,work_public_ref,manual_overrides) VALUES($1,$2,$3)")
+            .bind(D)
+            .bind(w.work_ref)
+            .bind(overrides)
+            .execute(db.pool())
+            .await
+            .unwrap();
     }
     for author in [1, 2] {
         let key = format!("A{author}");
@@ -564,62 +571,6 @@ async fn handbook_fixture_and_same_work_counterexamples() {
         aggregate(&data, &recent_with_viral)["items"][0]["authorExternalId"],
         "A5",
         "an explicit recent sort must win over the viral filter"
-    );
-    research::replace_hints(
-        &db,
-        D,
-        refs[2],
-        json!([{"text":"具体方向","evidenceFragmentIds":[]}]),
-    )
-    .await;
-    let topic_data = load(&db, &q).await.unwrap();
-    let mut hint_scope = q.base();
-    hint_scope.topic_hint = Some("具体方向".into());
-    assert_eq!(aggregate(&topic_data, &hint_scope)["total"], 1);
-    assert_eq!(
-        aggregate(&topic_data, &hint_scope)["items"][0]["authorExternalId"],
-        "A2"
-    );
-    assert_eq!(
-        linggan_evidence::creator_discovery::matching_work_refs(&topic_data, &hint_scope),
-        vec![refs[2]]
-    );
-    let hint_work = topic_data
-        .works
-        .iter()
-        .find(|w| w.work_ref == refs[2])
-        .unwrap();
-    assert!(hint_work.analysis["resultAtDisplay"].is_string());
-    assert_eq!(
-        hint_work.analysis["supportFragments"][0]["workRef"],
-        refs[2].to_string()
-    );
-    for (work, hints) in [
-        (refs[0], r#"[{"text":"方向 A"},{"text":"方向 B"}]"#),
-        (refs[1], r#"[{"text":"方向 C"}]"#),
-    ] {
-        research::replace_hints(&db, D, work, serde_json::from_str(hints).unwrap()).await;
-    }
-    let multi_hint_data = load(&db, &q).await.unwrap();
-    let a1_global = aggregate(&multi_hint_data, &q)["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["authorExternalId"] == "A1")
-        .unwrap()
-        .clone();
-    assert_eq!(a1_global["topicHints"], json!(["方向 A", "方向 B"]));
-    let mut third_hint = q.base();
-    third_hint.topic_hint = Some("方向 C".into());
-    let a1_selected = aggregate(&multi_hint_data, &third_hint);
-    assert_eq!(a1_selected["total"], 1);
-    assert_eq!(
-        a1_selected["items"][0]["topicHints"][0], "方向 C",
-        "the exact matched phrase cannot disappear behind the global two-phrase summary"
-    );
-    assert_eq!(
-        a1_selected["items"][0]["representatives"][0]["workRef"],
-        refs[1].to_string()
     );
     assert_ne!(a["items"][0]["creatorKey"], a["items"][1]["creatorKey"]);
     let same_name = a["items"]

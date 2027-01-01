@@ -19,20 +19,12 @@ pub(crate) async fn lock(
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum RequestOwner {
     Work,
-    Asset,
-    ExportFreeze,
-    ExportCommand,
-    AiExecution,
     Template,
 }
 impl RequestOwner {
     fn name(self) -> &'static str {
         match self {
             Self::Work => "work",
-            Self::Asset => "asset",
-            Self::ExportFreeze => "export_freeze",
-            Self::ExportCommand => "export_command",
-            Self::AiExecution => "ai_execution",
             Self::Template => "template",
         }
     }
@@ -41,7 +33,7 @@ async fn request_owners(
     tx: &mut Transaction<'_, Postgres>,
     request: Uuid,
 ) -> Result<Vec<String>, WorkbenchError> {
-    Ok(sqlx::query_scalar("SELECT 'work' FROM linggan_creation_request WHERE request_ref=$1 UNION ALL SELECT 'asset' FROM linggan_creation_asset WHERE request_ref=$1 UNION ALL SELECT 'export_freeze' FROM linggan_creation_export WHERE request_ref=$1 UNION ALL SELECT 'export_command' FROM linggan_creation_export_request WHERE request_ref=$1 UNION ALL SELECT 'ai_execution' FROM linggan_creation_ai_request WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template_status WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template_revision WHERE request_ref=$1")
+    Ok(sqlx::query_scalar("SELECT 'work' FROM linggan_creation_request WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template_status WHERE request_ref=$1 UNION ALL SELECT 'template' FROM linggan_creation_template_revision WHERE request_ref=$1")
         .bind(request).fetch_all(&mut **tx).await?)
 }
 /// Every creation command uses the same UUID lock, including AI and binary uploads.
@@ -122,46 +114,6 @@ pub async fn read_request(
         redact(&mut tx, domain, &mut receipt.revision.document).await?;
         tx.commit().await?;
         return Ok(json!({"requestId":request,"kind":"work","receipt":receipt}));
-    }
-    if let Some(id) = sqlx::query_scalar::<_, Uuid>(
-        "SELECT export_ref FROM linggan_creation_export WHERE request_ref=$1",
-    )
-    .bind(request)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
-        let export = super::exports::read_in(&mut tx, id).await?;
-        let revision = super::exports::qualify(&mut tx, export.work_id, export.revision_id).await?;
-        tx.commit().await?;
-        return Ok(
-            json!({"requestId":request,"kind":"export","receipt":{"export":export,"revision":revision}}),
-        );
-    }
-    if let Some(value) = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT receipt FROM linggan_creation_export_request WHERE request_ref=$1",
-    )
-    .bind(request)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
-        let export: ExportRecord = serde_json::from_value(value)?;
-        let revision = super::exports::qualify(&mut tx, export.work_id, export.revision_id).await?;
-        tx.commit().await?;
-        return Ok(
-            json!({"requestId":request,"kind":"export","receipt":{"export":export,"revision":revision}}),
-        );
-    }
-    if let Some(row) =
-        sqlx::query("SELECT asset_ref,work_ref FROM linggan_creation_asset WHERE request_ref=$1")
-            .bind(request)
-            .fetch_optional(&mut *tx)
-            .await?
-    {
-        let receipt =
-            super::assets::asset_in(&mut tx, row.try_get("work_ref")?, row.try_get("asset_ref")?)
-                .await?;
-        tx.commit().await?;
-        return Ok(json!({"requestId":request,"kind":"asset","receipt":receipt}));
     }
     Err(WorkbenchError::NotFound)
 }

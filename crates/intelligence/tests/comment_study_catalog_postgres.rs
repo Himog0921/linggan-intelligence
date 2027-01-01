@@ -1,8 +1,8 @@
 //! Isolated P1 schema/cache proofs. No real data, provider, scheduler or shared migration.
-#[path = "../../evidence/tests/support/material_fixture.rs"]
-mod fixture;
-#[path = "support/comment_research_fixture.rs"]
-mod research_fixture;
+#[allow(unused_imports)]
+use crate::fixture;
+#[allow(unused_imports)]
+use crate::comment_research_fixture as research_fixture;
 
 use fixture::{proof_database, submit_package_at};
 use linggan_intelligence::comment_study_catalog::refresh_clean_cache;

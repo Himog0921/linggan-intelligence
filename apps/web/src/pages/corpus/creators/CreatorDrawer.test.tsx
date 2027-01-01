@@ -302,7 +302,7 @@ describe('依据抽屉 · 研究线索（按作品分组）', () => {
     expect(within(group).getAllByText(/自动依据更新于 2026-10-14 10:00/)).toHaveLength(1);
     expect(within(group).queryByText('单篇作品研究')).toBeNull();
     expect(within(group).getByRole('link', { name: '打开原作品 →' })).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: '检查研究底稿' })).toBeInTheDocument();
+    expect(within(group).queryByRole('button', { name: '检查研究底稿' })).toBeNull();
     expect(within(group).getAllByRole('button', { name: /补充|调整/ }).length).toBeGreaterThan(0);
   });
 });
