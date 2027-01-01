@@ -76,9 +76,6 @@ mod model_settings;
 mod ocr_recognition;
 #[cfg(test)]
 mod ocr_recognition_browser_tests;
-mod offline_preview;
-#[cfg(test)]
-mod offline_preview_tests;
 mod ops;
 mod ops_api;
 mod insights_api;
@@ -107,12 +104,6 @@ mod research_dossier;
 mod research_dossier_tests;
 mod station_view;
 mod target_drawer;
-#[cfg(test)]
-mod topic_browser_tests;
-mod topic_map;
-mod topic_workspace;
-#[cfg(test)]
-mod topic_workspace_tests;
 mod web_app;
 #[cfg(test)]
 mod web_app_tests;
@@ -231,13 +222,10 @@ fn router_with_public_access(
         .merge(creators::routes())
         .merge(corpus_shell_api::routes())
         .merge(automation_readiness_api::routes())
-        .merge(topic_workspace::routes())
-        .merge(topic_map::routes(state.database.database().cloned()))
         .merge(comment_study::routes())
         .merge(model_settings::routes())
         .merge(ai_settings::routes())
         .merge(content_understanding_api::routes())
-        .merge(offline_preview::routes())
         .merge(ops_auth::routes())
         .merge(web_app::routes())
         .merge(web_app::authenticated_routes())

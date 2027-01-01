@@ -157,10 +157,8 @@ if [[ "${1:-}" == "--note-analysis" || "${1:-}" == "--ai-foundation" || "${1:-}"
   fi
   if [[ "${1:-}" == "--ai-readonly" ]]; then
     export CREATOR_PROOF_NODE="$(command -v node)"
-    AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test postgres --locked -- topic_map_postgres:: --ignored --nocapture
-    cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: --locked -- --ignored --nocapture
-    cargo_proof -p linggan-intelligence --lib topic_map::page_snapshot::tests:: --locked -- --ignored --nocapture
-    echo "Canonical creator input and frozen Topic Map source/read qualification proofs passed"
+    cargo_proof -p linggan-intelligence --lib ai_foundation::content_understanding::history_postgres:: --locked -- --ignored --nocapture
+    echo "Canonical creator input and frozen content understanding read qualification proofs passed"
     exit 0
   fi
   if [[ "${1:-}" == "--ai-install" ]]; then

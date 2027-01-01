@@ -754,20 +754,28 @@ async fn ai_settings_http_comment_creator_and_topic_execution_cannot_be_reenable
  {
     let db = fixture::proof_database("ai_retired_business_routes").await;
     let app = app_with_database(db.clone());
-    for (uri, payload) in [
-        (
-            "/api/local/creator-discovery-analysis/retry".to_string(),
-            json!({"domain":Uuid::new_v4()}),
-        ),
-        (
-            "/api/local/topic-map/research/commands".to_string(),
-            json!({"action":"configure","requestRef":Uuid::new_v4(),"domainRef":Uuid::new_v4(),"modelConfigRef":Uuid::new_v4(),"dailyTokenLimit":1024,"runTokenLimit":1024,"automaticEnabled":true,"collectionEnabled":true}),
-        ),
-    ] {
-        let (status, value) = call(app.clone(), &uri, Some(payload)).await;
-        assert_eq!(status, StatusCode::GONE, "{uri}: {value}");
-        assert_eq!(value["error"], "ai_legacy_execution_retired");
-    }
+    let (status, value) = call(
+        app.clone(),
+        "/api/local/creator-discovery-analysis/retry",
+        Some(json!({"domain":Uuid::new_v4()})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE, "{value}");
+    assert_eq!(value["error"], "ai_legacy_execution_retired");
+    let topic_retired = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/local/topic-map/research/commands")
+                .header("Host", "127.0.0.1:3000")
+                .header("Content-Type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(topic_retired.status(), StatusCode::NOT_FOUND);
     let response=app.clone().oneshot(Request::builder().method("PUT").uri("/api/local/creator-discovery-policy").header("Host","127.0.0.1:3000").header("Content-Type","application/json")
         .body(Body::from(json!({"domain":Uuid::new_v4(),"revision":0,"likeThreshold":10,"analysisEnabled":true,"configRef":Uuid::new_v4(),"dailyTokenLimit":1024}).to_string())).unwrap()).await.unwrap();
     assert_eq!(

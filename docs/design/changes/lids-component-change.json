@@ -1,12 +1,12 @@
 {
   "kind": "implementation_fix",
-  "reason": "旧写稿页下线，登记新版创作页使用的共享操作、检索框与图标，统一运营导航。",
-  "authorization": "用户确认运营页头统一、历史编辑和发布登记迁入新版",
+  "reason": "下线旧主题图谱与 Topic 工作区页面，移除 LIDS 组件契约与目录源中的已删除 pages/topics 引用。",
+  "authorization": "用户批准产品减法 RFC 并授权连续执行 Phase 4 下线旧主题图谱模块",
   "componentFingerprints": {
     "C09": "80d3314ab9874be4a0213dc9951c6dfb386d53820915422d8282c2856de89a63",
     "C16": "a5ddb7de1c539bc4daa821f7cac7e3d906dbe14671e2f40cc8568329b46200b7",
     "ICON-B-001": "3559296c0f257a55dad6a3dacc634bfc4a76d50ce59fbf7027e7d952cc450c80",
-    "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",
+    "C26": "942890ac90de0e699067be014d04354f188a81ad4dd4a5819c009d905128493b",
     "C17": "e5474b9398e3a9b816b4837e7c5c351f25c59569df3b33d61912b9b17fc28302",
     "C42": "59267d41aaf2b6adabfe34d78251e68ed269d956c822e080f17003e2449bedb1",
     "C41": "4aa129123e26f9436eb99d13c8b86ae52822d2a6be5df31b77e4aba469c9a778",

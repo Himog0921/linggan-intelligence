@@ -1264,6 +1264,11 @@
     {
       "id": "0321_retire_content_workbench_legacy",
       "sha256": "32eecc560adc87ab41edf1f45bd78a1c6e79726c89a94f54c0c3f97a412a48e2"
+    },
+    {
+      "id": "0322_retire_legacy_topics",
+      "file": "database/migrations/0322_retire_legacy_topics.sql",
+      "sha256": "bb6acc225333d4df1a80fcc4ea6217a972b88f5f74fa9f0830c0d5c4092a8d8b"
     }
   ],
   "fixtures": {
@@ -1565,7 +1570,8 @@
         "0318_fix_collection_user_order_dedup",
         "0319_writing_plan_visibility",
         "0320_retire_creator_research",
-        "0321_retire_content_workbench_legacy"
+        "0321_retire_content_workbench_legacy",
+        "0322_retire_legacy_topics"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1833,7 +1839,8 @@
         "0318_fix_collection_user_order_dedup",
         "0319_writing_plan_visibility",
         "0320_retire_creator_research",
-        "0321_retire_content_workbench_legacy"
+        "0321_retire_content_workbench_legacy",
+        "0322_retire_legacy_topics"
       ]
     }
   }

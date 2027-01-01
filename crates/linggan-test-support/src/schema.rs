@@ -489,6 +489,8 @@ pub const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../database/migrations/0321_retire_content_workbench_legacy.sql"),
     "\n",
+    include_str!("../../../database/migrations/0322_retire_legacy_topics.sql"),
+    "\n",
     "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
@@ -743,6 +745,7 @@ pub const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0319_writing_plan_visibility','89823675a340a36ceb52686cd6ab131adc029eaada9e762591c6fae92196e24d');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0320_retire_creator_research','4a92069b4b16df0683ec2a974bbf07ca44095d61ecaf95ddb96efe5b37340222');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0321_retire_content_workbench_legacy','32eecc560adc87ab41edf1f45bd78a1c6e79726c89a94f54c0c3f97a412a48e2');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0322_retire_legacy_topics','bb6acc225333d4df1a80fcc4ea6217a972b88f5f74fa9f0830c0d5c4092a8d8b');\n",
 );
 
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};

@@ -39,12 +39,9 @@ test('governance, delivery infrastructure and unknown paths select every proof',
 test('existing domain proof coverage is retained and unions across files', () => {
   const cases = [
     ['apps/web/src/pages/collection/TasksPage.tsx', ['web']],
-    ['apps/web/src/pages/topics/TopicsPage.tsx', ['web', 'web_real_chain', 'topic']],
-    ['apps/web/src/styles/theme.css', ['web', 'topic']],
-    ['apps/web/package-lock.json', ['ocr_recognition', 'web', 'web_real_chain', 'topic']],
-    ['apps/web/test/e2e/topic-main.mjs', ['web', 'topic']],
-    ['apps/api/src/local_web/topic_workspace.rs', ['ai', 'clippy', 'web', 'web_real_chain', 'topic']],
-    ['apps/api/src/local_web/web_app_tests.rs', ['ai', 'clippy', 'web', 'web_real_chain', 'topic']],
+    ['apps/web/src/styles/theme.css', ['web']],
+    ['apps/web/package-lock.json', ['ocr_recognition', 'web', 'web_real_chain']],
+    ['apps/api/src/local_web/web_app_tests.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
     ['apps/api/src/local_web/ocr_recognition.rs', ['ai', 'clippy', 'ocr_recognition', 'web', 'web_real_chain']],
     ['apps/api/src/main.rs', ['clippy', 'web', 'web_real_chain']],
     ['apps/pi-adapter/src/index.ts', ['ai', 'ocr_recognition']],
@@ -75,7 +72,7 @@ test('existing domain proof coverage is retained and unions across files', () =>
     ['docs/design/changes/lids-component-change.json', ['web']],
   ];
   for (const [path, expected] of cases) assert.deepEqual(selected([path]), expected, path);
-  assert.deepEqual(selected(['docs/README.md', 'apps/web/src/pages/topics/TopicsPage.tsx', 'crates/evidence/src/ocr_adoption.rs']), ['clippy', 'material_reading', 'web', 'web_real_chain', 'topic']);
+  assert.deepEqual(selected(['docs/README.md', 'apps/web/src/pages/collection/TasksPage.tsx', 'crates/evidence/src/ocr_adoption.rs']), ['clippy', 'material_reading', 'web']);
 });
 
 test('insights changes retain the isolated PostgreSQL proof', () => {
@@ -193,11 +190,11 @@ test('every current browser script has an explicit proof or manual-only classifi
     'insights-research-real-chain.mjs',
     'insights-topics-real-chain.mjs',
     'creators-real-chain.mjs', 'evidence-plugin-entry.mjs',
-    'evidence-real-chain.mjs', 'login-react.mjs', 'offline-preview.mjs',
+    'evidence-real-chain.mjs', 'login-react.mjs',
     'ops-publication-reads.mjs',
     'ops-real-chain.mjs', 'research-dossier-v2.mjs', 'settings-real-chain.mjs',
-    'settings-trials-real-chain.mjs', 'topics-real-chain.mjs', 'workbench-real-chain.mjs',
-    'login-lifecycle.mjs', 'shell-layout.mjs', 'topic-workspace-real-chain.mjs',
+    'settings-trials-real-chain.mjs', 'workbench-real-chain.mjs',
+    'login-lifecycle.mjs', 'shell-layout.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
   const webVisual = ['insights-discovery.mjs', 'insights-research.mjs', 'insights-materials.mjs'];
@@ -205,7 +202,6 @@ test('every current browser script has an explicit proof or manual-only classifi
     'insights-research-compat.mjs', // Requires a separately built P10 client and opt-in G1 fixture.
     'insights-live.mjs', // Requires an isolated database restore and opt-in local accounts.
     'ops-visual.mjs', 'ops-content-lens.mjs', 'ops-content-lens-adjudication.mjs', 'team-member-scroll.mjs',
-    'topics-performance.mjs', 'topics-pixels.py', 'topics-visual.mjs',
   ];
   assert.deepEqual(readdirSync(join(root, 'apps/web/test/e2e')).sort(),
     [...realChain, ...ocrAudit, ...webVisual, ...manualOnly].sort(), 'new scripts need a deliberate CI route');
@@ -269,7 +265,7 @@ test('Git diff uses merge-base, includes deleted and renamed paths, and preserve
 
 const delivery = readFileSync(join(root, '.github/workflows/delivery.yml'), 'utf8');
 const gate = delivery.split("node --input-type=module <<'JS'\n")[1]?.split('\n          JS')[0];
-const jobs = { ai: 'ai', clippy: 'clippy', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic', 'browser-plugin': 'browser_plugin' };
+const jobs = { ai: 'ai', clippy: 'clippy', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', 'browser-plugin': 'browser_plugin' };
 function gateResult(selectedSuites, mutate = () => {}) {
   const needs = { preflight: { result: 'success', outputs: {} } };
   for (const [job, suite] of Object.entries(jobs)) {
@@ -300,7 +296,7 @@ test('the actual final gate rejects missing, failed, cancelled or skipped select
 });
 
 test('active workflows have a single PR entrypoint and all proofs depend on preflight', () => {
-  const workflows = ['ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui', 'browser-plugin'];
+  const workflows = ['ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'browser-plugin'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.match(source, /on:\n  workflow_call:/);
@@ -313,7 +309,7 @@ test('active workflows have a single PR entrypoint and all proofs depend on pref
   }
   assert.match(delivery, /ready_for_review/);
   assert.doesNotMatch(delivery, /\.draft/);
-  assert.match(delivery, /needs: \[preflight, ai, clippy, material-reading, ocr-recognition, web, web-real-chain, topic, browser-plugin\]/);
+  assert.match(delivery, /needs: \[preflight, ai, clippy, material-reading, ocr-recognition, web, web-real-chain, browser-plugin\]/);
   assert.match(delivery, /if: always\(\)/);
 });
 
@@ -350,7 +346,7 @@ test('metadata edits cannot cancel proof or overwrite its required gate; base re
 });
 
 test('preflight and every reusable proof check out the same PR event head', () => {
-  const workflows = ['delivery', 'ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui', 'browser-plugin'];
+  const workflows = ['delivery', 'ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'browser-plugin'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     const checkouts = source.match(/uses: actions\/checkout@/g) ?? [];
@@ -365,7 +361,7 @@ test('main push always runs the full suite without cancelling earlier main commi
   assert.ok(delivery.includes('push:\n    branches: [main]'));
   assert.ok(delivery.includes("github.event_name == 'push' && format('delivery-main-"));
   assert.ok(delivery.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
-  assert.ok(delivery.includes('for suite in ai clippy material_reading ocr_recognition web web_real_chain topic browser_plugin'));
+  assert.ok(delivery.includes('for suite in ai clippy material_reading ocr_recognition web web_real_chain browser_plugin'));
   for (const workflow of ['ai-gen1-foundation', 'web-real-chain']) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.ok(source.includes('fail-fast: false'));
@@ -422,8 +418,6 @@ test('Delivery executes current creator, saved-source and OCR proof targets with
   const runner = readFileSync(join(root, 'scripts/test-research-dossier-postgres.sh'), 'utf8');
   const readonly = runner.split('if [[ "${1:-}" == "--ai-readonly" ]]; then')[1]?.split('\n  fi')[0];
   assert.ok(readonly, 'inspect the actual Delivery mode');
-  assert.match(readonly, /cargo_proof -p linggan-intelligence --test postgres --locked -- topic_map_postgres:: /);
-  assert.match(readonly, /cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: /);
   assert.match(readonly, /export CREATOR_PROOF_NODE=/);
   assert.match(runner, /source scripts\/cargo-proof\.sh/);
   assert.doesNotMatch(runner, /\bcargo test\b/, 'all filtered dossier proof calls guard against zero selected tests');
@@ -455,28 +449,4 @@ test('current OCR runner selects every declared current execution test without l
  assert.match(runner,/cargo_proof -p linggan-worker --test worker --locked -- ocr_recognition_postgres:: --ignored/);
  assert.doesNotMatch(runner,/--test ocr_quality_audit|manual-adoption/);
  assert.match(readFileSync(join(root,'.github/workflows/ocr-recognition.yml'),'utf8'),/test-ocr-recognition-postgres\.sh --browser/);
-});
-
-test('topic retirement and historical Core consumption run topic and AI checks', () => {
-  for (const path of [
-    'database/migrations/0200_topic_research_automation.sql',
-    'crates/intelligence/src/topic_map_research/core_source.rs',
-    'crates/intelligence/src/ai_foundation/topic_research_automation.rs',
-    'crates/intelligence/src/ai_foundation/executor/queue.rs',
-    'crates/intelligence/src/ai_foundation/executor/research_retirement_tests.rs',
-  ]) {
-    const result = selected([path]);
-    for (const suite of ['ai', 'topic']) assert.ok(result.includes(suite), `${path}: ${suite}`);
-  }
-});
-
-test('deleting the former topic ordering SQL or fixture still requires topic and AI proofs', () => {
-  for (const removed of [
-    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
-    'crates/intelligence/tests/support/topic_resolution_order.rs',
-  ]) {
-    const result = selected([removed]);
-    assert.ok(result.includes('topic'), removed);
-    assert.ok(result.includes('ai'), removed);
-  }
 });

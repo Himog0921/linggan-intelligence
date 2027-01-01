@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Fragment, type ReactNode } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
-import { CommentAssignments } from '../../topics/CommentAssignments';
 import { parseCommentDetail } from './commentDtos';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { Drawer } from './Drawer';
@@ -82,7 +81,6 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
                 {signal.problem ? <p><span className={c('muted')}>问题归属</span> <button type="button" className={c('text-action')} onClick={() => nav.problem(signal.problem!.problemRef, { related: true })}>{signal.problem.label} <IntelligenceIcon name="forward" size={16} /></button></p> : null}
               </Fragment>) : <p>{result.outcome === 'needs_context' ? '需要更多语境。' : '未发现可研究信号。'}{result.reason}</p>}
             </div>
-            {result.signals.length ? <CommentAssignments domain={domain} work={commentKey.workRef} request={result.requestRef} compact /> : null}
           </> : !running && !failed ? <p className={c('view-status')}>尚未产生有效研究结果。</p> : null}
         </>}
       </Section> : null}

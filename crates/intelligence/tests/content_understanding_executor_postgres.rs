@@ -75,8 +75,6 @@ async fn single_research_schema_retires_legacy_tasks_and_cannot_restart_old_auto
         "INSERT INTO linggan_comment_research_automation(domain_ref,enabled,auto_submit,enabled_from,next_run_at)
          VALUES($1,true,true,scope_001_now(),scope_001_now()) ON CONFLICT(domain_ref)
          DO UPDATE SET enabled=true,auto_submit=true,enabled_from=scope_001_now(),next_run_at=scope_001_now()",
-        "INSERT INTO linggan_topic_research_automation(domain_ref,enabled)
-         VALUES($1,true) ON CONFLICT(domain_ref) DO UPDATE SET enabled=true",
     ] {
         let error = sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(dossier::DOMAIN).execute(db.pool()).await.unwrap_err();

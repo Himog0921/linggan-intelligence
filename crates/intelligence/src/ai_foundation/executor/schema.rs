@@ -55,6 +55,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     migration!("0312_ai_equal_input_and_cache_write_quote"),
     migration!("0320_retire_creator_research"),
     migration!("0321_retire_content_workbench_legacy"),
+    migration!("0322_retire_legacy_topics"),
 ];
 
 pub(super) async fn require_ready(db: &Database) -> Result<(), ExecutorError> {

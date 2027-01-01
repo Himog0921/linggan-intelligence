@@ -118,10 +118,7 @@ cargo test -p linggan-intelligence --test postgres --locked \
     -- --ignored --exact content_workbench_sources_postgres::creator_context_works_and_comments_stay_out_of_the_creation_source_directories --test-threads=1
 cargo test -p linggan-intelligence --test postgres --locked \
     -- --ignored --exact content_workbench_sources_postgres::reference_role_cannot_borrow_another_domains_primary_comment_access --test-threads=1
-cargo test -p linggan-intelligence --test postgres --locked \
-    -- --ignored --exact topic_map_postgres::complete_canonical_map_dedup_unknown_history_and_idempotent_alternative --test-threads=1
 cargo test -p linggan-intelligence --lib --locked operations_publications_drive_own_coverage -- --ignored --test-threads=1
-cargo test -p linggan-api --bin linggan-api --locked topic_import_and_read_compose_exact_work_resources_without_copying_them -- --ignored --test-threads=1
 cargo test -p linggan-evidence --test postgres --locked \
     -- --ignored --exact media_processing_concurrency_postgres::first_party_video_is_never_leased_for_asr_but_thumbnail_remains_available --test-threads=1
 cargo test -p linggan-evidence --test postgres --locked \

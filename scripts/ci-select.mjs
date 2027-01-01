@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const suites = ['ai', 'clippy', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'topic', 'browser_plugin'];
+export const suites = ['ai', 'clippy', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'browser_plugin'];
 
 // These patterns preserve the former pull_request.paths coverage while splitting
 // the Web proof in two. Unknown paths and delivery changes run every proof.
@@ -96,9 +96,7 @@ const paths = {
     'apps/worker/src/bin/research_dossier.rs', 'database/migrations/0129_note_material_hashtags.sql',
     'database/migrations/0130_note_material_snapshot.sql',
     'crates/intelligence/src/ops_ledger/read/creation_read.rs',
-    'crates/intelligence/Cargo.toml', 'crates/intelligence/src/note_interpretation_offline.rs',
-    'crates/intelligence/src/note_interpretation_offline/**',
-    'crates/intelligence/tests/note_interpretation_offline.rs',
+    'crates/intelligence/Cargo.toml',
     'crates/intelligence/src/comment_study_run/**',
     'crates/intelligence/tests/comment_study_start_postgres.rs',
     'scripts/test-comment-study-productization-postgres.sh',
@@ -113,27 +111,6 @@ const paths = {
   ],
   web_real_chain: [],
   browser_plugin: ['plugins/linggan-intelligence-browser/**'],
-  topic: [
-    'database/migrations/0200_topic_research_automation.sql',
-    'database/migrations/0201_topic_angle_handoff.sql',
-    'database/migrations/0202_topic_core_merge_prompts.sql',
-    'database/migrations/0207_topic_single_pass.sql',
-    'database/migrations/0285_topic_g4_shadow.sql',
-    'database/migrations/0286_topic_g4_work_queue.sql',
-    'crates/intelligence/src/ai_foundation/topic_g4_shadow*', 'crates/intelligence/src/ai_foundation/topic_g4_shadow/**',
-    'crates/intelligence/tests/topic_research_executor_postgres.rs',
-    'apps/worker/src/bin/topic_g4_shadow.rs',
-    'crates/intelligence/src/topic_map*', 'crates/intelligence/src/topic_map*/**',
-    'crates/intelligence/src/ai_foundation/topic_research*', 'crates/intelligence/src/ai_foundation/topic_research*/**',
-    'crates/intelligence/src/ai_foundation/executor/queue.rs',
-    'crates/intelligence/src/ai_foundation/executor/research_retirement_tests.rs',
-    // Keep deletions from older revisions in the topic proof.
-    'crates/intelligence/src/ai_foundation/executor/topic_resolution_order.sql',
-    'crates/intelligence/tests/support/topic_resolution_order.rs',
-    'apps/web/src/styles/**', 'apps/web/src/pages/topics/**', 'apps/web/test/e2e/topic*',
-    'apps/web/package-lock.json', 'apps/api/src/local_web/topic_workspace*',
-    'apps/api/src/local_web/web_app*',
-  ],
 };
 
 // Keep all existing backend consumers covered when the web route grows. Only
@@ -162,10 +139,6 @@ paths.web_real_chain = [
   'apps/web/src/pages/corpus/comments/CommentResearch.tsx',
   'apps/web/src/pages/corpus/comments/CommentResearchSelection.tsx',
   'apps/web/src/pages/corpus/comments/ResearchDashboard.tsx',
-  'apps/web/src/pages/topics/TopicResearchFlow.tsx',
-  'apps/web/src/pages/topics/OperatingDirections.tsx',
-  'apps/web/src/pages/topics/DirectionGeneration.tsx',
-  'apps/web/src/pages/topics/TopicAutomation.tsx',
   'apps/web/src/pages/collection/collectionCommand.ts',
   'apps/web/src/pages/collection/CollectionFrame.tsx',
   'apps/web/src/pages/collection/targets/inspection/useInspectionRead.ts',
@@ -182,9 +155,6 @@ paths.web_real_chain = [
   'apps/web/src/pages/ops/OpsPage.tsx',
   'apps/web/src/pages/settings/AccountSecurityPage.tsx',
   'apps/web/src/pages/workbench/draftChecks.ts',
-  'apps/web/src/pages/topics/topicRequest.ts',
-  'apps/web/src/pages/topics/startup.ts',
-  'apps/web/src/pages/topics/TopicsPage.tsx',
   'apps/web/src/pages/insights/**',
   // These scripts are launched by the Rust/PostgreSQL proof runners below.
   // A test-only edit must execute the test it changes.
@@ -196,14 +166,11 @@ paths.web_real_chain = [
   'apps/web/test/e2e/login-react.mjs',
   'apps/web/test/e2e/login-lifecycle.mjs',
   'apps/web/test/e2e/shell-layout.mjs',
-  'apps/web/test/e2e/topic-workspace-real-chain.mjs',
-  'apps/web/test/e2e/offline-preview.mjs',
   'apps/web/test/e2e/ops-publication-reads.mjs',
   'apps/web/test/e2e/ops-real-chain.mjs',
   'apps/web/test/e2e/research-dossier-v2.mjs',
   'apps/web/test/e2e/settings-real-chain.mjs',
   'apps/web/test/e2e/settings-trials-real-chain.mjs',
-  'apps/web/test/e2e/topics-real-chain.mjs',
   'apps/web/test/e2e/workbench-real-chain.mjs',
 ];
 

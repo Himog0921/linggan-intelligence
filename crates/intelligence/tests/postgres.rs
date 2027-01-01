@@ -112,11 +112,3 @@ mod ops_ledger_read_postgres;
 mod ops_overview_postgres;
 #[path = "target_inspection_postgres.rs"]
 mod target_inspection_postgres;
-#[path = "topic_map_postgres.rs"]
-mod topic_map_postgres;
-#[path = "topic_map_search_postgres.rs"]
-mod topic_map_search_postgres;
-#[path = "topic_research_executor_postgres.rs"]
-mod topic_research_executor_postgres;
-#[path = "topic_workspace_postgres.rs"]
-mod topic_workspace_postgres;

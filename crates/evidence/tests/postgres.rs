@@ -80,5 +80,3 @@ mod scheduler_tick_postgres;
 mod session_timezone_postgres;
 #[path = "target_inspector_postgres.rs"]
 mod target_inspector_postgres;
-#[path = "topic_map_comment_budget_postgres.rs"]
-mod topic_map_comment_budget_postgres;

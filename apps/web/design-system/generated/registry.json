@@ -1313,7 +1313,6 @@
         "apps/web/src/pages/corpus/creators/SearchField.tsx",
         "apps/web/src/pages/corpus/creators/creatorsQuery.ts",
         "apps/web/src/pages/ops/OpsFrame.tsx",
-        "apps/web/src/pages/topics/TopicsPage.tsx",
         "apps/web/src/pages/workbench/ImagePages.tsx",
         "apps/web/src/pages/workbench/MaterialBrowser.tsx",
         "apps/web/src/pages/workbench/WorkbenchPage.tsx",
@@ -1456,8 +1455,6 @@
         "apps/web/src/pages/settings/ConnectionDialog.tsx",
         "apps/web/src/pages/settings/ModelSettingsPage.tsx",
         "apps/web/src/pages/settings/modelSettingsModel.ts",
-        "apps/web/src/pages/topics/TopicsPage.tsx",
-        "apps/web/src/pages/topics/WorkspacePage.tsx",
         "apps/web/src/pages/workbench/ImagePages.tsx",
         "apps/web/src/pages/workbench/MaterialBrowser.tsx",
         "apps/web/src/pages/workbench/WorkbenchPage.tsx",
@@ -1580,7 +1577,6 @@
         "apps/web/src/pages/corpus/creators/SearchField.tsx",
         "apps/web/src/pages/corpus/creators/creatorsQuery.ts",
         "apps/web/src/pages/ops/OpsScopePicker.tsx",
-        "apps/web/src/pages/topics/TopicsPage.tsx",
         "apps/web/src/pages/workbench/ImagePages.tsx",
         "apps/web/src/pages/workbench/MaterialBrowser.tsx",
         "apps/web/src/pages/workbench/WorkbenchPage.tsx",
@@ -11104,9 +11100,6 @@
         "apps/web/src/app/AppShell.tsx",
         "apps/web/src/app/ContextTexture.module.css",
         "apps/web/src/app/ContextTexture.tsx",
-        "apps/web/src/pages/topics/Topics.module.css",
-        "apps/web/src/pages/topics/TopicsPage.tsx",
-        "apps/web/src/pages/topics/engine.tsx",
         "apps/web/src/shared/ContextBar.tsx",
         "apps/web/src/shared/ContextTabs.tsx",
         "apps/web/src/shared/DomainScopePicker.tsx",
@@ -11261,10 +11254,8 @@
         "apps/web/src/app/AppShell.tsx",
         "apps/web/src/app/ContextTexture.module.css",
         "apps/web/src/app/ContextTexture.tsx",
-        "apps/web/src/pages/topics/WorkspacePage.tsx",
         "apps/web/src/shared/ContextBar.tsx",
-        "apps/web/src/styles/shell.css",
-        "apps/web/src/pages/topics/Workspace.module.css"
+        "apps/web/src/styles/shell.css"
       ],
       "navigationContract": {
         "localSections": [

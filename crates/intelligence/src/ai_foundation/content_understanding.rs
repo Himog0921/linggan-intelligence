@@ -4,10 +4,8 @@ pub use automation::read as read_automation;
 mod core_revision;
 #[cfg(test)]
 pub(crate) use core_revision::{ReviewedCore, publish_reviewed_core};
-mod coverage;
 #[cfg(test)]
-use coverage::scope_coverage;
-pub(crate) use coverage::{count_coverage, coverage_from_dossiers};
+mod coverage;
 mod deep;
 mod deep_manifest;
 mod deep_v2;
@@ -18,11 +16,14 @@ pub(crate) use deep_v2::fixture::accept as accept_test_deep;
 mod history;
 #[cfg(test)]
 mod request_prompt;
+#[cfg(test)]
 mod scope_batch;
+#[cfg(test)]
 pub(crate) use scope_batch::{ScopeCards, prefetch_cards};
 pub(crate) mod shared_supply;
 mod source;
 pub(crate) use history::CoreHistory;
+#[cfg(test)]
 pub(crate) type CoreDossiers =
     std::collections::BTreeMap<Uuid, linggan_evidence::research_dossier::ResearchDossier>;
 use super::store::FoundationError;
@@ -300,38 +301,7 @@ pub async fn read_request(
     )
 }
 
-/// Qualified saved Core cards, newest first. This does not schedule understanding or L2.
-/// A consumer freezes analysisRef and subsequently selects that same saved Core.
 #[cfg(test)]
-pub(crate) async fn core_cards_at(
-    db: &Database,
-    domain: Uuid,
-    work: Uuid,
-    cutoff: &str,
-) -> Result<Vec<Value>, FoundationError> {
-    let mut tx = db.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    let cards = core_cards_in(&mut tx, domain, work, cutoff).await?;
-    tx.commit().await?;
-    Ok(cards)
-}
-
-/// A scoped author-video packet must consume a Core that includes a transcript.
-/// Ordinary historical readback can still show a qualified older analysis.
-pub(crate) async fn core_cards_in(
-    tx: &mut Transaction<'_, Postgres>,
-    domain: Uuid,
-    work: Uuid,
-    cutoff: &str,
-) -> Result<Vec<Value>, FoundationError> {
-    Ok(core_cards_for_works_in(tx, domain, &[work], cutoff)
-        .await?
-        .remove(&work)
-        .unwrap_or_default())
-}
-
 pub(crate) async fn core_cards_for_works_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -341,6 +311,7 @@ pub(crate) async fn core_cards_for_works_in(
     core_cards_with_dossiers_in(tx, domain, works, cutoff, None, None).await
 }
 
+#[cfg(test)]
 pub(crate) async fn core_cards_with_dossiers_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -406,7 +377,3 @@ pub(crate) async fn core_cards_with_dossiers_in(
     }
     Ok(cards)
 }
-
-#[cfg(test)]
-#[path = "content_understanding/topic_tests.rs"]
-pub(crate) mod topic_tests;

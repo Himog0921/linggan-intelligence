@@ -77,7 +77,13 @@ impl Proof {
     }
 
     pub async fn original(&self, external: &'static str) -> Note {
-        let package = submit(&self.db, external, TITLE, BODY, "2026-08-28T10:00:00Z").await;
+        self.original_by(external, &format!("synthetic-{external}"))
+            .await
+    }
+
+    pub async fn original_by(&self, external: &'static str, author_id: &str) -> Note {
+        let package =
+            submit_by(&self.db, external, author_id, TITLE, BODY, "2026-08-28T10:00:00Z").await;
         let work = sqlx::query_scalar(
             "SELECT public_ref FROM linggan_material_content WHERE content_external_id=$1",
         )
@@ -316,12 +322,23 @@ pub async fn member(db: &Database, email: &str, role: &str) -> Uuid {
 }
 
 async fn submit(db: &Database, external: &str, title: &str, body: &str, time: &str) -> Uuid {
+    submit_by(db, external, &format!("synthetic-{external}"), title, body, time).await
+}
+
+async fn submit_by(
+    db: &Database,
+    external: &str,
+    author_id: &str,
+    title: &str,
+    body: &str,
+    time: &str,
+) -> Uuid {
     dossier::fixture::submit_package_at(
         db,
         "content_detail",
         json!({"contentExternalId":external}),
         json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":external},
-            "payload":{"title":title,"bodyText":body,"authorId":format!("synthetic-{external}"),
+            "payload":{"title":title,"bodyText":body,"authorId":author_id,
             "likeCount":305,"collectCount":10,"commentCount":17}}),
         time,
     )

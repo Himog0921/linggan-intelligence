@@ -17,7 +17,6 @@ use tokio::{
 };
 use uuid::Uuid;
 mod insights_research;
-mod operating_direction;
 mod ops_title_label;
 mod research_call;
 mod returned;
@@ -208,9 +207,6 @@ async fn fill_slots(
                 }
                 TaskKey::WorkComparison => {
                     work_comparison::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
-                    operating_direction::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::OpsTitleLabel => {
                     ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await

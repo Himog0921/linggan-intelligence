@@ -2610,16 +2610,6 @@ async fn page_session_plan_for_task(
             plan["incrementalCommentBudget"] = budget.clone();
         }
     }
-    let budget_ready: bool =
-        sqlx::query_scalar("SELECT to_regclass('linggan_topic_map_comment_budget')IS NOT NULL")
-            .fetch_one(&mut **transaction)
-            .await?;
-    if budget_ready {
-        let budget:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('knownCommentIds',b.known_comment_ids,'newUniqueLimit',b.new_unique_limit,'maxScrollRounds',b.max_scroll_rounds,'maxDurationSeconds',b.max_duration_seconds) FROM collection_work_order_lease l JOIN linggan_topic_map_comment_budget b USING(work_order_ref) JOIN linggan_material_content c ON c.public_ref=b.content_public_ref WHERE l.lease_ref=$1 AND c.content_external_id=$2").bind(lease_ref).bind(content_external_id).fetch_optional(&mut **transaction).await?;
-        if let Some(b) = budget {
-            plan["incrementalCommentBudget"] = b;
-        }
-    }
     Ok(Some(plan))
 }
 

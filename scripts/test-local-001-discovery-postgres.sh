@@ -96,7 +96,6 @@ cargo test -p linggan-evidence --test postgres --locked -- collection_control_ru
 cargo test -p linggan-evidence --test postgres --locked -- collection_dispatch_sequence_postgres:: --ignored
 cargo test -p linggan-evidence --test postgres --locked -- runtime_readiness_postgres:: --ignored
 cargo test -p linggan-evidence --test postgres --locked -- scheduler_tick_postgres:: --ignored
-cargo test -p linggan-intelligence --test postgres --locked -- topic_workspace_postgres:: --ignored
 # Browser proofs use their dedicated harnesses, which explicitly provide Playwright and
 # synthetic browser fixtures. Collection's populated proof runs via
 # COLLECTION_RUN_BROWSER_PROOF=1 scripts/test-collection-single-run-postgres.sh.

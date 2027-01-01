@@ -1,15 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, Link, Navigate, useLocation, useLoaderData } from 'react-router';
+import { createBrowserRouter, Link, Navigate, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { takeInitialTopics } from '../pages/topics/topicEntry';
-import type { TopicStartup } from '../pages/topics/startup';
 import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
 import { PageLoadFailure } from './PageLoadFailure';
 import { useTeamSession } from './useTeamSession';
-import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, DISCOVERY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
+import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, DISCOVERY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
 const WritingAssetsPage = lazy(() => import('../pages/workbench/assets/WritingAssetsPage').then(m => ({ default: m.WritingAssetsPage })));
@@ -124,21 +122,6 @@ const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, childre
   { path: DISCOVERY_PATH, element: <Suspense fallback={<p role="status">正在打开每日发现…</p>}><CreationEntry discovery /></Suspense> },
   ...[TargetsPage, TasksPage, DomainsPage, RuntimePage].map((Page, i) => ({ path: COLLECTION_PATHS[i], element: <Suspense fallback={<p role="status">正在打开采集页面…</p>}><Page key={collectionPages[i]} /></Suspense> })),
   ...OPS_PATHS.map(path => ({ path, element: <Suspense fallback={<p role="status">正在打开运营页面…</p>}><OpsPage /></Suspense> })),
-  {
-    path: TOPICS_PATH,
-    HydrateFallback: () => <p role="status">正在打开主题图谱…</p>,
-    loader: ({ request }) => takeInitialTopics?.(request) ?? null,
-    lazy: async () => {
-      const { TopicsPage } = await import('../pages/topics/TopicsPage');
-      function LoadedTopics() {
-        const startup = useLoaderData() as TopicStartup | null;
-        return <TopicsPage startup={startup ?? undefined} />;
-      }
-      return { Component: LoadedTopics };
-    },
-  },
-  { path: OFFLINE_REVIEW_PATH, HydrateFallback: () => <p role="status">正在打开离线预演…</p>, lazy: async () => ({ Component: (await import('../pages/topics/offline/OfflineReviewPage')).OfflineReviewPage }) },
-  { path: '/topics/:canonical_key', HydrateFallback: () => <p role="status">正在打开 Topic 工作区…</p>, lazy: async () => ({ Component: (await import('../pages/topics/WorkspacePage')).WorkspacePage }) },
   { path: '*', element: <NotFoundPage /> },
 ] }]);
 

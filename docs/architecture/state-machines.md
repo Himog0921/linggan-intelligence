@@ -107,7 +107,7 @@
 
 ### 写入点
 
-`queue_state` 有 7 个文件可写：`dispatch.rs`、`work_order_lease.rs`、`acquisition_chain.rs`、`collection_run.rs`、`topic_map_collection_search.rs`、`topic_map_research_collection.rs`、`apps/api/src/local_web/collection_control_surface_view.rs`（建单时直接插入状态）。另有 `collection_control.rs`、`keyword_archive_detail.rs`、`patrol_scheduler.rs` 三个文件会 `UPDATE collection_work_order` 的其它列，并把 `queue_state=...` 当条件用，但不写这一列。`detail_page_session.state` 只有 `dispatch.rs` 1 个。
+`queue_state` 有 5 个文件可写：`dispatch.rs`、`work_order_lease.rs`、`acquisition_chain.rs`、`collection_run.rs`、`apps/api/src/local_web/collection_control_surface_view.rs`（建单时直接插入状态）。另有 `collection_control.rs`、`keyword_archive_detail.rs`、`patrol_scheduler.rs` 三个文件会 `UPDATE collection_work_order` 的其它列，并把 `queue_state=...` 当条件用，但不写这一列。`detail_page_session.state` 只有 `dispatch.rs` 1 个。
 
 ### 已知缺口
 

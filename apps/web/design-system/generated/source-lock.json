@@ -1,5 +1,5 @@
 {
-  "fingerprint": "ade2a014fffcb1b8c8810499d45133c6c7e50998b79058c33f456207b3c9f47d",
+  "fingerprint": "fc8ce2aba62922d64d819dcad765e15c1212b8a9443ed850f7a4bb1428f3eaad",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -455,7 +455,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/ModelSettingsPage.tsx",
-      "sha256": "4e506d6201d92093db35336eeb14561ea870820bd9d5ecd5c9b3dbc2e006cc73"
+      "sha256": "f43ab9940e7f7b15d46ff7d85a102106726e90bab8dc9d66d371c4e6b3e53d7f"
     },
     {
       "path": "apps/web/src/pages/settings/OffboardingPanel.tsx",
@@ -476,30 +476,6 @@
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
       "sha256": "6ec26e3de0653661de22f1393beafc869e2530261598b0d5797d6284c116da46"
-    },
-    {
-      "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "4bc69101449418b152d5c25799a7c99f1ace720a6fc1b1dff73c306c1bea9235"
-    },
-    {
-      "path": "apps/web/src/pages/topics/TopicsPage.tsx",
-      "sha256": "b96dbf7a3938a9492e754671638d22cebd557448ecc000b05e413963b12a308d"
-    },
-    {
-      "path": "apps/web/src/pages/topics/Workspace.module.css",
-      "sha256": "92dd12cfea3d217c68ff6b343eb987310344c3319d706560e24ab9d9e517c8b2"
-    },
-    {
-      "path": "apps/web/src/pages/topics/WorkspacePage.tsx",
-      "sha256": "955d19b55892b1ce7b7de14767ef178263bad0515fdee0dfb41394088fd8eb95"
-    },
-    {
-      "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "f40d7e51a606a46f3833b72b5662782dc3448369f8ac27a0b39d0525fb8c82e1"
-    },
-    {
-      "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "6602423856d1d050501da7beb0e33b208983392e387655a60b6bd2434d58b3ae"
     },
     {
       "path": "apps/web/src/pages/writing/CreationList.tsx",
@@ -711,11 +687,11 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "f84ccce72209ccddd8ac3699b2828390a78ee14548353b4b9de26a2afb46b957"
+      "sha256": "6c2dab66c297652d978482b22af5f5cd418d7db19d1e41169e8e63a4f4b5994c"
     },
     {
       "path": "docs/design/lids/catalog-source.json",
-      "sha256": "aeea6d772e3f5b9d36865963059be7522723d95273912267cdfdb90b8b10cf8d"
+      "sha256": "9af5170b29daa3fa89731168ec53ede5cc66618dce69f5ba6eaf7752691d8a57"
     },
     {
       "path": "docs/design/lids/color.json",
@@ -723,7 +699,7 @@
     },
     {
       "path": "docs/design/lids/component-contracts.json",
-      "sha256": "b0fe5da5ce5c3c4293f4c5947215aba9b51555547c511164ef8f516c417cb8bc"
+      "sha256": "7210698ed1e53f1bc497e0f974aba4ca402c4be217dc7e85f903f513ac1133c6"
     },
     {
       "path": "docs/design/lids/component-reuse.json",

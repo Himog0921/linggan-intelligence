@@ -753,6 +753,7 @@ apply_migrations() {
   apply_migration_once "0319_writing_plan_visibility" "$project_root/database/migrations/0319_writing_plan_visibility.sql"
   apply_migration_once "0320_retire_creator_research" "$project_root/database/migrations/0320_retire_creator_research.sql"
   apply_migration_once "0321_retire_content_workbench_legacy" "$project_root/database/migrations/0321_retire_content_workbench_legacy.sql"
+  apply_migration_once "0322_retire_legacy_topics" "$project_root/database/migrations/0322_retire_legacy_topics.sql"
 }
 
 case "$command_name" in
