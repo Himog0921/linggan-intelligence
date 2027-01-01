@@ -54,7 +54,7 @@
 
 仅统计 `apps/*/src` 和 `crates/*/src` 下的 Rust 源码。迁移、维护 SQL 和 Python 脚本单列。计数表示代码位置，无法反映调用频率。12 月 18 日个别查询曾有约 10 秒的 JIT 编译开销，旧样本不能预测每条高估价 SQL 的耗时。
 
-[评论读取证明](../../crates/intelligence/tests/comment_study_read_performance_postgres.rs)主动打开四条连接的 JIT 并压低阈值，验证四次目录投影、零 JIT 函数和归还后的设置。[图谱证明](../../crates/intelligence/tests/topic_map_postgres.rs)还校验调用方计划模式。若仅改成检查新连接默认值，原业务行为将失去覆盖。
+[评论读取证明](../../crates/intelligence/tests/comment_study_read_performance_postgres.rs)主动打开四条连接的 JIT 并压低阈值，验证四次目录投影、零 JIT 函数和归还后的设置。原图谱证明（`crates/intelligence/tests/topic_map_postgres.rs`，已随 Phase 4 退场）还校验调用方计划模式。若仅改成检查新连接默认值，原业务行为将失去覆盖。
 
 已有 5、12、15、20 秒等事务内设置。语句预算逐条生效，请求还可能包含获取连接、多条 SQL 和序列化。连续三条各 12 秒的语句均可满足 15 秒上限，合计却已超过 35 秒。不能保证数据库总在 HTTP 截止前返回可解释的错误。
 

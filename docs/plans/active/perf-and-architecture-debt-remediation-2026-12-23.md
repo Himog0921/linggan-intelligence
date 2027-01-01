@@ -159,7 +159,7 @@ cargo clippy -p linggan-intelligence --lib --no-deps --offline --locked -- -D wa
 
 ### WP-P3C · 前端按需加载和局部容错　P2 · PERF-05、ARCH-04、ARCH-06
 
-[engine.tsx](../../../apps/web/src/pages/topics/engine.tsx) 同步创建对话框工厂，还使用导出和分析函数。先将这些同步依赖与渲染分开，再按实际打开的弹窗延迟加载。总览与工作台按交互边界拆分。复用 [MaterialDeskLoadBoundary](../../../apps/web/src/app/PageLoadFailure.tsx) 已有的编辑保护语义，逐个覆盖高影响面板，遵守中文提示和 LIDS。只处理已确认失效的配置引用。
+原 `apps/web/src/pages/topics/engine.tsx`（已随 Phase 4 退场）同步创建对话框工厂，还使用导出和分析函数。先将这些同步依赖与渲染分开，再按实际打开的弹窗延迟加载。总览与工作台按交互边界拆分。复用 [MaterialDeskLoadBoundary](../../../apps/web/src/app/PageLoadFailure.tsx) 已有的编辑保护语义，逐个覆盖高影响面板，遵守中文提示和 LIDS。只处理已确认失效的配置引用。
 
 **验收与回退**　执行以下检查并注入加载失败、渲染失败和重试。未打开弹窗时不下载其专属实现，首屏所需 JS 总传输量下降，首个可操作时间不退化。首次打开、关闭、焦点恢复、草稿、滚动与错误隔离通过。单个 chunk 变小不足以放行。按弹窗恢复同步加载或撤回新边界，保留原编辑器保护。
 
