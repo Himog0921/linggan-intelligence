@@ -1,5 +1,5 @@
 {
-  "fingerprint": "ade2a014fffcb1b8c8810499d45133c6c7e50998b79058c33f456207b3c9f47d",
+  "fingerprint": "36f205655181ddbae277f21687b567f158fe7a6109daee92befb5a04fff1710d",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/writing/HubDrafts.module.css",
-      "sha256": "c316713468a2c7b1af958fe44920fba91455ec008294742d946579de9942ad33"
+      "sha256": "8caa17961306e6a398adb796773f833f1bc81df2eac8f1b51643742a42579c8f"
     },
     {
       "path": "apps/web/src/pages/writing/HubDrafts.tsx",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/writing/HubTopics.tsx",
-      "sha256": "afb116e0ed5ec7e0ab143c820681095fa7f62153facacafc5ae37c60a29394c6"
+      "sha256": "ecc3e7828cc3eaef62d6eecfe8fc9d3cabe109f7c216207219dfcf1ea15bfbcd"
     },
     {
       "path": "apps/web/src/pages/writing/StudioDesk.module.css",
@@ -535,7 +535,7 @@
     },
     {
       "path": "apps/web/src/pages/writing/StudioTitles.tsx",
-      "sha256": "6c569ad529e611755e5131d91439a0a9e63633c246e9453c35240b6fdc91c543"
+      "sha256": "bece04f86b2a22bae58e13b63bd59e70ed78de8c4da0e1c79be36d91cc734066"
     },
     {
       "path": "apps/web/src/pages/writing/WritingEditor.tsx",
@@ -543,7 +543,7 @@
     },
     {
       "path": "apps/web/src/pages/writing/WritingHub.module.css",
-      "sha256": "08577e3750a2cb3f6bd6b4680e75c906d314cb8080adf1dcc6d8cfc39ad0dc94"
+      "sha256": "e4efec38ed2e14b24fe4470e99098d2bce3b561e71630c49a68de1e8035c940c"
     },
     {
       "path": "apps/web/src/pages/writing/WritingHub.tsx",

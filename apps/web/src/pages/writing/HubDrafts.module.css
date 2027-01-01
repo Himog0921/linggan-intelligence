@@ -1,5 +1,5 @@
 .recent > h2 {
-  margin-top: calc(38 * var(--lgi-v13-unit));
+  margin-top: var(--lgi-space-6);
 }
 
 /* Leave the topic shelf in view even when all three drafts have long previews. */
@@ -29,14 +29,6 @@
   }
   .recent .row {
     padding-block: var(--lgi-space-2);
-  }
-  .recent .row > :first-child > span:first-child {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--lgi-space-1) var(--lgi-space-2);
-  }
-  .recent .row > :first-child > span:first-child small:last-child {
-    grid-column: 1 / -1;
   }
   .recent > h2 {
     margin-top: var(--lgi-space-4);

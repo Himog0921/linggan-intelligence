@@ -84,3 +84,18 @@ it('没有直接命中时本地补回的标题标明相近场景', async () => {
   act(()=>encode.mock.calls[0]![2]({id:1,scores:[Float32Array.of(.81)],elapsed:115}));
   expect(screen.getByRole('button',{name:/自己准备明天/})).toHaveTextContent('相近场景');
 });
+
+it('选题资料未返回时，按正文并行取标题并立即开放首批原作', async ()=>{
+  const fetcher = vi.fn((path:string)=>path.includes('/title-examples')
+    ? Promise.resolve(Response.json({domain_ref:'d',items:[note('整理书包总是丢三落四')]}))
+    : new Promise<Response>(()=>{}));
+  vi.stubGlobal('fetch',fetcher);
+  const linked={...draft,document:{...draft.document,materials:[{
+    id:'slot',usage:'candidate',source:{kind:'selection_fragment',topic_ref:'t',plan_ref:'s',revision_ref:'r',fragment_key:'f'},
+  }]}} as Plan;
+  render(<QueryClientProvider client={new QueryClient()}>
+    <StudioTitles draft={linked} memberRef="me" ideas={[]} apply={vi.fn()} setIdeas={vi.fn()}/>
+  </QueryClientProvider>);
+  expect(await screen.findByRole('button',{name:/整理书包总是丢三落四/})).toBeEnabled();
+  expect(screen.getByRole('region',{name:'笔记标题打磨'})).toHaveAttribute('aria-busy','true');
+});
