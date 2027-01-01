@@ -29,7 +29,7 @@ export function fromWork(note: Note, domain: string): Candidate | null {
   if (summary && summary.allowedUse !== 'content' && summary.allowedUse !== 'expression_only'
       && !(note.own && summary.allowedUse === 'review_only')) return null;
   const preview = borrowPreview(summary);
-  const reference = note.own || note.domain !== domain || summary?.allowedUse === 'expression_only';
+  const reference = note.own || note.domain !== domain || note.titleUse === 'expression_only' || summary?.allowedUse === 'expression_only';
   return {
     material: { id: note.ref, usage: reference ? 'reference_only' : 'candidate',
       source: { kind: 'work', profile_ref: note.ref, evaluation_ref: note.evaluation } },

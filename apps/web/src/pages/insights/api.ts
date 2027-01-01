@@ -122,7 +122,7 @@ function parseNote(row: Json) {
     workSummary: work && parseWorkSummary(work),
   };
 }
-export type Note = ReturnType<typeof parseNote>;
+export type Note = ReturnType<typeof parseNote> & { titleUse?:'expression_only'|'content' };
 
 // Title lookup returns only authorized peer metadata. Read the complete work
 // and its current usage permissions separately when opening an original.
@@ -136,7 +136,7 @@ export async function readTitleExamples(domain: string, terms: string[], profile
     return list(row,'items', item => {
       const use = str(item,'allowed_use');
       if (use !== 'content' && use !== 'expression_only') return null;
-      const note = parseNote(item);
+      const note:Note = {...parseNote(item),titleUse:use};
       return note.domain === domain && !note.own ? note : null;
     }).filter((n):n is Note => n !== null);
   });

@@ -22,8 +22,8 @@ function TopicRow({ topic, info, scope, children, active, select }: {
   return <button className={s.topic + (active ? ' ' + s.chosen : '')} aria-pressed={active} aria-busy={original.isFetching} onClick={select}>
     <Thumb src={original.data?.cover || original.data?.images[0]} />
     <span><small title={topic.scene}>{topic.scene || topic.reader}{topic.bookmarked && ' ★'}</small><strong>{topic.decision}</strong>
-      {active !== undefined && <small>{voices?.length ? formatCountBoundary(voices.length).exact + ' 条原话　·　' : ''}
-        {profiles.size ? formatCountBoundary(profiles.size).exact + ' 篇原作' : topic.reader}</small>}
+      {(active !== undefined || (info && (voices?.length || profiles.size) && !children)) ? <small>{voices?.length ? formatCountBoundary(voices.length).exact + ' 条原话　·　' : ''}
+        {profiles.size ? formatCountBoundary(profiles.size).exact + ' 篇原作' : topic.reader}</small> : null}
     </span>{children}
   </button>;
 }

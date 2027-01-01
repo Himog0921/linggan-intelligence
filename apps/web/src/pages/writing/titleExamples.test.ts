@@ -62,3 +62,60 @@ describe('长尾选题和原作动作', () => {
     expect(rows.map(r=>r.title)).toEqual(['跳行和漏字的区别']);
   });
 });
+
+describe('标题参考的读者问题与原作研究',()=>{
+  it('幼儿园老师建议检查不能用劝退代替，原作有关联也不放宽条件',()=>{
+    const plan=draft('幼儿园老师开始暗示我家孩子 ADHD');
+    const c=titleContext(plan);
+    expect(c.searches).toContain('幼儿园');
+    const other=note('老师暗示要劝退怎么办','50000');
+    const direct=note('听了幼儿园老师建议去做检查');
+    const results=rankTitles(titleCandidates([other,direct],plan),new Set([other.ref]),c.words,undefined,c.motifs,c.adjacent);
+    expect(results.map(r=>r.title)).toEqual([direct.title]);
+  });
+  it('从已有原话和追问补全空标题，屏蔽不可用及仅供表达的来源',()=>{
+    const plan=draft('未命名写案');
+    const topic={questions:[{question:'被老师约谈后如何寻求学校支持？'}],
+      evidence:[{role:'limit',quote:'不想让孩子被区别对待',context:{parentQuote:'想找老师减免作业'}}]} as unknown as TopicDetail;
+    expect(titleContext(plan,topic).searches).toContain('老师');
+    const s={material_id:'1',profile_ref:null,context:null,title:null,text:'辅导作业时家长忍不住发火'};
+    plan.sources=[{...s,state:'unavailable'},{...s,state:'available',expression_only:true}];
+    expect(titleContext(plan).searches).not.toContain('辅导作业');
+    plan.sources=[{...s,state:'available'}];
+    expect(titleContext(plan).searches).toContain('辅导作业');
+  });
+  it('同一角度优先有可核验作品研究的原作，缺少证据不加权',()=>{
+    const template=note('老师沟通的几种方法','600');
+    const enriched=note('和老师沟通的四个步骤','100');
+    const support={identity:'external',allowedUse:'content',studyPreview:{
+      state:'available',shortAction:'先说和老师沟通时发生的事',fragment:'f',revision:'r',proofCount:1,
+    }};
+    const lead=(proofCount:number)=>recommend(draft('如何跟老师沟通'),[template,{...enriched,workSummary:{
+      ...support,studyPreview:{...support.studyPreview,proofCount},
+    }} as unknown as Note])[0]?.ref;
+    expect(lead(0)).toBe(template.ref);
+    expect(lead(1)).toBe(enriched.ref);
+  });
+  it('区分周末安排与报刊、父母身份与成人学历',()=>{
+    expect(recommend(draft('低配周末怎么过'),[note('接受南方周末采访'),note('小学阶段抓什么放什么')])
+      .map(r=>r.title)).toEqual(['小学阶段抓什么放什么']);
+    expect(recommend(draft('高知家长的落差'),[note('本人也上了985'),note('清华爸爸如何面对陪读')])
+      .map(r=>r.title)).toEqual(['清华爸爸如何面对陪读']);
+  });
+});
+
+it('标题只有反思时补用正文的具体动作，仍保留主问题',()=>{
+  const plan=draft('怎么找到合适的思路','以前让孩子把生字抄十遍。');
+  const c=titleContext(plan);
+  expect(c.searches).toContain('抄写');
+  expect(recommend(plan,[note('别再抄写，试试这几步')])).toHaveLength(1);
+});
+
+it('核验有效的评论可在同等条件下打破平局，不能把无关原作推入候选',()=>{
+  const related=note('跟老师沟通的三个方法','610');
+  const withComments=(title:string)=>({...note(title,'500'),workSummary:{
+    allowedUse:'content',commentCheck:{verifiedRevision:'r',verifiedEffective:'6'},
+  }}) as unknown as Note;
+  const items=[related,withComments('和老师沟通的两种方式'),withComments('给孩子准备什么早餐')];
+  expect(recommend(draft('怎么跟老师沟通'),items).map(n=>n.title)).toEqual([items[1]!.title,related.title]);
+});
