@@ -293,8 +293,13 @@ try {
     assert.equal(await field('便签内容').inputValue(),'内部笔记，仅供构思');
     await button('写作').click();
     await button('标题').click();
-    await page.getByRole('heading',{name:'爆款原作标题参考'}).waitFor();
-    await page.getByText('正在读取原作…').waitFor({state:'hidden'});
+    const references = page.getByRole('group',{name:'爆款原作标题参考'});
+    const sameTopic = references.getByRole('region',{name:'同题参考'});
+    await sameTopic.getByRole('heading',{name:'同题参考'}).waitFor();
+    // The isolated fixture has no eligible peer title. A pending or failed
+    // lookup must not satisfy the empty-state check.
+    await sameTopic.getByText('暂无同题原作。试着在标题或开头补充具体场景。',{exact:true}).waitFor();
+    assert.equal(await sameTopic.getByRole('button').count(),0);
     await button('图文').last().click();
     const studio = page.getByRole('region',{name:'图文卡片工作室'});
     assert.equal(await field('封面大字',studio).inputValue(),title.slice(0,12));
